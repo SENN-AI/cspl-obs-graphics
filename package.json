@@ -24,7 +24,7 @@
     "lint": "eslint src desktop server tests scripts vite.config.ts",
     "test:legacy": "vite build --mode legacy --outDir work/legacy-dist && node scripts/verify-source.mjs",
     "test:soak": "tsx scripts/verify-desktop.mjs --soak",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist"
+    "dist:win": "npm run build && install-electron && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist"
   },
   "dependencies": {
     "@fontsource-variable/noto-sans-sc": "^5.3.0",
