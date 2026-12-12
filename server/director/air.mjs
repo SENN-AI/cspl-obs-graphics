@@ -26,7 +26,12 @@ function program(live) {
       holding: { ...live.holding, matches: live.holding.matches.slice(0, live.holding.matchCount) },
     }
   if (template === 'bp')
-    return { ...base, match: live.match, bpPlayback: live.bpPlayback, bp: { ...live.bp, audio: { tracks: [] } } }
+    return {
+      ...base,
+      match: live.match,
+      bpPlayback: live.bpPlayback,
+      bp: { ...live.bp, audio: { tracks: [] } },
+    }
   return { ...base, match: live.match }
 }
 export function emptyPlayback() {
@@ -57,37 +62,30 @@ export function forTemplate(old, config, template) {
   return next
 }
 export function forMixer(old, config, action, value) {
-  const kind = action.split(':')[1] || value || action
-  const selected =
-    ['play', 'restart', 'next', 'previous', 'select'].includes(action.split(':')[0]) ||
-    Object.hasOwn(config.playlists, action)
-  if (selected && Object.hasOwn(config.playlists, kind)) {
-    return {
-      ...old,
-      channels: { ...old.channels, [kind]: config.channels[kind] },
-      playlists: { ...old.playlists, [kind]: config.playlists[kind] },
-    }
+  if (action === 'configure') {
+    if (value === 'holdingSource') return { ...old, holdingSource: config.holdingSource }
+    const match = typeof value === 'string' && /^([a-z]+)\.(volume|muted)$/.exec(value)
+    if (!match || !Object.hasOwn(config.channels, match[1])) return old
+    const [, kind, field] = match
+    const settings = { ...old.channels[kind], [field]: config.channels[kind][field] }
+    return { ...old, channels: { ...old.channels, [kind]: settings } }
   }
-  if (action !== 'configure' && !selected) return old
-  const next = {
-    ...old,
-    channels: config.channels,
-    fadeInMs: config.fadeInMs,
-    fadeOutMs: config.fadeOutMs,
-    holdingSource: config.holdingSource,
-  }
-  if (selected && kind === 'video') return { ...next, videos: config.videos, videoGroup: config.videoGroup }
-  next.playlists = { ...old.playlists }
-  for (const key of Object.keys(old.playlists)) {
-    const list = config.playlists[key]
-    next.playlists[key] = old.playlists[key].map(
-      (track) => list.find((item) => item.id === track.id && item.url === track.url) ?? track,
-    )
-  }
-  next.videos = old.videos.map(
-    (video) => config.videos.find((item) => item.id === video.id && item.url === video.url) ?? video,
+  const [op, target] = action.split(':')
+  const kind = target || value || action
+  if (
+    !['play', 'restart', 'next', 'previous', 'select'].includes(op) &&
+    !Object.hasOwn(config.playlists, action)
   )
-  return next
+    return old
+  const channels = { ...old.channels, [kind]: config.channels[kind] }
+  if (kind === 'video') return { ...old, channels, videos: config.videos, videoGroup: config.videoGroup }
+  if (!Object.hasOwn(config.playlists, kind)) return old
+  return {
+    ...old,
+    channels,
+    holdingSource: kind === 'holding' ? config.holdingSource : old.holdingSource,
+    playlists: { ...old.playlists, [kind]: config.playlists[kind] },
+  }
 }
 
 export function outputs(io, get, config) {
@@ -95,7 +93,9 @@ export function outputs(io, get, config) {
   let signal = 0,
     commandAt = 0
   const air = () => ({ live: program(get().live), clock: get().holdingCountdown, config: config(), signal })
-  io.use((socket, next) => next(socket.handshake.auth?.role === 'output' ? undefined : Error('仅接受本机输出页')))
+  io.use((socket, next) =>
+    next(socket.handshake.auth?.role === 'output' ? undefined : Error('仅接受本机输出页')),
+  )
   io.on('connection', (socket) => {
     const client = { receipt: null, media: null }
     clients.set(socket.id, client)
@@ -130,7 +130,12 @@ export function outputs(io, get, config) {
     },
     status() {
       const primary = clients.values().next().value
-      return { signal, connected: clients.size, receipt: primary?.receipt ?? null, media: primary?.media ?? null }
+      return {
+        signal,
+        connected: clients.size,
+        receipt: primary?.receipt ?? null,
+        media: primary?.media ?? null,
+      }
     },
   }
 }

@@ -408,7 +408,7 @@ function loadState() {
       if (saved.schema !== 1 || !saved.studio.book?.events?.length) throw Error('资料版本不支持');
       return { ...saved, live: { ...saved.live, visible:false, bpPlayback:{...saved.live.bpPlayback, playing:false, audioSuppressed:true, animateIndex:undefined} },holdingCountdown:normalizeHoldingCountdown(saved.holdingCountdown),audioCues:normalizeAudioCueState(saved.audioCues) };
     }
-    const normalizeDraft = (draft) => {
+    const normalizeDraft = (draft, maps) => {
       if (!draft) return draft;
       const normalizeMatch = (item) => item ? ({
         ...item,
@@ -424,17 +424,18 @@ function loadState() {
         season: 'CSPL S15',
         todayMatches: (draft.todayMatches || []).map(normalizeMatch),
         match: normalizeMatch(draft.match),
-        bp: normalizeBpConfig(draft.bp, library),
+        bp: normalizeBpConfig(draft.bp, maps),
         holding: normalizeHoldingConfig(draft.holding),
       };
     };
-    const normalizedLive = normalizeDraft(saved.live);
-    const normalizedPrevious = normalizeDraft(saved.previousLive);
+    const publishedMaps = legacy ? library : defaultLibrary();
+    const normalizedLive = normalizeDraft(saved.live, publishedMaps);
+    const normalizedPrevious = normalizeDraft(saved.previousLive, publishedMaps);
     return {
       ...saved,
       onboarding: saved.onboarding || { skipped: false, completed: false, pictureConfirmedAt: null, audioConfirmedAt: null },
       library,
-      draft: normalizeDraft(saved.draft),
+      draft: normalizeDraft(saved.draft, library),
       live: normalizedLive ? {
         ...normalizedLive,
         visible: false,

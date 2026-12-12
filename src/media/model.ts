@@ -52,7 +52,8 @@ export type MediaStatus = {
 export type MediaPanelProps = {
   catalog?: Track[];
   config: MediaConfig;
-  onChange: (next: MediaConfig) => void;
+  onChange: (next: MediaConfig, field?: string) => void;
+  append?: (kind: Channel, items: Track[]) => void;
   send: (command: MediaCommand) => void;
   status: MediaStatus | null;
   upload: (file: File) => Promise<string>;

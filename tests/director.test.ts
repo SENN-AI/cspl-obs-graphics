@@ -7,7 +7,7 @@ import { createReadyState } from './fixtures'
 import { combine } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
-import { matchProfile, migrate, scene } from '../src/director/model'
+import { appendUploads, matchProfile, migrate, scene } from '../src/director/model'
 import { readState } from '../server/state-format.mjs'
 import { emptyPlayback, forMixer, forTemplate } from '../server/director/air.mjs'
 
@@ -140,4 +140,85 @@ it('没有中场配置的新版资料不可启用', () => {
   const invalid = JSON.parse(JSON.stringify(saved))
   delete invalid.studio.book.events[0].profile.holding
   expect(() => readState(JSON.stringify(invalid))).toThrow()
+})
+
+it('跨赛事调整暂停音量只动一个参数，不改在播视频、暂停静音和其他音轨', () => {
+  const live = emptyPlayback()
+  live.channels.pause.muted = true
+  live.channels.video.volume = 15
+  live.holdingSource = 'silent'
+  const upcoming = emptyPlayback()
+  upcoming.holdingSource = 'video'
+  upcoming.channels.pause.volume = 31
+  upcoming.fadeInMs = 0
+  const expected = structuredClone(live)
+  expected.channels.pause.volume = 31
+  expect(forMixer(live, upcoming, 'configure', 'pause.volume')).toEqual(expected)
+  expect(forMixer(live, upcoming, 'configure', 'holdingSource')).toEqual({ ...live, holdingSource: 'video' })
+  expect(forMixer(live, upcoming, 'configure', 'pause.muted')).toEqual({
+    ...live,
+    channels: { ...live.channels, pause: { ...live.channels.pause, muted: false } },
+  })
+  expect(forMixer(live, upcoming, 'configure')).toEqual(live)
+  expect(forMixer(live, upcoming, 'play:video', 'test').channels.pause).toEqual(live.channels.pause)
+  expect(forMixer(live, upcoming, 'play:video', 'test').holdingSource).toBe('silent')
+})
+it.each([
+  'announcements',
+  'sponsors',
+  'matches',
+  'videos',
+  'media',
+  'channels',
+  'customSponsors',
+  'sponsorSlots',
+  'timeLabel',
+  'emptyOverride',
+  'badLogo',
+  'customTime',
+  'brand',
+  'published',
+])('拒绝切换到含损坏子项的资料库 %s', async (field) => {
+  const { source, dest, file } = await setup()
+  const data = createReadyState()
+  const studio = migrate(data)
+  const saved = JSON.parse(JSON.stringify({ ...data, studio, studioRevision: 1, history: {}, schema: 1 }))
+  const event = saved.studio.book.events[0]
+  const { holding, media } = event.profile
+  if (field === 'media') media.playlists.pause = [null]
+  else if (field === 'channels') delete media.channels.video
+  else if (field === 'customSponsors') event.matches[0].customSponsors = [null]
+  else if (field === 'sponsorSlots') holding.sponsors = []
+  else if (field === 'timeLabel') holding.matches[0].timeLabel = {}
+  else if (field === 'emptyOverride') event.matches[0].customSponsors = []
+  else if (field === 'badLogo') holding.matches[0].teamA.logo = null
+  else if (field === 'customTime') event.matches[0].time = {}
+  else if (field === 'brand') event.profile.brand.zero = {}
+  else if (field === 'published') saved.live.holding.sponsors[0].logo = null
+  else holding[field][0] = null
+  await writeFile(file, JSON.stringify(saved))
+  await expect(copyLibrary(source, dest)).rejects.toThrow()
+  await expect(readFile(path.join(dest, 'data/state.json'))).rejects.toThrow()
+})
+
+it('上传跨越换场时写回原单场，保留另一窗口更新，原场删除后素材仍可复用', () => {
+  const initial = migrate(createReadyState())
+  const event = activeEvent(initial.book)
+  event.currentId = event.matches[0].id
+  event.matches[0].customMedia = structuredClone(matchProfile(initial).media)
+  const latest = structuredClone(initial)
+  const target = activeEvent(latest.book)
+  target.currentId = target.matches[1].id
+  target.matches[0].stage = '新阶段'
+  const added = [{ id: 'new', url: '/assets/new.mp3', name: '新歌' }]
+  const next = appendUploads(initial, latest, 'pause', added)
+  expect(activeEvent(next.book).matches[0]).toMatchObject({
+    stage: '新阶段',
+    customMedia: { playlists: { pause: added } },
+  })
+  expect(matchProfile(next).media.playlists.pause).toEqual([])
+  target.matches.shift()
+  const missing = appendUploads(initial, latest, 'pause', added)
+  expect(missing.catalog).toContainEqual(added[0])
+  expect(matchProfile(missing).media.playlists.pause).toEqual([])
 })

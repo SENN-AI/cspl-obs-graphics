@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Snapshot, Studio } from './model'
-import type { MediaStatus, MediaCommand } from '../media/model'
+import { appendUploads, type Snapshot, type Studio } from './model'
+import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
 import { combine } from '../shared/reconcile.mjs'
@@ -66,12 +66,18 @@ export async function api<T>(path: string, data?: unknown, method = data ? 'POST
   if (!response.ok) throw new Failure(result.error || '操作失败', result)
   return result
 }
+let activeUploads = 0
 export async function upload(file: File) {
-  const isVideo = /\.(webm|mp4)$/i.test(file.name)
-  const form = new FormData()
-  const payload = file.type.startsWith('image/') ? (await prepareImageForUpload(file)).file : file
-  form.append(isVideo ? 'video' : 'asset', payload)
-  return (await api<{ url: string }>(isVideo ? 'videos' : 'assets', form)).url
+  activeUploads++
+  try {
+    const isVideo = /\.(webm|mp4)$/i.test(file.name)
+    const form = new FormData()
+    const payload = file.type.startsWith('image/') ? (await prepareImageForUpload(file)).file : file
+    form.append(isVideo ? 'video' : 'asset', payload)
+    return (await api<{ url: string }>(isVideo ? 'videos' : 'assets', form)).url
+  } finally {
+    activeUploads--
+  }
 }
 
 export function useDirector() {
@@ -176,6 +182,13 @@ export function useDirector() {
     window.clearTimeout(scheduled.current)
     scheduled.current = window.setTimeout(() => void flush().catch(() => {}), 350)
   }
+  function append(kind: Channel, items: Track[]) {
+    const latest = current.current?.studio
+    if (!state || !latest) return
+    const next = appendUploads(state.studio, latest, kind, items)
+    change(next)
+    if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在素材库')
+  }
   const reverse = () => {
     const prev = undo.current.at(-1)
     if (!prev || !current.current) return
@@ -261,6 +274,7 @@ export function useDirector() {
     }
     document.addEventListener('visibilitychange', onVisible)
     const unsubscribe = desktop.onRequest(async (key) => {
+      if ((key === 'sleep' || key === 'flush') && activeUploads) throw Error('请等待素材上传完成')
       if (key === 'sleep') {
         if (
           undo.current.length ||
@@ -302,6 +316,7 @@ export function useDirector() {
     act,
     run,
     saving,
+    append,
     flush,
     reverse,
     undoCount,

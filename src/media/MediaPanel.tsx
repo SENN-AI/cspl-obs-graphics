@@ -37,7 +37,7 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
     const added: Track[] = [];
     const failed: string[] = [];
     for (const [i, file] of files.entries()) {
-      if (!latest.current) return;
+      if (!latest.current && !panel.append) return;
       setProgress(`上传${names[kind]} ${i + 1}/${files.length}`);
       try {
         const url = await panel.upload(file);
@@ -47,12 +47,15 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
       }
     }
     const current = latest.current;
-    if (!current) return;
-    const items = tracks(current.config, kind);
-    if (added.length) current.onChange(updateList(current.config, kind, [...items, ...added]));
+    if (added.length && panel.append) panel.append(kind, added);
+    else if (added.length && current) {
+      const items = tracks(current.config, kind);
+      current.onChange(updateList(current.config, kind, [...items, ...added]));
+    }
     const result = [`${names[kind]}已添加 ${added.length} 项`, ...failed].join(' · ');
     setMessage(result);
-    current.notify(result);
+    if (current) current.notify(result);
+    else if (failed.length) panel.notify(result);
     setProgress('');
   };
   return <div className="cspl-media-line">

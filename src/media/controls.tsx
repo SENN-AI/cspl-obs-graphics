@@ -6,7 +6,7 @@ export function updateSettings(
   { config, onChange }: MediaPanelProps, kind: Channel, changes: Partial<Settings>,
 ) {
   const next = { ...config.channels[kind], ...changes };
-  onChange({ ...config, channels: { ...config.channels, [kind]: next } });
+  onChange({ ...config, channels: { ...config.channels, [kind]: next } }, kind + '.' + Object.keys(changes)[0]);
 }
 
 export function IconButton({ title, disabled, action, children }: {
@@ -35,7 +35,7 @@ export function Source({ config, onChange }: MediaPanelProps) {
   return <label className="cspl-media-field">中场声源
     <select value={config.holdingSource} onChange={event => onChange({
       ...config, holdingSource: event.currentTarget.value as typeof config.holdingSource,
-    })}>
+    }, 'holdingSource')}>
       <option value="music">挂机音乐</option>
       <option value="video">视频原声</option>
       <option value="silent">静音</option>

@@ -1,4 +1,14 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, session, Tray, utilityProcess } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  session,
+  Tray,
+  utilityProcess,
+} from 'electron'
 import fs from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -190,6 +200,19 @@ async function quit() {
     stopping = false
   }
 }
+let credentialQueue = Promise.resolve()
+function serializeCredentials<T>(operation: () => Promise<T>): Promise<T> {
+  const task = credentialQueue.then(operation)
+  credentialQueue = task.then(
+    () => undefined,
+    () => undefined,
+  )
+  return task
+}
+async function syncCredentials(child: Electron.UtilityProcess | undefined) {
+  const credentials = await prefs.secrets()
+  if (child && service === child) child.postMessage(credentials)
+}
 function launch() {
   const child = utilityProcess.fork(path.join(app.getAppPath(), 'server', 'index.mjs'), [], {
     env: {
@@ -213,9 +236,8 @@ function launch() {
         return
       }
       ready = true
-      const secrets = await prefs.secrets()
+      await serializeCredentials(() => syncCredentials(child))
       if (service !== child) return
-      child.postMessage(secrets)
       log('service.ready')
       openWindow(false)
     }
@@ -301,13 +323,15 @@ async function boot() {
         prefs.root,
         typeof value === 'string' && /^draft-[a-z]+$/.test(value) ? value : 'live',
       )
-    const result = await prefs.command(key, value)
-    if (['settings', 'password', 'rotateKey'].includes(key)) {
-      service?.postMessage(await prefs.secrets())
+    if (!['settings', 'password', 'rotateKey', 'showKey', 'info'].includes(key))
+      return prefs.command(key, value)
+    return serializeCredentials(async () => {
+      const result = await prefs.command(key, value)
+      if (key === 'showKey' || key === 'info') return result
+      await syncCredentials(service)
       if (key === 'settings') prefs.bind(trigger)
       return prefs.info()
-    }
-    return result
+    })
   })
   launch()
 }

@@ -1,3 +1,4 @@
+import { validateState, validateStudio } from '../state-format.mjs'
 import { isDeepStrictEqual as same } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,7 +38,7 @@ export function createStore({ get, commit, dataDir }) {
     const { brand } = profile(studio)
     const adapt = (live) => ({ ...live, brand: live.brand ?? brand, eventId: studio.book.activeId })
     const previous = state.previousLive?.revision ? state.previousLive : null
-    commit({
+    const migration = {
       studio,
       live: adapt(state.live),
       previousLive: previous ? adapt(previous) : null,
@@ -47,7 +48,9 @@ export function createStore({ get, commit, dataDir }) {
       history: {},
       schema: 1,
       draft: scene(studio, state.draft, 'matchup'),
-    })
+    }
+    validateState({ ...state, ...migration })
+    commit(migration)
   }
   const { studio, draft } = get()
   for (const event of studio.book.events) {
@@ -66,6 +69,7 @@ export function createStore({ get, commit, dataDir }) {
     if (!base) throw Object.assign(Error('草稿版本已过期，请重新载入'), { code: 'EXPIRED' })
     const studio = combine(base, next, state.studio, '', resolveAt === state.studioRevision)
     if (same(studio, state.studio)) return
+    validateStudio(studio)
     if (
       !keyed(studio.book.events) ||
       !studio.book.events.some((e) => e.id === studio.book.activeId) ||

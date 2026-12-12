@@ -34,7 +34,9 @@ async function capture(mode: string) {
         }
       : undefined
   flushSync(() =>
-    root.render(<GraphicRenderer data={{ ...data, bpPlayback, holdingCountdown: s.clock }} visible capture />),
+    root.render(
+      <GraphicRenderer data={{ ...data, bpPlayback, holdingCountdown: s.clock }} visible capture />,
+    ),
   )
   await document.fonts.ready
   await Promise.all([...document.images].map((img) => img.decode()))
@@ -68,7 +70,9 @@ function App() {
   const p = matchProfile(studio)
   const current = event.matches.find((item) => item.id === event.currentId)
   const patch = (update: Partial<Profile>) => {
-    const library = update.media ? [...Object.values(update.media.playlists).flat(), ...update.media.videos] : []
+    const library = update.media
+      ? [...Object.values(update.media.playlists).flat(), ...update.media.videos]
+      : []
     const catalog = library.length
       ? Array.from(new Map([...studio.catalog, ...library].map((t) => [t.url, t])).values())
       : studio.catalog
@@ -91,10 +95,11 @@ function App() {
     catalog: studio.catalog,
     status: c.monitor?.media ?? null,
     upload,
+    append: c.append,
     notify: c.notify,
-    onChange: (media) => {
+    onChange: (media, field) => {
       patch({ media })
-      if (page === '直播台') void c.mix({ action: 'configure' })
+      if (page === '直播台' && field) void c.mix({ action: 'configure', value: field })
     },
     send: (cmd) => {
       void c.mix(cmd).catch(() => {})
@@ -102,7 +107,8 @@ function App() {
   }
   const props = { s, c, patch }
   const m = c.monitor
-  const warning = m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
+  const warning =
+    m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
   const goTo = (v: string) => {
     go(v)
     branding(false)

@@ -1,3 +1,4 @@
+import { isolation } from './verify-isolation.mjs'
 import { windows, shortcuts, tray } from './verify-windows.mjs'
 import { interlocks, damagedSecret } from './verify-interlocks.mjs'
 import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
@@ -279,6 +280,7 @@ async function run(test) {
 }
 if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
 if (!soak) {
+  await isolation(port, exe)
   const fresh = await fixture()
   const previous = root
   root = fresh

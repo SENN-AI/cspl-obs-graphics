@@ -1,7 +1,16 @@
-import { createBook, activeEvent, ordered, type SeasonBook, type SeasonEvent } from '../season/model'
+import { updateList, fileLimit } from '../media/library'
+import {
+  updateEvent,
+  setMatch,
+  createBook,
+  activeEvent,
+  ordered,
+  type SeasonBook,
+  type SeasonEvent,
+} from '../season/model'
 import { syncDraftWithLibrary } from '../shared/library'
 import { projectDraft } from '../season/projection'
-import { createMediaConfig, type MediaConfig, type Track } from '../media/model'
+import { createMediaConfig, tracks, type Channel, type MediaConfig, type Track } from '../media/model'
 import { createBroadcastConfig, type BroadcastConfig } from '../broadcast/model'
 import {
   createDefaultHoldingConfig,
@@ -79,7 +88,30 @@ export function matchProfile(studio: Studio) {
     holding: { ...base.holding, sponsors: current.customSponsors ?? base.holding.sponsors },
   }
 }
-export function initProfile(draft: GraphicDraft, custom: boolean, cues = createDefaultAudioCueState()): Profile {
+export function appendUploads(atStart: Studio, latest: Studio, kind: Channel, items: Track[]) {
+  const source = activeEvent(atStart.book)
+  const custom = source.matches.find((m) => m.id === source.currentId)?.customMedia
+  const dest = latest.book.events.find((e) => e.id === source.id)
+  const match = custom && dest?.matches.find((m) => m.id === source.currentId)
+  const original = dest && profileFor(dest)
+  const media = custom ? match?.customMedia : original?.media
+  const catalog = Array.from(new Map([...latest.catalog, ...items].map((t) => [t.url, t])).values())
+  const studio = { ...latest, catalog }
+  if (!dest || !media) return studio
+  const all = [...tracks(media, kind), ...items]
+  if (all.length > fileLimit(kind)) return studio
+  const next = updateList(media, kind, all)
+  const revised = match
+    ? setMatch(dest, { ...match, customMedia: next })
+    : { ...dest, profile: { ...original, media: next } }
+  return { ...studio, book: updateEvent(latest.book, revised) }
+}
+
+export function initProfile(
+  draft: GraphicDraft,
+  custom: boolean,
+  cues = createDefaultAudioCueState(),
+): Profile {
   const holding = structuredClone(draft.holding)
   if (custom) holding.announcements = ['比赛将在倒计时结束后继续']
   return {
