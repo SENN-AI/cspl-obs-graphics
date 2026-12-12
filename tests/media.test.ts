@@ -278,7 +278,7 @@ it('淡化按真实时钟到达目标，取消后无延迟音量写入', async (
   expect(levels.at(-1)).toBe(0.2);
 });
 
-it('真实渲染控制面板与折叠混音器，无音视频元素与自动播放', () => {
+it('真实渲染控制面板与默认展开的混音器，无音视频元素与自动播放', () => {
   const { media, session } = scenario();
   const panel = {
     config: media, status: null, send: session.dispatch.bind(session), onChange: session.configure.bind(session),
@@ -288,7 +288,9 @@ it('真实渲染控制面板与折叠混音器，无音视频元素与自动播�
   const mixer = renderToStaticMarkup(createElement(Mixer, panel));
   expect(lists).toContain('播放 A');
   expect(mixer).toContain('紧急停止');
-  expect(mixer).toContain('aria-expanded="false"');
+  expect(mixer).toContain('aria-expanded="true"');
+  expect(mixer.match(/class="cspl-media-strip"/g)).toHaveLength(6);
+  expect(lists).toContain('单条音量');
   expect(lists + mixer).not.toMatch(/<audio|<video|autoPlay/i);
   expect(session.runs()).toEqual([]);
 });
@@ -486,7 +488,7 @@ describe('离线 Chromium 真实解码与控制台交互', () => {
     expect(await page.evaluate(() => studio.config.playlists.pause[0].id)).toBe('B');
     await page.getByRole('button', { name: '播放 B' }).click();
     expect(await page.evaluate(() => studio.command)).toMatchObject({ action: 'play:pause', value: 'B' });
-    await page.getByRole('button', { name: '混音器' }).click();
+    expect(await page.locator('.cspl-media-strip').count()).toBe(6);
     await page.getByRole('button', { name: '全静音', exact: true }).click();
     expect(await page.evaluate(() => studio.command?.action)).toBe('mute');
     expect(await page.locator('audio, video').count()).toBe(0);

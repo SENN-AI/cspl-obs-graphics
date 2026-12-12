@@ -95,7 +95,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
             placeholder={'12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 待定 BO1'} />
         </label>
         <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
-        <details><summary>查看 JSON 示例</summary>
+        <details open><summary>JSON 示例</summary>
           <pre>{'[{"date":"2026-12-12","time":"18:30","teamA":"星火","teamB":"北辰","bestOf":"BO3"}]'}</pre>
         </details>
       </div>
@@ -115,8 +115,12 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   </section>;
 }
 
-export function BpImport({ event, library, date, apply, cancel, match }: Props & { match?: SeasonMatch }) {
-  const [source, setSource] = useState('');
+type BpEntry = { text: string; change: (text: string) => void };
+
+export function BpImport({ event, library, date, apply, cancel, match, entry }: Props & { match?: SeasonMatch; entry?: BpEntry }) {
+  const [input, setInput] = useState('');
+  const source = entry ? entry.text : input;
+  const setSource = entry ? entry.change : setInput;
   const [target, setTarget] = useState(match ? 'match:' + match.id : '');
   const [override, setOverride] = useState(false);
   const [id] = useState(() => crypto.randomUUID());
@@ -133,6 +137,23 @@ export function BpImport({ event, library, date, apply, cancel, match }: Props &
     if (!result?.next || !result.target) return;
     apply(result.next, result.target.id, '已写入 ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
   }
+  const conflict = result?.conflict && <label className="ss-check ss-warning">
+    <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
+    {result.conflict}，同时修改所选场次赛制
+  </label>;
+  if (entry) return <div className="ss-stack ss-tight">
+    <div className="ss-bar">
+      <h3>地图 BP</h3>
+      {source && <button className="ss-end ss-primary" disabled={!result?.next} onClick={commit}>确认导入</button>}
+    </div>
+    <textarea rows={2} spellCheck={false} value={source} aria-label="本场 BP 文本"
+      placeholder="粘贴 BP 文本，自动核对队名、地图和选边"
+      onChange={e => { setSource(e.target.value); setOverride(false); }} />
+    {result?.error && <p className="ss-warning" role="alert">{result.error}</p>}
+    {conflict}
+    {result?.target && result.bp && !result.error &&
+      <ol>{cardLabels(result.target, result.bp, !!result.reversed).map((label, i) => <li key={i}>{label}</li>)}</ol>}
+  </div>;
   return <section className="ss-surface ss-stack">
     <div className="ss-bar">
       <h3>{match ? '按场导入 BP' : '快速导入 BP'}</h3>
@@ -164,10 +185,7 @@ export function BpImport({ event, library, date, apply, cancel, match }: Props &
         {result?.target && <strong>{identity(result.target)}</strong>}
         {result?.reversed && <small className="ss-warning">右队先手。本场画面按 BP 顺序，赛程保持原顺序。</small>}
         {result?.target?.bp && <small>确认后将覆盖这场已有的 {result.target.bp.mode} BP。</small>}
-        {result?.conflict && <label className="ss-check ss-warning">
-          <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
-          {result.conflict}，同时修改所选场次赛制
-        </label>}
+        {conflict}
         {result?.target && result.bp && !result.error && <ol>
           {cardLabels(result.target, result.bp, !!result.reversed).map((label, index) => <li key={index}>{label}</li>)}
         </ol>}

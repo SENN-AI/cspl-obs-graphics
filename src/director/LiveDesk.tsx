@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   ChevronRight,
-  ChevronDown,
+  ArrowUp,
+  FolderOpen,
   Expand,
   EyeOff,
   Gamepad2,
@@ -13,8 +14,7 @@ import {
   VolumeX,
   Trophy,
   Timer,
-  SkipForward,
-  Undo2,
+  RotateCcw,
   Radio,
 } from 'lucide-react'
 import { activeEvent, chooseCurrent, nextMatchId, schedulePage } from '../season/model'
@@ -27,19 +27,29 @@ import { type Control, desktop, api } from './control'
 import { captions, profile, scene, scenes, type Snapshot } from './model'
 
 type Props = { s: Snapshot; c: Control }
-export function TimeControls({ s, c }: Props) {
-  const [minutes, setMinutes] = useState('10')
+function ClockValue({ s, c }: Props) {
   const [, tick] = useState(0)
   const clock = c.monitor?.clock ?? s.clock
   const left = getHoldingRemainingSeconds(clock)
   const running = clock.status === 'running'
-  const next = activeEvent(s.studio.book).matches.find((m) => m.id === nextMatchId(s.studio.book))
   useEffect(() => {
     if (running) {
       const t = setInterval(() => tick((n) => n + 1), 500)
       return () => clearInterval(t)
     }
   }, [running])
+  if (clock.status === 'complete') return '已归零'
+  if (!left && clock.status === 'idle') return '∞'
+  return [Math.floor(left / 60), left % 60].map((n) => String(n).padStart(2, '0')).join(':')
+}
+
+export function TimeControls({ s, c }: Props) {
+  const [minutes, setMinutes] = useState('10')
+  const clock = c.monitor?.clock ?? s.clock
+  const left = getHoldingRemainingSeconds(clock)
+  const running = clock.status === 'running'
+  const nextId = nextMatchId(s.studio.book)
+  const next = activeEvent(s.studio.book).matches.find((m) => m.id === nextId)
   async function setClock(action: string, seconds?: number) {
     try {
       await api('clock', { action, seconds })
@@ -55,19 +65,12 @@ export function TimeControls({ s, c }: Props) {
     void setClock('start', seconds)
   }
   return (
-    <div className="timer-tools">
+    <section id="time-tools" className="timer-tools" aria-label="中场计时">
       <div className="inline">
         <Timer size={18} />
+        <b>中场计时</b>
         <strong>
-          {clock.status === 'complete'
-            ? '已归零'
-            : !left && clock.status === 'idle'
-              ? '∞'
-              : Math.floor(left / 60)
-                  .toString()
-                  .padStart(2, '0') +
-                ':' +
-                (left % 60).toString().padStart(2, '0')}
+          <ClockValue s={s} c={c} />
         </strong>
         <button
           onClick={() =>
@@ -86,29 +89,31 @@ export function TimeControls({ s, c }: Props) {
           </button>
         ))}
       </div>
-      <details>
-        <summary>设定时长</summary>
-        <div className="inline">
-          {[1, 3, 5, 10, 15, 30].map((n) => (
-            <button key={n} onClick={() => setClock('start', n * 60)}>
-              {n} 分
-            </button>
-          ))}
-          <input
-            type="number"
-            min={1}
-            max={10080}
-            aria-label="自定义分钟"
-            value={minutes}
-            onChange={(e) => setMinutes(e.target.value)}
-          />
-          <button onClick={() => setClock('start', Number(minutes) * 60)}>开始</button>
-          <button onClick={until}>到下一场</button>
-          <button onClick={() => setClock('infinite')}>不限时</button>
-          <button onClick={() => setClock('reset')}>重置</button>
-        </div>
-      </details>
-    </div>
+      <div className="inline presets">
+        {[1, 3, 5, 10, 15, 30].map((n) => (
+          <button key={n} onClick={() => setClock('start', n * 60)}>
+            {n} 分
+          </button>
+        ))}
+        <input
+          type="number"
+          min={1}
+          max={10080}
+          aria-label="自定义分钟"
+          value={minutes}
+          onChange={(e) => setMinutes(e.target.value)}
+        />
+        <button
+          disabled={!Number.isInteger(+minutes) || +minutes < 1 || +minutes > 10080}
+          onClick={() => setClock('start', Number(minutes) * 60)}
+        >
+          按分钟开始
+        </button>
+        <button onClick={until}>到下一场</button>
+        <button onClick={() => setClock('infinite')}>不限时</button>
+        <button onClick={() => setClock('reset')}>重置</button>
+      </div>
+    </section>
   )
 }
 export function Cues({ c }: Pick<Props, 'c'>) {
@@ -170,8 +175,8 @@ export function OutputLine({ s, c }: Props) {
         <Radio />
         {!c.online ? '最后状态' : air.visible ? '输出显示中' : '输出已隐藏'}
       </span>
-      <b>{air.revision ? captions[air.card || air.template] : '尚未同步'}</b>
-      <small>{!m?.connected ? '输出页未接入' : arrived ? '输出已确认' : '等待回执'}</small>
+      {air.revision > 0 && <b>{captions[air.card || air.template]}</b>}
+      {!!m?.connected && <small>{arrived ? '输出已确认' : '等待回执'}</small>}
     </div>
   )
 }
@@ -184,8 +189,6 @@ export function LiveDesk({
 }: Props & { manage: (mode: 'bp' | 'schedule' | 'manage') => void; mixer: MediaPanelProps }) {
   const [selected, select] = useState('matchup')
   const [compare, toggle] = useState(false)
-  const [more, open] = useState(false)
-  const [showMixer, setMixer] = useState(false)
   const [visible, setVisible] = useState(!document.hidden)
   useEffect(() => {
     const event = () => setVisible(!document.hidden)
@@ -206,7 +209,8 @@ export function LiveDesk({
   const label = (k: string) => captions[k] ?? actions.find((a) => a.id === k)?.label ?? k
   function switchTo(id: string) {
     if (event.currentId === id) return
-    if (onair.visible && event.currentId && !window.confirm('切换当前比赛？正在播出的画面将保持不变。')) return
+    if (onair.visible && event.currentId && !window.confirm('切换当前比赛？正在播出的画面将保持不变。'))
+      return
     c.change({ ...studio, book: chooseCurrent(studio.book, id) })
   }
   function launch(key: string) {
@@ -220,6 +224,18 @@ export function LiveDesk({
   const audio = c.monitor?.media
   const playing = audio && Object.values(audio.channels).find((v) => v?.state === 'playing')
   const sync = isDraftSynced(draft, onair)
+  const previewLabels: Record<string, string> = {
+    today: '赛程',
+    matchup: '对阵',
+    bp: '地图 BP',
+    break: '中场',
+    opening: '开场',
+    ending: '结束',
+    announcement: '公告',
+  }
+  function jump(id: string) {
+    document.getElementById(id)?.scrollIntoView({ block: 'start' })
+  }
   if (!event.matches.length)
     return (
       <div className="first-show">
@@ -250,21 +266,19 @@ export function LiveDesk({
       </div>
     )
   return (
-    <div className="live-grid">
+    <div className="live-grid" id="desk">
       <header className="match-strip">
-        <div>
-          <small>
-            {event.name} {event.season}　/　{page.date || '本场比赛'}　·　{active?.bestOf || event.defaultMode}
-          </small>
+        <div className="match-identity">
           <h1>
             {active ? (
               <>
                 {active.teamA.name || '待定'} <em>VS</em> {active.teamB.name || '待定'}
               </>
             ) : (
-              '准备今天的比赛'
+              '选择本场比赛'
             )}
           </h1>
+          <span>{[active?.time, active?.bestOf, active?.stage].filter(Boolean).join('　')}</span>
         </div>
         <div className="inline">
           {active && <button onClick={() => manage('bp')}>{active.bp ? '核对 BP' : '粘贴 BP'}</button>}
@@ -286,102 +300,134 @@ export function LiveDesk({
         </div>
       </header>
       <div className="program-pane">
-        <div className="section-line">
-          <b>准备画面</b>
-          <span>
-            {captions[draft.card || draft.template]}　·　{sync ? '与播出一致' : '静音预览'}
-          </span>
-          <button onClick={() => toggle(!compare)}>
-            <Expand />
-            {compare ? '收起对比' : '对比输出'}
-          </button>
-        </div>
-        <div className={'screens' + (compare ? ' compare' : '')}>
-          <div className="screen">{visible && <PreviewFrame data={draft} />}</div>
-          <div className="screen pip" title="已同步版本" onClick={() => toggle(!compare)}>
-            {visible && onair.revision > 0 && (
-              <PreviewFrame data={{ ...onair, visible: true, holdingCountdown: c.monitor?.clock }} />
-            )}
-            <span>{onair.revision ? '播出版' : '未同步'}</span>
+        <div className="scene-line">
+          <b>预览</b>
+          <div className="choose" role="group" aria-label="准备画面">
+            {Object.keys(scenes).map((k) => (
+              <button
+                key={k}
+                aria-pressed={selected === k}
+                title={'预览' + label(k)}
+                onClick={() => select(k)}
+              >
+                {previewLabels[k]}
+              </button>
+            ))}
           </div>
         </div>
-
+        <div className={'screens' + (compare && onair.revision ? ' compare' : '')}>
+          <div className="screen">
+            {prereq ? <div className="no-bp">本场还没有 BP</div> : visible && <PreviewFrame data={draft} />}
+          </div>
+          {compare && onair.revision > 0 && (
+            <div className="screen" title="已同步版本">
+              {visible && (
+                <PreviewFrame data={{ ...onair, visible: true, holdingCountdown: c.monitor?.clock }} />
+              )}
+              <span>播出版</span>
+            </div>
+          )}
+        </div>
         <div className="inline publish">
-          <select aria-label="准备画面" value={selected} onChange={(e) => select(e.target.value)}>
-            {Object.keys(scenes).map((k) => (
-              <option key={k} value={k}>
-                {label(k)}
-              </option>
-            ))}
-          </select>
           <button className="primary" onClick={() => launch(selected)}>
             <Play />
             {prereq ? '导入 BP' : '播出' + label(selected)}
           </button>
-
-          <button onClick={() => open(!more)}>
-            更多
-            <ChevronDown />
+          <button disabled={prereq} onClick={() => c.act(selected, { hidden: true })}>
+            同步并隐藏
           </button>
-        </div>
-        {more && (
-          <div className="inline more">
-            <button onClick={() => c.act(selected, { hidden: true })}>同步并隐藏</button>
+          {onair.revision > 0 && !onair.visible && (
             <button onClick={() => c.act('show')}>显示已同步画面</button>
-            {onair.template === 'bp' && <button onClick={() => c.act('replay')}>重播 BP</button>}
+          )}
+          {onair.template === 'bp' && onair.revision > 0 && (
+            <button onClick={() => c.act('replay')}>重播 BP</button>
+          )}
+          {c.monitor?.previous != null && (
             <button
-              disabled={c.monitor?.previous == null}
               onClick={() => {
                 if (confirm('确认恢复上一播出版本？')) c.act('restore', { expected: c.monitor?.previous })
               }}
             >
+              <RotateCcw />
               恢复上一版
             </button>
-            {['draft', 'live'].map((mode) => (
-              <button
-                key={mode}
-                onClick={async () => {
-                  try {
-                    await c.flush()
-                    const result = await desktop.command('export', mode === 'draft' ? 'draft-' + selected : mode)
-                    c.notify('已导出 ' + result)
-                  } catch (e) {
-                    c.notify(String(e))
-                  }
-                }}
-              >
-                导出{mode === 'draft' ? '预览' : '播出版'} PNG
-              </button>
-            ))}
-            <button onClick={() => desktop.command('exports')}>打开目录</button>
-          </div>
-        )}
+          )}
+        </div>
+        <div className="inline exports">
+          {onair.revision > 0 && (
+            <button aria-pressed={compare} onClick={() => toggle(!compare)}>
+              <Expand />
+              {compare ? '单画面' : '对比输出'}
+            </button>
+          )}
+          {sync && !prereq && onair.revision > 0 && <span>与播出一致</span>}
+          {(onair.revision > 0 ? ['draft', 'live'] : ['draft']).map((mode) => (
+            <button
+              key={mode}
+              className={mode === 'draft' ? 'export-draft' : undefined}
+              disabled={mode === 'draft' && prereq}
+              onClick={async () => {
+                try {
+                  await c.flush()
+                  const result = await desktop.command(
+                    'export',
+                    mode === 'draft' ? 'draft-' + selected : mode,
+                  )
+                  c.notify('已导出 ' + result)
+                } catch (e) {
+                  c.notify(String(e))
+                }
+              }}
+            >
+              导出{mode === 'draft' ? '预览' : '播出'} PNG
+            </button>
+          ))}
+          <button aria-label="打开导出目录" title="打开导出目录" onClick={() => desktop.command('exports')}>
+            <FolderOpen />
+          </button>
+        </div>
       </div>
-      <div className="op-pane">
+      <aside className="op-pane">
         <div className="section-line">
-          <b>常用操作</b>
-          <span>点击立即播出</span>
+          <b>一键播出</b>
         </div>
         <div className="pinned">
           {pins.map((key) => (
             <button key={key} onClick={() => launch(key)}>
               {key === 'game' ? <Gamepad2 /> : key === 'break' ? <Timer /> : <Play />}
-              {key === 'game' ? '进入比赛' : label(key)}
+              {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
             </button>
           ))}
         </div>
         <div className="section-line">
+          <b>声音</b>
+          <span>{audio?.muted && !audio.cold ? '已静音' : playing?.name}</span>
+          <button onClick={() => jump('mix-tools')}>
+            <Music2 />
+            混音器
+          </button>
+        </div>
+        <Cues c={c} />
+        <div className="section-line">
           <b>赛程</b>
-          <span>{event.matches.length} 场</span>
+          <span>{page.date}</span>
+          <button onClick={() => manage('manage')}>
+            编辑场次
+            <ChevronRight />
+          </button>
         </div>
         <div className="fixtures">
           {page.matches.map((m) => (
-            <button key={m.id} onClick={() => switchTo(m.id)} className={m.id === active?.id ? 'selected' : ''}>
+            <button
+              key={m.id}
+              onClick={() => switchTo(m.id)}
+              className={m.id === active?.id ? 'selected' : ''}
+            >
               <time>{m.time || '待定'}</time>
               <b>
                 {m.teamA.name || '待定'} <em>vs</em> {m.teamB.name || '待定'}
               </b>
-              <small>{m.id === active?.id ? '当前' : m.status === 'finished' ? '结束' : '准备'}</small>
+              {m.id === active?.id ? <span>本场</span> : m.status === 'finished' && <span>结束</span>}
             </button>
           ))}
           {!page.matches.length && (
@@ -390,19 +436,26 @@ export function LiveDesk({
             </button>
           )}
         </div>
-        {(selected === 'break' || onair.template === 'holding' || c.monitor?.clock.status === 'running') && (
-          <TimeControls c={c} s={s} />
-        )}
-        <div className="section-line">
-          <b>声音</b>
-          <span>{audio?.muted && !audio.cold ? '已静音' : playing?.name || '等待播放'}</span>
-          <button onClick={() => setMixer(!showMixer)}>
-            <Music2 />
-            混音器
-          </button>
-        </div>
-        <Cues c={c} />
-        {showMixer && <Mixer {...mixer} />}
+        <button className="timer-jump" onClick={() => jump('time-tools')}>
+          <Timer />
+          中场计时
+          {(c.monitor?.clock ?? s.clock).status !== 'idle' && (
+            <strong>
+              <ClockValue s={s} c={c} />
+            </strong>
+          )}
+          <ChevronRight />
+        </button>
+      </aside>
+      <div className="desk-tools">
+        <TimeControls c={c} s={s} />
+        <section id="mix-tools">
+          <Mixer {...mixer} embedded />
+        </section>
+        <button onClick={() => jump('desk')}>
+          <ArrowUp />
+          回到预览
+        </button>
       </div>
     </div>
   )

@@ -35,7 +35,7 @@ function tone(hz) {
   return out
 }
 export async function fixture() {
-  const folder = path.resolve('work/v1')
+  const folder = path.resolve(process.env.CSPL_E2E_ROOT || 'work/v1')
   await mkdir(folder, { recursive: true })
   const root = await mkdtemp(path.join(folder, 'acceptance-'))
   return root

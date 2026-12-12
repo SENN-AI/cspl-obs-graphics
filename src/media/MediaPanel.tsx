@@ -101,7 +101,7 @@ function PlaylistSettings({ panel, kind }: { panel: MediaPanelProps; kind: Chann
 }
 
 function TransitionSettings({ config, onChange }: MediaPanelProps) {
-  return <details className="cspl-media-transitions">
+  return <details open className="cspl-media-transitions">
     <summary>全局淡入淡出</summary>
     <div className="cspl-media-line">
       {(['fadeInMs', 'fadeOutMs'] as const).map(key =>
@@ -140,7 +140,6 @@ function TrackEditor({ kind, item, change, remove }: {
 }
 
 function Rows({ panel, kind, query }: { panel: MediaPanelProps; kind: Channel; query: string }) {
-  const [editing, setEditing] = useState('');
   const [dragging, setDragging] = useState('');
   const { config, onChange, send, status } = panel;
   const items = tracks(config, kind);
@@ -169,8 +168,7 @@ function Rows({ panel, kind, query }: { panel: MediaPanelProps; kind: Channel; q
           }} onDragEnd={() => setDragging('')}><GripVertical />{String(index + 1).padStart(2, '0')}</span>
         <span className="cspl-media-name" title={item.name}>
           <strong>{item.name || '未命名'}</strong>
-          <small>{[item.group, excluded && '已跳过', item.muted ? '已静音' : (item.volume ?? 100) + '%',
-            live && '当前曲目'].filter(Boolean).join(' · ')}</small>
+          {(excluded || live || item.muted) && <small>{[excluded && '已停用', item.muted && '已静音', live && '当前曲目'].filter(Boolean).join(' · ')}</small>}
         </span>
         <div className="cspl-media-line">
           <IconButton title={'播放 ' + item.name} disabled={blocked || !playable.includes(item) || live}
@@ -182,12 +180,10 @@ function Rows({ panel, kind, query }: { panel: MediaPanelProps; kind: Channel; q
           <button type="button" aria-pressed={excluded} onClick={() => change({ visible: excluded })}>
             {excluded ? '恢复' : '停用'}
           </button>
-          <button type="button" aria-expanded={editing === item.id}
-            onClick={() => setEditing(editing === item.id ? '' : item.id)}>{editing === item.id ? '收起' : '编辑'}</button>
         </div>
       </div>
-      {editing === item.id && <TrackEditor kind={kind} item={item} change={change}
-        remove={() => commit(items.filter(t => t !== item))} />}
+      <TrackEditor kind={kind} item={item} change={change}
+        remove={() => commit(items.filter(t => t !== item))} />
     </li>;
   });
   if (!rows.some(Boolean)) return <div className="cspl-media-empty">{query ? '没有匹配的素材' : '列表为空，可批量添加本机文件'}</div>;

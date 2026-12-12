@@ -279,7 +279,7 @@ export function useDirector() {
         if (
           undo.current.length ||
           document.querySelector(
-            '.shade,.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea),.cspl-media-message,input[type=file]:focus',
+            '.shade,.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
           )
         )
           throw Error('保留当前编辑现场')

@@ -277,7 +277,7 @@ export function BrandPanel({ s, c, patch }: Props) {
         ))}
       </div>
       {current && (
-        <details>
+        <details open>
           <summary>
             本场单独设置 · {current.teamA.name} vs {current.teamB.name}
           </summary>
@@ -400,8 +400,9 @@ export function BrandPanel({ s, c, patch }: Props) {
 }
 export function History({ s, c }: Props) {
   const e = activeEvent(s.studio.book)
+  if (!s.versions.length) return null
   return (
-    <details className="subpage">
+    <details open className="subpage">
       <summary>当前比赛的历史版本 · {s.versions.length}</summary>
       {s.versions.map((v) => (
         <div className="inline" key={v.at}>

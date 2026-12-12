@@ -30,6 +30,7 @@ function Strip({ kind, panel }: { kind: Channel; panel: MediaPanelProps }) {
       <span className={playing ? 'cspl-media-live' : ''}>{state}</span>
       {current && <span>输出 {current.gain}%</span>}
     </div>
+    {(canPlay || current) && <>
     <select aria-label={name + '选播'} disabled={!canPlay} value={current?.id ?? ''}
       onChange={event => action('play', event.currentTarget.value)}>
       <option disabled value="">{items.length ? '选择曲目或片段播出' : '尚未添加素材'}</option>
@@ -51,12 +52,13 @@ function Strip({ kind, panel }: { kind: Channel; panel: MediaPanelProps }) {
       <IconButton title={name + '停止'} disabled={!current} action={() => action('stop')}><Square /></IconButton>
       <button type="button" disabled={!playing} onClick={() => action('fade')}>淡出</button>
     </div>
+    </>}
     <ChannelVolume kind={kind} panel={panel} />
   </section>;
 }
 
-export function Mixer(panel: MediaPanelProps) {
-  const [open, setOpen] = useState(false);
+export function Mixer(panel: MediaPanelProps & { embedded?: boolean }) {
+  const [open, setOpen] = useState(true);
   const { send, status } = panel;
   const active = channels.filter(kind => status?.channels[kind]);
   const muted = !!status?.muted && !status.cold;
@@ -64,22 +66,23 @@ export function Mixer(panel: MediaPanelProps) {
     active.length ? active.map(kind => names[kind]).join(' · ') : '空闲';
   return <section className="cspl-media cspl-media-mixer" aria-label="混音器">
     <div className="cspl-media-line">
+      {panel.embedded ? <strong className="cspl-media-title">混音器</strong> :
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown /> : <ChevronRight />}混音器
-      </button>
+      </button>}
       <span className="cspl-media-grow">{output}{status?.ducked && !status.muted ? ' · 背景降至 20%' : ''}</span>
       <button type="button" aria-pressed={muted}
         onClick={() => send(command(muted ? 'unmute' : 'mute'))}>
         {muted ? '解除全静音' : '全静音'}
       </button>
-      <button type="button" className="cspl-media-urgent"
-        onClick={() => send(command('emergency'))}>紧急停止</button>
+      {!panel.embedded && <button type="button" className="cspl-media-urgent"
+        onClick={() => send(command('emergency'))}>紧急停止</button>}
     </div>
     <Warning {...panel} />
     {open && <>
       <div className="cspl-media-line">
         <Source {...panel} />
-        <span>仅 OBS 发声 · 控制台静音</span>
+        {!panel.embedded && <span>仅 OBS 发声 · 控制台静音</span>}
       </div>
       <div className="cspl-media-strips">
         {channels.map(kind => <Strip key={kind} kind={kind} panel={panel} />)}

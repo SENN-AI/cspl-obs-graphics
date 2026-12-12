@@ -12,7 +12,7 @@ function Diagnostic({ info }: { info: Overview }) {
     </div>
     {info.streaming!==undefined&&<small>检查时　{info.streaming?'推流中':'未推流'}　{info.recording===undefined?'':info.recording?'正在录制':'未录制'}</small>}
     {info.stale && <p className="bcast-alert">上次检查结果已过期，请重新检查连接以更新列表。</p>}
-    <details>
+    <details open>
       <summary>{info.scenes.length} 个场景 · {info.inputs.length} 个来源</summary>
       <p>场景　{info.scenes.join('、') || '暂无'}</p>
       <p>来源　{info.inputs.map(item => item.name).join('、') || '暂无'}</p>

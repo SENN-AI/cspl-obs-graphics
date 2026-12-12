@@ -58,7 +58,7 @@ describe('赛事工作区和草稿投影', () => {
     }));
     expect(html).toContain('导入赛程');
     expect(html).toContain('快速导入 BP');
-    expect(html).toContain('尚未指定');
+    expect(html).toContain('添加新场次');
   });
 
   it('旧草稿去重，保留本场 BP、阶段、素材和季名，复制配置不复制比赛', () => {
@@ -308,11 +308,14 @@ describe('真实 BP 解析器和联动', () => {
     const html = renderToStaticMarkup(createElement(SeasonPanel, {
       book: start, library, onChange() { throw new Error('误触发更新'); }, notify() { throw new Error('误触发通知'); },
     }));
-    expect(html).toContain('查看七图');
-    expect(html).toContain('下一场');
+    expect(html).toContain('aria-label="七图顺序"');
+    expect(html.match(/<li data-kind=/g)).toHaveLength(7);
+    expect(html.match(/role="tab"/g)).toHaveLength(2);
     expect(html).toContain('20:00');
-    expect(html).toContain('正在编辑');
-    expect(html).toContain('已播版本不变');
+    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain('内部备注');
+    expect(html).not.toContain('<details');
+    expect(html).not.toContain('内部比分');
   });
 
   it('双重别名及图池外地图不允许自动绑定，七图集可来自更大的地图库', () => {

@@ -1,3 +1,5 @@
+import { createBpImportExample } from '../src/shared/bp-import.ts'
+import { eventMaps } from '../src/season/model.ts'
 import { isolation } from './verify-isolation.mjs'
 import { windows, shortcuts, tray } from './verify-windows.mjs'
 import { interlocks, damagedSecret } from './verify-interlocks.mjs'
@@ -77,6 +79,63 @@ async function layouts({ w, app, log }) {
     await snapshot(app, w, name)
   }
 }
+async function editDuringBroadcast(a) {
+  const { w, app, call, monitor, log } = a
+  const before = await monitor()
+  const event = async () => (await call('studio')).studio.book.events[0]
+  const current = (await event()).currentId
+  const { studio } = await call('studio')
+  const bpText = createBpImportExample('BO1', eventMaps(await event(), studio.library), '暮光', '北极')
+  const button = (p, name) => p.getByRole('button', { name, exact: true })
+  const first = (p) => p.getByRole('tab', { name: /星火/ })
+  const second = (p) => p.getByRole('tab', { name: /暮光/ })
+  const note = (p) => p.getByLabel('内部备注', { exact: true })
+  assert.equal(await w.locator('.cspl-media-strip').count(), 6)
+  assert.equal(await w.locator('details:not([open])').count(), 0)
+  for (const option of ['公告', '中场', '地图 BP', '对阵']) {
+    const scene = w.getByRole('group', { name: '准备画面' }).getByRole('button', { name: option, exact: true })
+    await scene.click()
+    assert.equal(await scene.getAttribute('aria-pressed'), 'true')
+    assert.deepEqual((await monitor()).live, before.live)
+  }
+  await button(w, '赛事管理').click()
+  assert.equal(await w.getByRole('tab').count(), 2)
+  assert.equal(await w.locator('.ss-maps li:visible').count(), 7)
+  assert(await note(w).isVisible())
+  await button(w, '独立编辑窗口').click()
+  const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
+  editor.setDefaultTimeout(6000)
+  await second(editor).click()
+  assert.equal(await first(w).getAttribute('aria-selected'), 'true')
+  await note(editor).fill('第二场备注')
+  const bp = editor.getByLabel('本场 BP 文本')
+  await bp.fill('输入错误')
+  assert(await button(editor, '确认导入').isDisabled())
+  assert.equal((await event()).matches[1].bp, undefined)
+  await bp.fill(bpText)
+  await button(editor, '关闭标签 暮光 vs 北极').click()
+  assert.equal(await first(editor).getAttribute('aria-selected'), 'true')
+  await editor.locator('.ss-list button').filter({ hasText: '暮光' }).click()
+  assert.equal(await note(editor).inputValue(), '第二场备注')
+  assert.equal(await bp.inputValue(), bpText)
+  await button(editor, '确认导入').click()
+  assert.equal(await editor.locator('.ss-maps li:visible').count(), 7)
+  await until(async () => (await event()).matches[1].bp?.mode === 'BO1', '确认后写入第二场 BP')
+  await second(editor).press('ArrowLeft')
+  assert.equal(await first(editor).getAttribute('aria-selected'), 'true')
+  assert.equal(await note(editor).inputValue(), '')
+  await until(async () => (await event()).matches[1].note === '第二场备注', '隔窗保存')
+  await second(w).click()
+  await until(async () => (await note(w).inputValue()) === '第二场备注', '隔窗读回')
+  await button(w, '直播台').click()
+  await button(w, '赛事管理').click()
+  assert.equal(await second(w).getAttribute('aria-selected'), 'true')
+  assert.equal((await event()).matches.length, 2)
+  assert.equal((await event()).currentId, current)
+  assert.deepEqual((await monitor()).live, before.live)
+  await button(w, '直播台').click()
+  await log('editing', { inlineBP: true, previewOnly: true, detached: true, reopen: true, keyboard: true, liveUnchanged: true })
+}
 async function pasteSchedule(a) {
   const { w, monitor, call, ack, openOutput, log } = a
   await snapshot(a.app, w, 'start')
@@ -110,6 +169,7 @@ async function pasteSchedule(a) {
     clicks: 2,
     withMaterialConfirmation: true,
   })
+  await editDuringBroadcast(a)
   const before = await monitor()
   w.once('dialog', (d) => d.accept())
   await w.getByRole('button', { name: '准备下一场' }).click()

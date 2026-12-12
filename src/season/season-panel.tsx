@@ -1,17 +1,22 @@
 import { useState } from 'react';
 import type { LibraryState } from '../shared/state.js';
 import {
-  activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, nextMatchId, ordered, refreshTeam, schedulePage, setMatch, statuses,
+  activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, ordered, refreshTeam, schedulePage, setMatch, statuses,
   updateEvent, type SeasonBook, type SeasonEvent, type SeasonMatch,
 } from './model.js';
 import { bpProblem, missingFields } from './projection.js';
 import { EventSettings, type SettingsAction } from './event-settings.js';
 import { fixture, identity, MatchEditor } from './match-editor.js';
 import { BpImport, ScheduleImport } from './imports.js';
+import { MatchTabs, type TabSession } from './match-tabs.js';
 import './season.css';
 
 export type SeasonPanelProps = {
   book: SeasonBook;
+  initialTabs?: TabSession;
+  rememberTabs?: (session: TabSession) => void;
+  popOut?: () => void;
+  history?: React.ReactNode;
   library: LibraryState;
   onChange: (next: SeasonBook) => void;
   notify: (msg: string) => void;
@@ -37,22 +42,49 @@ function searchable(m: SeasonMatch, library: LibraryState) {
   return keyOf([identity(m), m.note, ...aliases].join(' '));
 }
 
-function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps & { event: SeasonEvent }) {
+function Workspace({ book, library, onChange, notify, event, initialTabs, rememberTabs, popOut, history }: SeasonPanelProps & { event: SeasonEvent }) {
   const [view, setView] = useState<View>('list');
   const matches = ordered(event.matches).map(m => ({
     ...m, teamA: refreshTeam(m.teamA, library), teamB: refreshTeam(m.teamB, library),
   }));
   const current = matches.find(m => m.id === event.currentId);
-  const nextId = nextMatchId(book);
-  const next = matches.find(m => m.id === nextId);
   const schedule = schedulePage(event);
   const dates = [...new Set(matches.map(m => m.date))];
   const [filter, setFilter] = useState<Filter>(() => {
     if (dates.includes(today())) return { ...emptyFilter, date: today() };
     return current ? locate(matches, current) : { ...emptyFilter, date: dates[0] ?? allDates };
   });
-  const [editing, setEditing] = useState<string | undefined>(() => current?.id || matches.find(m => m.date === filter.date)?.id || matches[0]?.id);
-  const selected = matches.find(m => m.id === editing);
+  const [session, setSession] = useState<TabSession>(() => {
+    if (initialTabs?.eventId === event.id) return initialTabs;
+    const ids = [...new Set([...(current ? [current.id] : []), ...schedule.matches.map(m => m.id)])];
+    if (!ids.length && matches.length) ids.push(matches[0].id);
+    return { eventId: event.id, ids, active: ids[0] };
+  });
+  const byId = new Map(matches.map(item => [item.id, item]));
+  const tabs = session.ids.flatMap(id => byId.get(id) ?? []);
+  const selected = tabs.find(item => item.id === session.active) ?? tabs[0];
+  const paste = session.paste ?? {};
+  function remember(next: TabSession) {
+    setSession(next);
+    rememberTabs?.(next);
+  }
+  function changeTabs(ids: string[], active?: string) {
+    remember({ eventId: event.id, ids, active, paste });
+  }
+  function openTab(id: string, clearPaste = false) {
+    const ids = tabs.map(item => item.id);
+    remember({
+      eventId: event.id, ids: ids.includes(id) ? ids : [...ids, id], active: id,
+      paste: clearPaste ? { ...paste, [id]: '' } : paste,
+    });
+  }
+  function closeTab(id: string) {
+    const ids = tabs.map(item => item.id);
+    const index = ids.indexOf(id);
+    if (index < 0) return;
+    ids.splice(index, 1);
+    changeTabs(ids, selected?.id === id ? ids[index] ?? ids[index - 1] : selected?.id);
+  }
   const query = keyOf(filter.query);
   const date = filter.date === allDates ? today() : filter.date;
   const filtered = matches.filter(item => {
@@ -69,15 +101,20 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
   const save = (value: SeasonEvent) => onChange(updateEvent(book, value));
   const cancel = () => setView('list');
 
-  function focus(value: SeasonEvent, matchId: string | undefined) {
+  function focus(value: SeasonEvent, matchId: string | undefined, clearPaste = false) {
     const match = value.matches.find(item => item.id === matchId);
     if (!match) return;
-    setEditing(match.id);
+    openTab(match.id, clearPaste);
     setFilter(locate(ordered(value.matches), match));
   }
   function apply(value: SeasonEvent, matchId: string | undefined, message: string) {
     save(value);
-    focus(value, matchId);
+    focus(value, matchId, view === 'bp' || view === 'quick' || view === 'list');
+    if (!tabs.length && matchId) {
+      const targetDate = value.matches.find(m => m.id === matchId)?.date;
+      const ids = ordered(value.matches).filter(item => item.date === targetDate).slice(0, 4).map(item => item.id);
+      changeTabs([...new Set([...ids, matchId])], matchId);
+    }
     cancel();
     notify(message);
   }
@@ -97,8 +134,8 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
     const remaining = matches.filter(m => m.id !== id);
     const value = { ...event, matches: event.matches.filter(m => m.id !== id), currentId: event.currentId === id ? '' : event.currentId };
     save(value);
-    if (remaining.length) focus(value, value.currentId || remaining[0].id);
-    else { setFilter(emptyFilter); setEditing(undefined); }
+    closeTab(id);
+    if (!remaining.length) setFilter(emptyFilter);
     notify('已移除场次，已播版本不变');
   }
   function acceptSettings(value: SeasonEvent) {
@@ -116,38 +153,21 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
     return <BpImport {...importProps} match={view === 'bp' ? selected : undefined} />;
   }
 
-  return <div className="ss-stack">
-    <div className="ss-bar">
-      <select className="ss-grow" aria-label="赛事与赛季" value={event.id} onChange={e => onChange({ ...book, activeId: e.target.value })}>
-        {book.events.map(item => <option key={item.id} value={item.id}>{item.name} {item.season}</option>)}
-      </select>
-      <button onClick={() => setView('settings')}>赛事设置</button>
-      <button onClick={() => setView('copy')}>复制配置</button>
-      <button onClick={() => setView('new')}>新建赛事</button>
-      <button className="ss-end" onClick={() => setView('quick')}>快速导入 BP</button>
-      <button className="ss-primary" onClick={() => setView('schedule')}>导入赛程</button>
-    </div>
-    <div className="ss-context">
-      <div><span className="ss-current">本场</span>
-        {current ? <button onClick={() => focus(event, current.id)}>{identity(current)}</button> : <small>尚未指定</small>}
-      </div>
-      <div><small>下一场</small>
-        {next ? <button onClick={() => focus(event, next.id)}>{identity(next)}</button> : <small>暂无</small>}
-      </div>
-      <small>仅修改草稿 · 已播版本不变</small>
-    </div>
+  return <div className="ss-stack ss-workspace">
+    <MatchTabs tabs={tabs} active={selected?.id} current={current?.id} select={openTab}
+      close={closeTab} add={() => add(false)} popOut={popOut} />
     <div className="ss-columns">
-      <section className="ss-surface ss-stack">
+      <section className="ss-surface ss-stack ss-schedule">
         <div className="ss-bar">
-          <h3>赛程 · {matches.length}</h3>
-          <button className="ss-end" onClick={() => add(true)}>临时场</button>
-          <button onClick={() => add(false)}>＋ 添加场次</button>
+          <h3>赛程</h3>
+          <button className="ss-end ss-subtle" onClick={() => add(true)}>＋ 临时场</button>
+          <button onClick={() => setView('schedule')}>导入赛程</button>
         </div>
         <div className="ss-filters">
           <select aria-label="按日期筛选" value={filter.date} onChange={e => changeFilter({ date: e.target.value })}>
             <option value={allDates}>全部日期</option>
             {filter.date !== allDates && !dates.includes(filter.date) && <option value={filter.date}>{filter.date || '日期待定'}</option>}
-            {dates.map(d => <option key={d} value={d}>{d === today() ? '今天 · ' : ''}{d || '日期待定'}</option>)}
+            {dates.map(d => <option key={d} value={d}>{d === today() ? '今天 · ' + d.slice(5) : d || '日期待定'}</option>)}
           </select>
           <select aria-label="按赛况筛选" value={filter.status} onChange={e => changeFilter({ status: e.target.value })}>
             <option value="">全部赛况</option><option value="missing">待补资料</option>
@@ -157,13 +177,13 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
         </div>
         <div className="ss-list">
           {visible.map(item => {
-            const problem = bpProblem(item, event, library);
-            return <button key={item.id} aria-pressed={editing === item.id} onClick={() => setEditing(item.id)}>
-              <span><b>{item.time || '--:--'}</b><small>{item.date || '日期待定'}</small></span>
-              <span><strong>{fixture(item)}</strong>
-                <small>{[item.bestOf, item.stage, item.temporary && '临时', missingFields(item).length > 0 && '待补', problem || 'BP 已齐'].filter(Boolean).join(' · ')}</small>
-              </span>
-              <span>{item.id === event.currentId && <b className="ss-current">本场</b>}<small>{item.disposition==='deferred'?'已延期':item.disposition==='cancelled'?'已取消':statuses[item.status]}</small></span>
+            const status = item.disposition === 'deferred' ? '延期' : item.disposition === 'cancelled' ? '取消' :
+              item.status !== 'upcoming' ? statuses[item.status] : item.temporary ? '临时' : '';
+            return <button key={item.id} aria-pressed={selected?.id === item.id} onClick={() => openTab(item.id)}
+              title={identity(item) + ' · ' + (bpProblem(item, event, library) || 'BP 已齐')}>
+              <span><b>{item.time || '--:--'}</b>{filter.date === allDates && <small>{item.date?.slice(5) || '待定'}</small>}</span>
+              <strong>{fixture(item)}</strong>
+              <span>{item.id === event.currentId && <b className="ss-current">本场</b>}{status && <small>{status}</small>}</span>
             </button>;
           })}
           {!visible.length && <div className="ss-empty">
@@ -171,24 +191,42 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
               : <><span>尚无场次，可批量粘贴赛程或直接添加。</span><button onClick={() => setView('schedule')}>粘贴赛程</button></>}
           </div>}
         </div>
-        <div className="ss-bar">
-          <small>{filtered.length} 场 · 第 {page + 1} / {pages} 页</small>
+        {pages > 1 && <div className="ss-bar">
+          <span>{page + 1} / {pages} 页</span>
           <button className="ss-end" disabled={!page} onClick={() => changeFilter({ page: page - 1 })}>上一页</button>
           <button disabled={page + 1 >= pages} onClick={() => changeFilter({ page: page + 1 })}>下一页</button>
-        </div>
-        {!!matches.length && <div className="ss-bar ss-rule">
-          <small>赛程预告 · {schedule.date || '日期待定'} · 第 {schedule.page + 1} 页</small>
-          {isSchedule ? <span className="ss-end">当前草稿页</span> :
-            <button className="ss-end" onClick={() => setFilter({ ...emptyFilter, date: schedule.date, page: schedule.page })}>定位草稿页</button>}
-          {!isSchedule && !!visible.length && !query && !filter.status && filter.date !== allDates &&
-            <button onClick={() => { save({ ...event, schedule: { date, page } }); notify('赛程预告已使用此页'); }}>使用此页</button>}
         </div>}
+        {current && !visible.some(m => m.id === current.id) &&
+          <button onClick={() => focus(event, current.id)}>定位本场 · {fixture(current)}</button>}
+        {!!matches.length && !isSchedule && <div className="ss-bar ss-rule">
+          <button onClick={() => setFilter({ ...emptyFilter, date: schedule.date, page: schedule.page })}>定位预告页</button>
+          {!isSchedule && !!visible.length && !query && !filter.status && filter.date !== allDates &&
+            <button onClick={() => { save({ ...event, schedule: { date, page } }); notify('赛程预告已使用此页'); }}>用此页做预告</button>}
+        </div>}
+        <div className="ss-event ss-stack">
+          <select aria-label="赛事与赛季" value={event.id} onChange={e => onChange({ ...book, activeId: e.target.value })}>
+            {book.events.map(item => <option key={item.id} value={item.id}>{item.name} {item.season}</option>)}
+          </select>
+          <div className="ss-bar">
+            <button onClick={() => setView('settings')}>赛事设置</button>
+            <button onClick={() => setView('copy')}>复制配置</button>
+            <button onClick={() => setView('new')}>新建赛事</button>
+          </div>
+          <button onClick={() => setView('quick')}>快速导入 BP</button>
+        </div>
       </section>
+      <div id="match-editor" role="tabpanel" aria-labelledby={selected && 'tab-' + selected.id}>
       {selected ? <MatchEditor key={selected.id} event={event} match={selected} library={library} save={edit}
+        bpEntry={<BpImport {...importProps} match={selected} entry={{
+          text: paste[selected.id] || '',
+          change: text => remember({ ...session, paste: { ...paste, [selected.id]: text } }),
+        }} />}
         openBp={() => setView('bp')} remove={() => remove(selected.id)}
         choose={() => { onChange(chooseCurrent(book, selected.id)); focus(event, selected.id); notify('已设为本场，预告与挂机跟随本场所在页'); }} />
-        : <div className="ss-empty ss-surface"><span>{matches.length ? '选择一场开始编辑' : '可先在赛事设置中选择参赛队和七图池'}</span>
-          <button onClick={() => setView('settings')}>设置参赛队与图池</button></div>}
+        : <div className="ss-empty ss-surface"><span>{matches.length ? '从赛程重新打开场次' : '导入赛程，或添加第一场比赛'}</span>
+          <button className="ss-primary" onClick={() => add(false)}>添加新场次</button></div>}
+      {selected && selected.id === current?.id && history}
+      </div>
     </div>
   </div>;
 }

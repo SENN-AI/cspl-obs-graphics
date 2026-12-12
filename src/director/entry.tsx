@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Settings2, PanelsTopLeft, Undo2, AlertTriangle, Monitor } from 'lucide-react'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
+import type { TabSession } from '../season/match-tabs'
 import { BpImport, ScheduleImport } from '../season/imports'
 import { activeEvent, chooseCurrent, updateEvent, setMatch } from '../season/model'
 import type { MediaPanelProps } from '../media/model'
@@ -44,7 +45,7 @@ async function capture(mode: string) {
 }
 function App() {
   const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
-  const [brand, branding] = useState(false)
+  const tabSession = useRef<TabSession | undefined>(undefined)
   const [bp, importing] = useState(false)
   const [schedule, pasting] = useState(false)
   const [info, set] = useState<Machine>()
@@ -56,6 +57,9 @@ function App() {
       .catch((e) => c.notify(String(e)))
   }
   useEffect(reload, [])
+  useEffect(() => {
+    if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
+  }, [page])
   const s = c.state
   if (!s || !info)
     return (
@@ -111,7 +115,6 @@ function App() {
     m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
   const goTo = (v: string) => {
     go(v)
-    branding(false)
     importing(false)
   }
   return (
@@ -125,7 +128,7 @@ function App() {
               <i>///</i> CSPL
             </strong>
             <nav>
-              {['直播台', '赛事管理', '素材库'].map((v) => (
+              {['直播台', '赛事管理', '赛事包装', '素材库'].map((v) => (
                 <button key={v} aria-current={v === page ? 'page' : undefined} onClick={() => goTo(v)}>
                   {v}
                 </button>
@@ -161,44 +164,28 @@ function App() {
               />
             )}
             {page === '赛事管理' && (
-              <>
-                <div className="inline subsections">
-                  <button className={!brand ? 'selected' : ''} onClick={() => branding(false)}>
-                    比赛与 BP
-                  </button>
-                  <button className={brand ? 'selected' : ''} onClick={() => branding(true)}>
-                    赛事包装
-                  </button>
-                  {!query.has('editor') && (
-                    <button onClick={() => desktop.command('editor')}>
-                      <PanelsTopLeft />
-                      独立编辑窗口
-                    </button>
-                  )}
-                </div>
-                {brand ? (
-                  <BrandPanel key={event.id + current?.id} {...props} />
-                ) : (
-                  <>
-                    <SeasonPanel
-                      library={studio.library}
-                      book={studio.book}
-                      notify={c.notify}
-                      onChange={(book) => {
-                        if (
-                          m?.live.visible &&
-                          activeEvent(book).id !== event.id &&
-                          !confirm('切换赛事准备区？当前播出画面将保持不变。')
-                        )
-                          return
-                        c.change({ ...studio, book: addProfiles(book, s.draft) })
-                      }}
-                    />
-                    <History {...props} />
-                  </>
-                )}
-              </>
+              <SeasonPanel
+                initialTabs={tabSession.current}
+                rememberTabs={(session) => {
+                  tabSession.current = session
+                }}
+                popOut={query.has('editor') ? undefined : () => desktop.command('editor')}
+                history={<History {...props} />}
+                library={studio.library}
+                book={studio.book}
+                notify={c.notify}
+                onChange={(book) => {
+                  if (
+                    m?.live.visible &&
+                    activeEvent(book).id !== event.id &&
+                    !confirm('切换赛事准备区？当前播出画面将保持不变。')
+                  )
+                    return
+                  c.change({ ...studio, book: addProfiles(book, s.draft) })
+                }}
+              />
             )}
+            {page === '赛事包装' && <BrandPanel key={event.id + current?.id} {...props} />}
             {page === '素材库' && <Library key={current?.id ?? event.id} {...props} mixer={mixer} />}
             {page === '设置' && <Settings {...props} info={info} reload={reload} />}
           </section>
