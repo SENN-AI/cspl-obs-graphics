@@ -151,14 +151,14 @@ export function preferences(profile: string, isolated: string | undefined) {
     if (key === 'folder') return shell.openPath(root)
     if (key === 'exports') return shell.openPath(path.join(root, 'exports'))
     if (key === 'update') {
-      const response = await fetch('https://api.github.com/repos/SENN-AI/cspl-obs-graphics/releases/latest', {
+      const response = await fetch('https://api.github.com/repos/SENN-AI/senn-studio/releases/latest', {
         signal: AbortSignal.timeout(9000),
       })
       if (!response.ok) throw Error('暂时无法检查版本，请稍后再试')
       const data = (await response.json()) as { tag_name: string; body: string }
       return { tag: data.tag_name, notes: data.body?.slice(0, 2000) }
     }
-    if (key === 'releases') return shell.openExternal('https://github.com/SENN-AI/cspl-obs-graphics/releases')
+    if (key === 'releases') return shell.openExternal('https://github.com/SENN-AI/senn-studio/releases')
     if (key === 'diagnostics') {
       const dest = await dialog.showSaveDialog({
         title: '导出脱敏日志',

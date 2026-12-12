@@ -1,10 +1,12 @@
-# CSPL 导播台
+# SENN Studio
 
-[![CI](https://github.com/SENN-AI/cspl-obs-graphics/actions/workflows/ci.yml/badge.svg)](https://github.com/SENN-AI/cspl-obs-graphics/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CI](https://github.com/SENN-AI/senn-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/SENN-AI/senn-studio/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-在 Windows 电脑上准备电竞赛事，通过一个 OBS 浏览器来源播出画面和声音。把全天赛程一次粘进来，按场次导入 BP。比赛中点「进入比赛」即可交还游戏画面，无需逐回合填比分。导播台预览始终静音，编辑草稿不会改变正在播出的版本。
+SENN Studio 是一款面向电竞赛事的 Windows 导播台。一次粘贴全天赛程，按场次导入地图 BP，通过一个 OBS 浏览器来源播出画面和声音。比赛开始时点「进入比赛」即可交还游戏画面，无需逐回合填比分。导播台预览始终静音，编辑草稿不会改变正在播出的版本。
 
-本分支是 **1.0.0-rc.1 候选版**。[下载 Windows x64 预发布安装程序](https://github.com/SENN-AI/cspl-obs-graphics/releases/tag/v1.0.0-rc.1) · [查看 0.3.0 正式版](https://github.com/SENN-AI/cspl-obs-graphics/releases/tag/v0.3.0)。0.3.0 用户请按原版本的说明启动，升级前完整保留旧库。
+**[下载 Windows x64 候选版 v1.0.0-rc.1](https://github.com/SENN-AI/senn-studio/releases/download/v1.0.0-rc.1/CSPL-Director-1.0.0-rc.1-x64.exe)** · [预发布说明](https://github.com/SENN-AI/senn-studio/releases/tag/v1.0.0-rc.1) · [查看正式版 v0.3.0](https://github.com/SENN-AI/senn-studio/releases/tag/v0.3.0)
+
+当前候选版安装后仍显示为「CSPL 导播台」。0.3.0 用户请按原版本的说明启动，升级前完整保留旧库。
 
 ## 第一次使用
 
