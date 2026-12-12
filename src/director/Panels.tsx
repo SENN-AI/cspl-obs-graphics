@@ -6,6 +6,7 @@ import { MediaPanel, type MediaPanelProps } from '../media'
 import { type LibraryTeam, type LibraryMap } from '../shared/state'
 import { type Snapshot, matchProfile, type Profile } from './model'
 import { upload, type Control } from './control'
+import { ThemeColor } from './Dialogs'
 
 type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
 function ImageField({
@@ -60,7 +61,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
   const opened = useRef<Asset | undefined>(undefined)
   const { studio } = s
   const list: Asset[] = type === 'tracks' ? [] : studio.library[type]
-  const save = (item: Asset, remove = false) => {
+  const save = async (item: Asset, remove = false) => {
     const original = opened.current
     if (!remove && original?.id === item.id) {
       const latest = list.find((t) => t.id === item.id)
@@ -77,9 +78,18 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
     const names = (t: Asset) => [t.name, ...(t.aliases ?? [])].map(normalize)
     if (!remove && list.some((a) => a.id !== item.id && names(a).some((n) => names(item).includes(n))))
       return c.notify('名称或别名与已有资料重复')
-    if (remove && !confirm('移出资料库？已上传文件及播出快照会保留。')) return
     if (remove && studio.book.events.some((e) => e.mapIds.includes(item.id) || e.teamIds.includes(item.id)))
       return c.notify('仍在赛事名单或七图池内，请先在赛事设置调整')
+    if (
+      remove &&
+      !(await c.confirmEdit({
+        title: '移出资料库？',
+        message: '将移出「' + name + '」。已上传的文件和播出快照都会保留。',
+        action: '移出资料库',
+        danger: true,
+      }))
+    )
+      return
     const next = list.filter((t) => t.id !== item.id)
     if (!remove) next.push({ ...item, name })
     c.change({ ...studio, library: { ...studio.library, [type]: next } })
@@ -107,7 +117,11 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
             <button
               className="primary"
               onClick={() =>
-                edit({ id: crypto.randomUUID(), name: '', ...(type === 'teams' ? { logo: '' } : { image: '' }) })
+                edit({
+                  id: crypto.randomUUID(),
+                  name: '',
+                  ...(type === 'teams' ? { logo: '' } : { image: '' }),
+                })
               }
             >
               添加{type === 'teams' ? '战队' : '地图'}
@@ -165,7 +179,9 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
               <div className="inline">
                 <button
                   className="primary"
-                  onClick={() => save({ ...draft, aliases: draft.aliases?.map((a) => a.trim()).filter(Boolean) })}
+                  onClick={() =>
+                    save({ ...draft, aliases: draft.aliases?.map((a) => a.trim()).filter(Boolean) })
+                  }
                 >
                   保存
                 </button>
@@ -175,7 +191,9 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
           )}
           <div className="asset-list">
             {list
-              .filter((t) => [t.name, ...(t.aliases ?? [])].some((v) => v.toLowerCase().includes(q.toLowerCase())))
+              .filter((t) =>
+                [t.name, ...(t.aliases ?? [])].some((v) => v.toLowerCase().includes(q.toLowerCase())),
+              )
               .map((item) => {
                 const src = 'logo' in item ? item.logo : item.image
                 return (
@@ -207,9 +225,20 @@ export function BrandPanel({ s, c, patch }: Props) {
   const event = activeEvent(s.studio.book)
   const current = event.matches.find((m) => m.id === event.currentId)
   const { brand, holding, manual, media } = matchProfile(s.studio)
-  const override = (key: 'customMedia' | 'customSponsors', enabled: boolean) => {
+  const override = async (key: 'customMedia' | 'customSponsors', enabled: boolean) => {
     if (!current) return
-    if (!enabled && !confirm('恢复使用赛事默认配置？可用撤销找回本场设置。')) return
+    if (
+      !enabled &&
+      !(await c.confirmEdit({
+        title: '恢复赛事默认配置？',
+        message:
+          '本场将使用赛事的' +
+          (key === 'customMedia' ? '音乐与视频列表' : '赞助商') +
+          '。可用撤销找回本场设置。',
+        action: '恢复默认',
+      }))
+    )
+      return
     const value = key === 'customMedia' ? media : holding.sponsors
     const updated = setMatch(event, { ...current, [key]: enabled ? structuredClone(value) : undefined })
     c.change({ ...s.studio, book: updateEvent(s.studio.book, updated) })
@@ -243,11 +272,11 @@ export function BrandPanel({ s, c, patch }: Props) {
         </button>
         {brand.custom && (
           <>
-            <input
-              type="color"
-              aria-label="主题色"
+            <ThemeColor
+              key={brand.accent}
               value={brand.accent}
-              onChange={(e) => patch({ brand: { ...brand, accent: e.target.value } })}
+              apply={(accent) => patch({ brand: { ...brand, accent } })}
+              stop={() => c.act('emergency')}
             />
             <ImageField
               value={brand.logo}
@@ -410,8 +439,14 @@ export function History({ s, c }: Props) {
             {new Date(v.at).toLocaleString()}　{v.match.teamA.name} vs {v.match.teamB.name}　{v.match.bestOf}
           </span>
           <button
-            onClick={() => {
-              if (confirm('恢复到这份草稿？播出画面保持不变。'))
+            onClick={async () => {
+              if (
+                await c.confirmEdit({
+                  title: '恢复这份草稿？',
+                  message: '将恢复到 ' + new Date(v.at).toLocaleString() + ' 的草稿。播出画面保持不变。',
+                  action: '恢复草稿',
+                })
+              )
                 c.change({ ...s.studio, book: updateEvent(s.studio.book, setMatch(e, v.match)) })
             }}
           >

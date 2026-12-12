@@ -69,13 +69,18 @@ async function layouts({ w, app, log }) {
         width: innerWidth,
         height: innerHeight,
         overflow: canvas.scrollWidth - canvas.clientWidth,
+        split: rect('.op-pane').right <= rect('.screen').left && rect('.screen').width > 0,
+        exports: rect('.exports').bottom <= rect('.transport').top,
         panic: rect('.panic').bottom <= innerHeight,
         common: rect('.cue-buttons').bottom <= rect('.transport').top,
         publish: rect('.publish .primary').bottom <= rect('.transport').top,
       }
     })
     await log('layout', { name, ...report })
-    assert(report.overflow <= 2 && report.panic && report.common && report.publish, JSON.stringify(report))
+    assert(
+      report.split && report.exports && report.overflow <= 2 && report.panic && report.common && report.publish,
+      JSON.stringify(report),
+    )
     await snapshot(app, w, name)
   }
 }
@@ -136,13 +141,37 @@ async function editDuringBroadcast(a) {
   await button(w, '直播台').click()
   await log('editing', { inlineBP: true, previewOnly: true, detached: true, reopen: true, keyboard: true, liveUnchanged: true })
 }
+async function switchTools({ w, monitor }) {
+  const frame = w.locator('.preview-frame')
+  const bounds = await frame.boundingBox()
+  const beforeTools = (await monitor()).live
+  for (const [name, content] of [['中场计时', '开始计时'], ['混音器', '混音器'], ['现场', '一键播出']]) {
+    await w.getByRole('button', { name, exact: true }).click()
+    await w.locator('.desk-content:visible').getByText(content, { exact: true }).waitFor()
+    assert.deepEqual(await frame.boundingBox(), bounds)
+    assert.deepEqual((await monitor()).live, beforeTools)
+  }
+}
+
 async function pasteSchedule(a) {
   const { w, monitor, call, ack, openOutput, log } = a
   await snapshot(a.app, w, 'start')
-  await w.getByRole('button', { name: '导入赛程' }).click()
-  await w.locator('.dialog textarea').fill('2026年12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 北极 BO1')
-  await w.getByRole('button', { name: '合并 2 场' }).click()
-  await w.locator('.match-strip').getByText(/星火/).waitFor()
+  const button = (name) => w.getByRole('button', { name, exact: true })
+  const decision = w.getByRole('alertdialog')
+  const importSchedule = async () => {
+    await button('导入赛程').click()
+    const dialog = w.getByRole('dialog', { name: '导入赛程' })
+    await dialog.locator('textarea').fill('2026年12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 北极 BO1')
+    await button('合并 2 场').click()
+    await w.locator('.match-strip').getByText(/星火/).waitFor()
+  }
+  await importSchedule()
+  await w.locator('.choose').getByText('地图 BP').click()
+  await w.locator('.no-bp').waitFor()
+  await button('撤销编辑').click()
+  await w.locator('.screen .event-card').waitFor()
+  await importSchedule()
+  await w.locator('.choose').getByText('对阵', { exact: true }).click()
   await w.getByRole('button', { name: '粘贴 BP' }).click()
   const field = w.locator('.dialog textarea')
   const example = await field.getAttribute('placeholder')
@@ -158,6 +187,7 @@ async function pasteSchedule(a) {
   assert(!s.live.visible)
   const page = await openOutput()
   await layouts(a)
+  await switchTools(a)
   const start = performance.now()
   await w.locator('.publish .primary').click()
   await w.getByRole('button', { name: '确认继续' }).click()
@@ -171,8 +201,17 @@ async function pasteSchedule(a) {
   })
   await editDuringBroadcast(a)
   const before = await monitor()
-  w.once('dialog', (d) => d.accept())
-  await w.getByRole('button', { name: '准备下一场' }).click()
+  await switchTools(a)
+  const next = button('准备下一场')
+  await next.click()
+  await decision.getByText(/暮光/).waitFor()
+  assert(await button('取消').evaluate((el) => document.activeElement === el))
+  await w.keyboard.press('Escape')
+  await decision.waitFor({ state: 'hidden' })
+  assert(await next.evaluate((el) => document.activeElement === el))
+  assert.equal((await call('studio')).studio.book.events[0].currentId, s.studio.book.events[0].currentId)
+  await next.click()
+  await decision.getByRole('button', { name: '切换比赛' }).click()
   await w.locator('.match-strip').getByText(/暮光/).waitFor()
   await w.locator('.save-label').getByText('已保存').waitFor()
   assert.deepEqual((await monitor()).live, before.live)
@@ -182,8 +221,19 @@ async function pasteSchedule(a) {
   await w.locator('.pinned').getByText('地图 BP').click()
   await w.getByRole('button', { name: '确认继续' }).click()
   await until(async () => (await monitor()).live.template === 'bp', 'BP')
-  await w.locator('.panic').click()
+  await button('恢复上一版').click()
+  await decision.getByRole('button', { name: '取消' }).click()
+  assert.equal((await monitor()).live.template, 'bp')
+  await button('设置').click()
+  await button('退出导播台').click()
+  await decision.getByRole('button', { name: '取消' }).click()
+  assert((await monitor()).live.visible)
+  await button('直播台').click()
+  await button('恢复上一版').click()
+  await decision.getByRole('button', { name: '紧急停止' }).click()
   await until(async () => !(await monitor()).live.visible, '紧急停止')
+  assert.equal((await monitor()).live.template, 'bp')
+  await log('dialogs', { cancel: true, focus: true, switch: true, exitCancel: true, emergency: true })
   assert.equal(await w.locator('video,audio').count(), 0)
 }
 async function integration(a) {

@@ -4,13 +4,12 @@ import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
 import { combine } from '../shared/reconcile.mjs'
+import type { DesktopBridge, Question } from '../shared/desktop'
+import { useQuestion } from './Dialogs'
 
 declare global {
   interface Window {
-    director: {
-      command: (key: string, value?: unknown) => Promise<unknown>
-      onRequest: (fn: (key: string) => Promise<void>) => () => void
-    }
+    director: DesktopBridge
     imageReady?: Promise<void>
   }
 }
@@ -100,7 +99,13 @@ export function useDirector() {
   const actionEpoch = useRef(0)
   const cancel = useRef(0)
   const requestSeq = useRef(0)
-  const [choice, ask] = useState<{ lines: string[]; accept: (value: boolean) => void }>()
+  const { question, ask, answer } = useQuestion()
+  async function confirmEdit(prompt: Question) {
+    if (!(await ask(prompt))) return false
+    if (JSON.stringify(state?.studio) === JSON.stringify(current.current?.studio)) return true
+    notify('草稿已变更，请核对后重新操作')
+    return false
+  }
   function apply(next: Snapshot) {
     version.current = next.revision
     current.current = next
@@ -203,10 +208,27 @@ export function useDirector() {
   }
   async function resolve(keep: boolean) {
     if (!keep) {
+      if (
+        !(await confirmEdit({
+          title: '载入最新草稿？',
+          message: '本窗口尚未保存的修改将被放弃。正在播出的画面保持不变。',
+          action: '放弃修改并载入',
+          danger: true,
+        }))
+      )
+        return
       await reload(true)
       return
     }
-    if (conflict && !confirm('仅保留本窗口发生冲突的字段，其他字段合并最新内容？')) return
+    if (
+      conflict &&
+      !(await confirmEdit({
+        title: '保留本窗口的修改？',
+        message: '仅用本窗口的值覆盖冲突字段，其他字段会合并最新内容。',
+        action: '保留并合并',
+      }))
+    )
+      return
     resolveAt.current = conflict
     block.current = false
     fail('')
@@ -216,10 +238,7 @@ export function useDirector() {
     const fast = ['emergency', 'hide', 'stop', 'mute'].includes(action)
     if (action === 'emergency' || action === 'hide') {
       cancel.current++
-      ask((c) => {
-        c?.accept(false)
-        return undefined
-      })
+      answer(false)
     }
     const key = cancel.current
     const epoch = actionEpoch.current
@@ -232,7 +251,7 @@ export function useDirector() {
         result = await api('action', request)
       } catch (e) {
         if (!(e instanceof Failure) || !e.info.warnings || key !== cancel.current) throw e
-        const accepted = await new Promise<boolean>((accept) => ask({ lines: e.info.warnings!, accept }))
+        const accepted = await ask({ title: '上屏前确认', message: e.info.warnings, action: '确认继续' })
         if (!accepted || key !== cancel.current) return
         result = await api('action', { action, payload: { ...request.payload, approved: e.info.approved } })
       }
@@ -274,6 +293,8 @@ export function useDirector() {
     }
     document.addEventListener('visibilitychange', onVisible)
     const unsubscribe = desktop.onRequest(async (key) => {
+      if (typeof key !== 'string') return ask(key)
+      if (key === 'dismiss') return answer(false)
       if ((key === 'sleep' || key === 'flush') && activeUploads) throw Error('请等待素材上传完成')
       if (key === 'sleep') {
         if (
@@ -320,11 +341,10 @@ export function useDirector() {
     flush,
     reverse,
     undoCount,
-    choice,
-    answer: (answer: boolean) => {
-      choice?.accept(answer)
-      ask(undefined)
-    },
+    question,
+    ask,
+    confirmEdit,
+    answer,
   }
 }
 export type Control = ReturnType<typeof useDirector>

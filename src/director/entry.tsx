@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Settings2, PanelsTopLeft, Undo2, AlertTriangle, Monitor } from 'lucide-react'
+import { Settings2, PanelsTopLeft, Undo2, AlertTriangle } from 'lucide-react'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
@@ -12,6 +12,7 @@ import { api, desktop, useDirector, upload, type Machine } from './control'
 import { addProfiles, matchProfile, scene, type Snapshot, type Profile } from './model'
 import { Mini, LiveDesk, Stop, OutputLine } from './LiveDesk'
 import { Settings } from './Settings'
+import { Decision, StudioDialog } from './Dialogs'
 import { History, Library, BrandPanel } from './Panels'
 import './output.css'
 import './studio.css'
@@ -46,8 +47,7 @@ async function capture(mode: string) {
 function App() {
   const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
   const tabSession = useRef<TabSession | undefined>(undefined)
-  const [bp, importing] = useState(false)
-  const [schedule, pasting] = useState(false)
+  const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
   const c = useDirector()
   const reload = () => {
@@ -61,12 +61,15 @@ function App() {
     if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
   }, [page])
   const s = c.state
+  const stop = () => c.act('emergency')
+  const decision = c.question && <Decision question={c.question} answer={c.answer} stop={stop} />
   if (!s || !info)
     return (
       <main className="waiting">
         <h2>CSPL　/　导播台</h2>
         <span>{c.message || '正在读取本机资料…'}</span>
         <button onClick={() => location.reload()}>重新连接</button>
+        {decision && <div className="director">{decision}</div>}
       </main>
     )
   const studio = s.studio
@@ -110,12 +113,14 @@ function App() {
     },
   }
   const props = { s, c, patch }
+  const ImportPanel = importMode === 'schedule' ? ScheduleImport : BpImport
+  const closeImport = () => setImport(undefined)
   const m = c.monitor
   const warning =
     m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
   const goTo = (v: string) => {
     go(v)
-    importing(false)
+    setImport(undefined)
   }
   return (
     <main className={'director' + (mini ? ' mini' : '')}>
@@ -156,10 +161,18 @@ function App() {
               <LiveDesk
                 {...props}
                 mixer={mixer}
+                warning={
+                  c.online &&
+                  warning && (
+                    <button className="issue" title={warning} onClick={() => goTo('设置')}>
+                      <AlertTriangle />
+                      <span>{warning}</span>
+                    </button>
+                  )
+                }
                 manage={(mode) => {
-                  if (mode === 'bp') importing(true)
-                  else if (mode === 'schedule') pasting(true)
-                  else goTo('赛事管理')
+                  if (mode === 'manage') goTo('赛事管理')
+                  else setImport(mode)
                 }}
               />
             )}
@@ -174,14 +187,20 @@ function App() {
                 library={studio.library}
                 book={studio.book}
                 notify={c.notify}
-                onChange={(book) => {
+                onChange={async (book) => {
+                  const target = activeEvent(book)
                   if (
                     m?.live.visible &&
-                    activeEvent(book).id !== event.id &&
-                    !confirm('切换赛事准备区？当前播出画面将保持不变。')
+                    target.id !== event.id &&
+                    !(await c.confirmEdit({
+                      title: '切换赛事准备区？',
+                      message: '将准备「' + target.name + ' ' + target.season + '」。当前播出画面保持不变。',
+                      action: '切换赛事',
+                    }))
                   )
-                    return
+                    return false
                   c.change({ ...studio, book: addProfiles(book, s.draft) })
+                  return true
                 }}
               />
             )}
@@ -210,81 +229,40 @@ function App() {
           服务已断开，请在 OBS 中隐藏来源。正在重连…
         </aside>
       )}
-      {c.online && warning && !mini && page === '直播台' && (
-        <button className="issue" onClick={() => goTo('设置')}>
-          <AlertTriangle />
-          {warning}
-        </button>
+      {importMode && (
+        <StudioDialog
+          mode="import"
+          title={importMode === 'schedule' ? '导入赛程' : '导入 BP'}
+          cancel={closeImport}
+          stop={stop}
+        >
+          <ImportPanel
+            event={event}
+            library={studio.library}
+            date={
+              current?.date ??
+              new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+            }
+            match={current}
+            cancel={closeImport}
+            apply={(changed, focus, message) => {
+              let book = updateEvent(studio.book, changed)
+              if (!event.currentId && focus) book = chooseCurrent(book, focus)
+              c.change({ ...studio, book })
+              closeImport()
+              c.notify(message)
+            }}
+          />
+        </StudioDialog>
       )}
-      {schedule && (
-        <div className="shade">
-          <div className="dialog ss-panel">
-            <ScheduleImport
-              event={event}
-              library={studio.library}
-              date={
-                current?.date ??
-                new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-              }
-              cancel={() => pasting(false)}
-              apply={(changed, focus, message) => {
-                let book = updateEvent(studio.book, changed)
-                if (!event.currentId && focus) book = chooseCurrent(book, focus)
-                c.change({ ...studio, book })
-                pasting(false)
-                c.notify(message)
-              }}
-            />
-          </div>
-        </div>
-      )}
-      {bp && (
-        <div className="shade">
-          <div className="dialog ss-panel">
-            <BpImport
-              event={event}
-              library={studio.library}
-              date={current?.date ?? ''}
-              match={current}
-              cancel={() => importing(false)}
-              apply={(changed, focus, message) => {
-                let book = updateEvent(studio.book, changed)
-                if (!event.currentId && focus) book = chooseCurrent(book, focus)
-                c.change({ ...studio, book })
-                importing(false)
-                c.notify(message)
-              }}
-            />
-          </div>
-        </div>
-      )}
-      {c.choice && (
-        <div className="shade">
-          <div className="dialog" role="alertdialog">
-            <h2>上屏前确认</h2>
-            {c.choice.lines.map((line, i) => (
-              <p key={i}>{line}</p>
-            ))}
-            <div className="inline">
-              <button onClick={() => c.answer(false)}>取消</button>
-              <button className="primary" onClick={() => c.answer(true)}>
-                确认继续
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {decision}
       {c.error && (
         <aside className="conflict">
           <span>{c.error}</span>
           <button onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}>
             {c.conflict ? '保留本窗口的冲突字段' : '重试保存'}
           </button>
-          <button
-            onClick={() => {
-              if (confirm('放弃本窗口未保存内容，载入最新草稿？')) void c.resolve(false)
-            }}
-          >
+          <button onClick={() => void c.resolve(false).catch((e) => c.notify(String(e)))}>
             载入最新草稿
           </button>
         </aside>
@@ -293,19 +271,6 @@ function App() {
         <div className="notification" role="status" onClick={() => c.notify('')}>
           {c.message}
         </div>
-      )}
-      {(bp || schedule || c.choice) && (
-        <button
-          className="panic safety"
-          onClick={() => {
-            c.answer(false)
-            importing(false)
-            pasting(false)
-            c.act('emergency')
-          }}
-        >
-          紧急停止
-        </button>
       )}
     </main>
   )

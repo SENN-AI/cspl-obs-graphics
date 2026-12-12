@@ -38,8 +38,19 @@ export async function windows(a) {
     for (const candidate of [w, editor]) if (await candidate.locator('.conflict').isVisible()) return candidate
   }, '同字段冲突')
   const intended = await stage(conflicted).inputValue()
-  conflicted.once('dialog', (d) => d.accept())
+  const decision = conflicted.getByRole('alertdialog')
+  await conflicted.getByText('载入最新草稿').click()
+  await decision.getByRole('button', { name: '取消' }).click()
+  assert.equal(await stage(conflicted).inputValue(), intended)
+  const beforeExit = (await a.monitor()).live
+  await w.evaluate(() => window.director.command('quit'))
+  await w.getByRole('alertdialog').getByRole('button', { name: '退出导播台' }).click()
+  await decision.getByText('暂未退出').waitFor()
+  await decision.getByRole('button', { name: '知道了' }).click()
+  assert.equal(await stage(conflicted).inputValue(), intended)
+  assert.deepEqual((await a.monitor()).live, beforeExit)
   await conflicted.getByText('保留本窗口的冲突字段').click()
+  await decision.getByRole('button', { name: '保留并合并' }).click()
   await until(async () => (await read()).stage === intended, '人工确认冲突')
   const editorHidden = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('editor=1'))
@@ -48,7 +59,7 @@ export async function windows(a) {
   })
   assert(editorHidden)
   await w.getByRole('button', { name: '直播台', exact: true }).click()
-  await log('windows', { fieldMerge: true, undo: true, conflict: true, closeToTray: true })
+  await log('windows', { fieldMerge: true, undo: true, conflict: true, exitBlocked: true, closeToTray: true })
 }
 
 export async function shortcuts(a) {

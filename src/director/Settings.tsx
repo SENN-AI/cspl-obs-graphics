@@ -182,8 +182,17 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               <code>POST /api/trigger　Authorization Bearer　</code>
               <button onClick={() => command('showKey')}>复制密钥</button>
               <button
-                onClick={() => {
-                  if (confirm('旧密钥将失效，继续？')) void command('rotateKey')
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    await c.ask({
+                      title: '更换本机控制密钥？',
+                      message: '旧密钥会立即失效。使用外部控制的设备需要重新配置密钥。',
+                      action: '更换密钥',
+                      danger: true,
+                    })
+                  )
+                    void command('rotateKey')
                 }}
               >
                 更换密钥

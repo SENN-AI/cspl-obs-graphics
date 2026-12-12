@@ -1,20 +1,13 @@
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  globalShortcut,
-  ipcMain,
-  Menu,
-  session,
-  Tray,
-  utilityProcess,
-} from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, session, Tray, utilityProcess } from 'electron'
 import fs from 'node:fs'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { logEvent } from './storage'
 import { preferences } from './settings'
 import { exportPng } from './capture'
+import { request, watchRequests } from './requests'
+import { showFailure } from './failure'
+import type { Question } from '../src/shared/desktop'
 
 const isolated = process.env.CSPL_INSTALL_ROOT
 const profile = isolated
@@ -36,7 +29,6 @@ let stopping = false
 let service: Electron.UtilityProcess | undefined
 let prefs: ReturnType<typeof preferences>
 const sleepTimers = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
-const pending = new Map<string, { id: number; finish: (ok: boolean) => void }>()
 
 function log(key: string, params: Record<string, string | number | boolean> = {}) {
   logEvent(prefs.logDir, key, params)
@@ -78,6 +70,7 @@ function openWindow(small: boolean, editing = false) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.webContents.setAudioMuted(true)
+  watchRequests(win)
   win.on('close', (event) => {
     if (quitting) return
     event.preventDefault()
@@ -127,30 +120,6 @@ function openWindow(small: boolean, editing = false) {
   return win
 }
 
-function request(win: BrowserWindow | undefined, action: string) {
-  if (!win || win.isDestroyed()) return Promise.resolve(false)
-  return new Promise<boolean>((resolve) => {
-    const uid = randomUUID()
-    const timer = setTimeout(() => {
-      pending.delete(uid)
-      resolve(false)
-    }, 7000)
-    pending.set(uid, {
-      id: win.webContents.id,
-      finish: (ok) => {
-        clearTimeout(timer)
-        pending.delete(uid)
-        resolve(ok)
-      },
-    })
-    win.webContents.send('request', uid, action)
-  })
-}
-ipcMain.on('completed', (event, id, ok) => {
-  const job = pending.get(id)
-  if (job?.id === event.sender.id) job?.finish(ok === true)
-})
-
 async function post(route: string, body: unknown) {
   const response = await fetch(origin + '/api/' + route, {
     method: 'POST',
@@ -169,33 +138,36 @@ function trigger(action: string) {
     if (!ok) openWindow(false)
   })
 }
-async function quit() {
+async function quit(owner?: BrowserWindow, interactive = true) {
   if (stopping || quitting) return
   stopping = true
   try {
-    if (!quiet) {
-      const result = await dialog.showMessageBox({
-        type: 'question',
-        message: '保存草稿、隐藏画面并停止 CSPL 的声音和服务？',
-        buttons: ['取消', '退出导播台'],
-        cancelId: 0,
-        defaultId: 0,
+    if (interactive) {
+      const accepted = await request(owner ?? openWindow(false), {
+        title: '退出导播台？',
+        message: '将先保存草稿，再隐藏画面、停止声音并关闭本地服务。',
+        action: '退出导播台',
+        danger: true,
       })
-      if (result.response !== 1) return
+      if (!accepted) return
     }
-    if (
-      (main && !(await request(main, 'flush'))) ||
-      (editor && !editor.isDestroyed() && !(await request(editor, 'flush')))
-    )
-      throw Error('尚有未保存内容，请先回到直播台处理')
+    for (const win of [main, editor]) {
+      if (!win || win.isDestroyed() || (await request(win, 'flush'))) continue
+      if (interactive)
+        await request(openWindow(false, win === editor), {
+          title: '暂未退出',
+          message: '当前窗口仍有未保存内容或上传任务。请先处理，再退出导播台。',
+        })
+      return
+    }
     await post('action', { action: 'emergency' })
     await post('service/stop', {})
     quitting = true
     log('desktop.exit')
     setTimeout(() => app.quit(), 300)
   } catch (error) {
-    openWindow(false)
-    if (!quiet) dialog.showErrorBox('暂未退出', String(error))
+    if (interactive)
+      await request(openWindow(false), { title: '暂未退出', message: (error as Error).message })
   } finally {
     stopping = false
   }
@@ -213,6 +185,16 @@ async function syncCredentials(child: Electron.UtilityProcess | undefined) {
   const credentials = await prefs.secrets()
   if (child && service === child) child.postMessage(credentials)
 }
+function failStudio(title: string, message: string) {
+  if (quitting) return
+  quitting = true
+  globalShortcut.unregisterAll()
+  tray?.destroy()
+  editor?.destroy()
+  mini?.destroy()
+  showFailure(main, title, message, icon, quiet)
+}
+
 function launch() {
   const child = utilityProcess.fork(path.join(app.getAppPath(), 'server', 'index.mjs'), [], {
     env: {
@@ -260,10 +242,7 @@ function launch() {
       return
     }
     log('service.exit', { code })
-    if (!quiet)
-      dialog.showErrorBox('本地服务已停止', '请检查资料目录和端口 ' + port + '，确认 OBS 状态后重新启动。')
-    quitting = true
-    app.quit()
+    failStudio('本地服务已停止', '请检查资料目录和端口 ' + port + '，确认 OBS 状态后重新启动。')
   })
 }
 
@@ -292,11 +271,11 @@ async function boot() {
   )
   prefs.bind(trigger)
   ipcMain.handle('director', async (event, key: string, value: unknown) => {
-    if (
-      ![main, mini, editor].some((win) => win && !win.isDestroyed() && win.webContents === event.sender) ||
-      event.senderFrame !== event.sender.mainFrame
+    const owner = [main, mini, editor].find(
+      (win) => win && !win.isDestroyed() && win.webContents === event.sender,
     )
-      throw Error('操作来源无效')
+    if (quitting || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
+    const ask = (question: Question) => request(owner, question)
     if (key === 'editor') {
       openWindow(false, true)
       return
@@ -314,7 +293,7 @@ async function boot() {
       return
     }
     if (key === 'quit') {
-      void quit()
+      void quit(owner)
       return
     }
     if (key === 'export')
@@ -324,9 +303,9 @@ async function boot() {
         typeof value === 'string' && /^draft-[a-z]+$/.test(value) ? value : 'live',
       )
     if (!['settings', 'password', 'rotateKey', 'showKey', 'info'].includes(key))
-      return prefs.command(key, value)
+      return prefs.command(key, value, ask)
     return serializeCredentials(async () => {
-      const result = await prefs.command(key, value)
+      const result = await prefs.command(key, value, ask)
       if (key === 'showKey' || key === 'info') return result
       await syncCredentials(service)
       if (key === 'settings') prefs.bind(trigger)
@@ -339,12 +318,12 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('window-all-closed', () => {})
   app.on('second-instance', () => {
-    if (service) openWindow(false)
+    if (service && !quitting) openWindow(false)
   })
   app.on('before-quit', (event) => {
     if (!quitting && service) {
       event.preventDefault()
-      void quit()
+      void quit(undefined, !quiet)
     }
   })
   app.on('will-quit', () => {
@@ -356,9 +335,11 @@ else {
     .whenReady()
     .then(boot)
     .catch((error) => {
-      quitting = true
-      if (!quiet) dialog.showErrorBox('启动失败', String(error))
       console.error(error)
-      app.exit(1)
+      const message =
+        error instanceof SyntaxError
+          ? '无法读取本机配置或资料库。请保留原文件，检查资料完整性后重启。'
+          : String(error)
+      failStudio('启动失败', message)
     })
 }

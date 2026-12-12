@@ -1095,12 +1095,22 @@ function TeamLibraryCard({ team, uploadAsset, mutateLibrary, setMessage, registe
     registerUnsaved(team.id, changed ? { save, discard: () => { setName(team.name); setLogo(team.logo); } } : undefined);
     return () => registerUnsaved(team.id);
   }, [name, logo, team.name, team.logo, registerUnsaved]);
+  const [removing, setRemoving] = useState(false);
   const remove = async () => {
-    if (!window.confirm(`确认从资料库移除“${team.name}”？草稿会保留当前快照。`)) return;
+    setRemoving(false);
     try { await mutateLibrary('DELETE', `/api/library/teams/${team.id}`); setMessage(`${team.name} 已移除`); }
     catch (error) { setMessage(error instanceof Error ? error.message : '移除失败', 'error'); }
   };
-  return <details className={`team-library-card ${changed ? 'has-changes' : ''}`}><summary><span className="team-library-avatar">{logo ? <img src={logo} alt="" /> : '—'}</span><span className="team-library-identity"><strong>{name || team.name}</strong><small role="status">{saving ? '保存中…' : changed ? '有未保存修改' : logo ? '已保存' : '名称已保存 · 可补 Logo'}</small></span><span className="team-edit-hint">编辑 <span aria-hidden="true">⌄</span></span></summary><div className="team-library-form"><LogoUpload logo={logo} uploadAsset={uploadAsset} onUploaded={setLogo} buttonLabel="更换 Logo 图片" /><label>战队名称<input aria-label={`${team.name} 战队名称`} value={name} onChange={(event) => setName(event.target.value)} /></label><div className="team-card-actions"><button className={changed ? 'primary' : ''} disabled={!changed || saving} onClick={() => { void save().catch(() => undefined); }}>保存战队修改</button><button className="quiet-button danger" onClick={remove}>移出战队库</button></div></div></details>;
+  return <>
+    {removing && <ProductDialog title="移出战队库？" onClose={() => setRemoving(false)}>
+      <p>将移出「{team.name}」。草稿会保留当前快照。</p>
+      <div className="dialog-actions">
+        <button onClick={() => setRemoving(false)}>取消</button>
+        <button className="danger" onClick={remove}>确认移出</button>
+      </div>
+    </ProductDialog>}
+    <details className={`team-library-card ${changed ? 'has-changes' : ''}`}><summary><span className="team-library-avatar">{logo ? <img src={logo} alt="" /> : '—'}</span><span className="team-library-identity"><strong>{name || team.name}</strong><small role="status">{saving ? '保存中…' : changed ? '有未保存修改' : logo ? '已保存' : '名称已保存 · 可补 Logo'}</small></span><span className="team-edit-hint">编辑 <span aria-hidden="true">⌄</span></span></summary><div className="team-library-form"><LogoUpload logo={logo} uploadAsset={uploadAsset} onUploaded={setLogo} buttonLabel="更换 Logo 图片" /><label>战队名称<input aria-label={`${team.name} 战队名称`} value={name} onChange={(event) => setName(event.target.value)} /></label><div className="team-card-actions"><button className={changed ? 'primary' : ''} disabled={!changed || saving} onClick={() => { void save().catch(() => undefined); }}>保存战队修改</button><button className="quiet-button danger" onClick={() => setRemoving(true)}>移出战队库</button></div></div></details>
+  </>;
 }
 
 function MapLibraryCard({ map, uploadAsset, mutateLibrary, setMessage }: { map: LibraryMap; uploadAsset: UploadAsset; mutateLibrary: (method: string, path: string, body?: unknown) => Promise<GraphicState>; setMessage: ShowMessage }) {

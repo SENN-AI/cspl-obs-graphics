@@ -4,6 +4,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
+import type { Question } from '../src/shared/desktop'
 
 const repository = 'SENN-AI/senn-studio'
 const releasesUrl = `https://github.com/${repository}/releases`
@@ -145,7 +146,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     freeGB: Math.floor((fs.statfsSync(root).bavail * fs.statfsSync(root).bsize) / 2 ** 30),
     passwordSet: !!config.obsKey,
   })
-  async function command(key: string, value: unknown) {
+  async function command(key: string, value: unknown, ask: (question: Question) => Promise<boolean>) {
     if (key === 'info') return info()
     if (key === 'password') {
       update({ obsKey: await encrypt(String(value)) })
@@ -165,7 +166,9 @@ export function preferences(profile: string, isolated: string | undefined) {
         keys,
         startAtLogin,
         external,
-        externalKey: external ? config.externalKey || (await encrypt(randomBytes(32).toString('hex'))) : undefined,
+        externalKey: external
+          ? config.externalKey || (await encrypt(randomBytes(32).toString('hex')))
+          : undefined,
       })
       if (!isolated && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!startAtLogin })
       return
@@ -210,12 +213,12 @@ export function preferences(profile: string, isolated: string | undefined) {
       const copy = await copyLibrary(isImport ? base : root, dest)
       if (key === 'backup') return '备份已核验并保存至 ' + copy.dest
       if (copy.missing) {
-        const answer = await dialog.showMessageBox({
-          message: '发现 ' + copy.missing + ' 个素材引用缺失，仍要切换到该副本吗？',
-          buttons: ['取消', '切换'],
-          cancelId: 0,
+        const accepted = await ask({
+          title: '切换到缺少素材的副本？',
+          message: '有 ' + copy.missing + ' 个素材引用缺失。确认后将在下次启动时切换，原资料仍会保留。',
+          action: '仍然切换',
         })
-        if (answer.response !== 1) return '未切换，保留副本供核对'
+        if (!accepted) return '未切换，保留副本供核对'
       }
       update({ pending: copy.dest, moveTo: undefined })
       return '副本已核验。下次启动切换，原资料保留在 ' + root

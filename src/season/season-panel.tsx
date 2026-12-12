@@ -18,7 +18,7 @@ export type SeasonPanelProps = {
   popOut?: () => void;
   history?: React.ReactNode;
   library: LibraryState;
-  onChange: (next: SeasonBook) => void;
+  onChange: (next: SeasonBook) => Promise<boolean>;
   notify: (msg: string) => void;
 };
 
@@ -138,9 +138,10 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     if (!remaining.length) setFilter(emptyFilter);
     notify('已移除场次，已播版本不变');
   }
-  function acceptSettings(value: SeasonEvent) {
-    if (view === 'settings') save(value);
-    else onChange({ ...book, activeId: value.id, events: [...book.events, value] });
+  async function acceptSettings(value: SeasonEvent) {
+    const applied = view === 'settings' ? await save(value)
+      : await onChange({ ...book, activeId: value.id, events: [...book.events, value] });
+    if (!applied) return;
     cancel();
     notify(view === 'settings' ? '已应用赛事设置' : '已切换到新赛事');
   }

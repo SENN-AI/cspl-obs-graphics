@@ -77,6 +77,18 @@ async function uploadDuringClose({ app, w, log }, root) {
   }
 }
 
+async function serviceFailure({ app, w, call, log, errors }) {
+  await call('service/stop', {})
+  await w.getByRole('heading', { name: '本地服务已停止' }).waitFor()
+  assert.equal(app.windows().length, 1)
+  await Promise.all([
+    app.waitForEvent('close', { timeout: 9000 }),
+    w.getByRole('button', { name: '关闭导播台' }).click(),
+  ])
+  assert.deepEqual(errors, [])
+  await log('serviceFailure', { inWindow: true, closed: true })
+}
+
 async function rejectBrokenMigration(port) {
   const root = await fixture()
   await seed(root)
@@ -136,7 +148,7 @@ export async function isolation(port, exe) {
   const a = await launch(root, port, exe)
   const errors = []
   try {
-    for (const check of [migrateImages, switchKeys, uploadDuringClose]) {
+    for (const check of [migrateImages, switchKeys, uploadDuringClose, serviceFailure]) {
       try {
         await check(a, root)
       } catch (e) {

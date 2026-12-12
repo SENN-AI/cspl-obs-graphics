@@ -96,7 +96,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
         </label>
         <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
         <details open><summary>JSON 示例</summary>
-          <pre>{'[{"date":"2026-12-12","time":"18:30","teamA":"星火","teamB":"北辰","bestOf":"BO3"}]'}</pre>
+          <pre>{'[{"date":"2026-12-12", "time":"18:30",\n  "teamA":"星火", "teamB":"北辰", "bestOf":"BO3"}]'}</pre>
         </details>
       </div>
       <div className="ss-stack">

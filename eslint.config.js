@@ -5,6 +5,14 @@ export default [
     languageOptions: { parser: ts.parser, ecmaVersion: 'latest', sourceType: 'module' },
     rules: {
       'no-debugger': 'error',
+      'no-alert': 'error',
+      'no-restricted-properties': [
+        'error',
+        ...['showMessageBox', 'showMessageBoxSync', 'showErrorBox'].map((property) => ({
+          object: 'dialog',
+          property,
+        })),
+      ],
       'no-constant-condition': 'error',
       'no-duplicate-case': 'error',
       'no-unreachable': 'error',
