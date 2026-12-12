@@ -1,0 +1,97 @@
+import {useEffect,useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import {flushSync} from 'react-dom'
+import {Settings2,PanelsTopLeft,Undo2,AlertTriangle,Monitor} from 'lucide-react'
+import {GraphicRenderer} from '../main'
+import {SeasonPanel} from '../season'
+import {BpImport} from '../season/imports'
+import {activeEvent,chooseCurrent,updateEvent} from '../season/model'
+import type {MediaPanelProps} from '../media/model'
+import {api,desktop,useDirector,upload,type Machine} from './control'
+import {addProfiles,profile,scene,type Snapshot,type Profile} from './model'
+import {Mini,LiveDesk,Stop,OutputLine} from './LiveDesk'
+import {History,Settings,Library,BrandPanel} from './Panels'
+import './output.css'
+import './studio.css'
+
+const query=new URLSearchParams(location.search)
+const mini=query.has('mini')
+const root=createRoot(document.getElementById('root')!)
+async function capture(mode:string){
+  document.body.className='capture'
+  const s=await api<Snapshot>('studio')
+  const draft=mode.startsWith('draft-')
+  const data=draft?scene(s.studio,s.draft,mode.slice(6)):s.live
+  const bpPlayback=data.template==='bp'?{...s.live.bpPlayback,phase:'complete' as const,animateIndex:undefined,revealedCount:7,playing:false}:undefined
+  flushSync(()=>root.render(<GraphicRenderer data={{...data,bpPlayback,holdingCountdown:s.clock}} visible capture/>))
+  await document.fonts.ready
+  await Promise.all([...document.images].map(img=>img.decode()))
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+}
+function App(){
+  const [page,go]=useState('直播台')
+  const [brand,branding]=useState(false)
+  const [bp,importing]=useState(false)
+  const [info,set]=useState<Machine>()
+  const c=useDirector()
+  const reload=()=>{void desktop.command('info').then(v=>set(v as Machine)).catch(e=>c.notify(String(e)))}
+  useEffect(reload,[])
+  const s=c.state
+  if(!s||!info)return <main className="waiting"><h2>CSPL　/　导播台</h2><span>{c.message||'正在读取本机资料…'}</span><button onClick={()=>location.reload()}>重新连接</button></main>
+  const studio=s.studio
+  const event=activeEvent(studio.book)
+  const p=profile(studio)
+  const patch=(update:Partial<Profile>)=>{
+    const library=update.media?[...Object.values(update.media.playlists).flat(),...update.media.videos].map(({name,url})=>({name,url})):[]
+    const catalog=library.length?Array.from(new Map([...studio.catalog,...library].map(t=>[t.url,t])).values()):studio.catalog
+    c.change({...studio,catalog,book:updateEvent(studio.book,{...event,profile:{...p,...update}})})
+  }
+  const mixer:MediaPanelProps={
+    config:p.media,status:c.monitor?.media??null,upload,notify:c.notify,
+    onChange:media=>{patch({media});if(page==='直播台')void c.flush().then(()=>api('mixer',{action:'configure'})).catch(e=>c.notify(String(e)))},
+    send:cmd=>{void c.flush().then(()=>api('mixer',cmd)).then(c.refresh).catch(e=>c.notify(String(e)))}
+  }
+  const props={s,c,patch}
+  const m=c.monitor
+  const current=event.matches.find(item=>item.id===event.currentId)
+  const warning=m?.media?.warning||m?.receipt?.error||m?.obs?.obsError
+  const goTo=(v:string)=>{go(v);branding(false);importing(false)}
+  return <main className={'director'+(mini?' mini':'')}>
+    {mini?<Mini {...props}/>:<>
+      <header className="top"><strong><i>///</i> CSPL</strong>
+        <nav>{['直播台','赛事管理','素材库'].map(v=><button key={v} aria-current={v===page?'page':undefined} onClick={()=>goTo(v)}>{v}</button>)}</nav>
+        <div className="inline utilities">
+          <button title="开播检查" onClick={()=>goTo('设置')}><span className={'status-dot'+(m?.connected?' ok':'')}/>{!c.online?'断线':m?.connected?'输出已接入':'连接 OBS'}</button>
+          <button title="撤销编辑" aria-label="撤销编辑" disabled={!c.undoCount} onClick={c.reverse}><Undo2/></button>
+          <button onClick={()=>desktop.command('mini')}><PanelsTopLeft/>迷你台</button><button aria-label="设置" onClick={()=>goTo('设置')}><Settings2/></button>
+        </div></header>
+      <section className="canvas" key={page}>
+        {page==='直播台'&&<LiveDesk {...props} mixer={mixer} manage={wantBp=>{if(wantBp)importing(true);else goTo('赛事管理')}}/>}
+        {page==='赛事管理'&&<>
+          <div className="inline subsections"><button className={!brand?'selected':''} onClick={()=>branding(false)}>比赛与 BP</button><button className={brand?'selected':''} onClick={()=>branding(true)}>赛事包装</button></div>
+          {brand?<BrandPanel {...props}/>:<><SeasonPanel library={studio.library} book={studio.book} notify={c.notify} onChange={book=>{
+            if(m?.live.visible&&activeEvent(book).id!==event.id&&!confirm('切换赛事准备区？当前播出画面将保持不变。'))return
+            c.change({...studio,book:addProfiles(book,s.draft)})
+          }}/><History {...props}/></>}
+        </>}
+        {page==='素材库'&&<Library {...props} mixer={mixer}/>}
+        {page==='设置'&&<Settings {...props} info={info} reload={reload}/>}
+      </section>
+      <footer className="transport"><OutputLine {...props}/><span className="save-label">{c.error?'保存冲突':c.saving?'正在保存':'已保存'}</span><Stop c={c}/></footer>
+    </>}
+    {!c.online&&<aside className="offline"><AlertTriangle/>服务已断开，请在 OBS 中隐藏来源。正在重连…</aside>}
+    {c.online&&warning&&!mini&&page==='直播台'&&<button className="issue" onClick={()=>goTo('设置')}><AlertTriangle/>{warning}</button>}
+    {bp&&<div className="shade"><div className="dialog ss-panel"><BpImport event={event} library={studio.library} date={current?.date??''} match={current} cancel={()=>importing(false)} apply={(changed,focus,message)=>{
+      let book=updateEvent(studio.book,changed)
+      if(!event.currentId&&focus)book=chooseCurrent(book,focus)
+      c.change({...studio,book});importing(false);c.notify(message)
+    }}/></div></div>}
+    {c.choice&&<div className="shade"><div className="dialog" role="alertdialog"><h2>上屏前确认</h2>{c.choice.lines.map((line,i)=><p key={i}>{line}</p>)}
+      <div className="inline"><button onClick={()=>c.answer(false)}>取消</button><button className="primary" onClick={()=>c.answer(true)}>确认继续</button></div></div></div>}
+    {c.error&&<aside className="conflict"><span>{c.error}</span><button onClick={()=>void c.resolve(true).catch(e=>c.notify(String(e)))}>重试保存</button><button onClick={()=>{if(confirm('放弃本窗口未保存内容，载入最新草稿？'))void c.resolve(false)}}>载入最新草稿</button></aside>}
+    {c.message&&<div className="notification" role="status" onClick={()=>c.notify('')}>{c.message}</div>}
+    {(bp||c.choice)&&<button className="panic safety" onClick={()=>{c.answer(false);importing(false);c.act('emergency')}}>紧急停止</button>}
+  </main>
+}
+if(query.has('capture'))window.imageReady=capture(query.get('capture')!)
+else root.render(<App/>)

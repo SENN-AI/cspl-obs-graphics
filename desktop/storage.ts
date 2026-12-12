@@ -1,0 +1,84 @@
+import fs from 'node:fs'
+import {cp, mkdir, rename, stat, lstat, readdir, readFile} from 'node:fs/promises'
+import {createHash, randomUUID} from 'node:crypto'
+import path from 'node:path'
+
+export function writeJson(file:string, value:unknown) {
+  fs.mkdirSync(path.dirname(file),{recursive:true})
+  const tmp=file+'.'+randomUUID()+'.tmp'
+  fs.writeFileSync(tmp,JSON.stringify(value),{flag:'wx',flush:true})
+  fs.renameSync(tmp,file)
+}
+
+export function readJson<T>(file:string, fallback:T):T{
+  if(!fs.existsSync(file))return fallback
+  return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''))
+}
+
+function contains(root:string, file:string){
+  const rel=path.relative(root,file)
+  return rel===''||(!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep))
+}
+
+async function digest(name:string){
+  const hash=createHash('sha256')
+  for await (const part of fs.createReadStream(name)) hash.update(part)
+  return hash.digest('hex')
+}
+
+async function inventory(root:string){
+  const out:Record<string,string>=Object.create(null)
+  async function visit(rel:string){
+    const file=path.join(root,rel)
+    const info=await lstat(file)
+    if(info.isSymbolicLink())throw Error('资料包含链接，请先使用普通目录的备份')
+    if(info.isFile()){out[rel]=await digest(file);return}
+    if(!info.isDirectory())throw Error('异常资料文件')
+    for(const next of (await readdir(file)).sort())await visit(path.join(rel,next))
+  }
+  await visit('data')
+  if(fs.existsSync(path.join(root,'exports')))await visit('exports')
+  return JSON.stringify(out)
+}
+
+export async function copyLibrary(from:string,into:string){
+  const src=fs.realpathSync(from)
+  const parent=fs.realpathSync(path.dirname(path.resolve(into)))
+  const dest=path.join(parent,path.basename(into))
+  if(contains(src,dest)||contains(dest,src)||fs.existsSync(dest))throw Error('目标必须是独立的新目录，不能与原目录重合或嵌套')
+  const sourceState=path.join(src,'data/state.json')
+  const before=await inventory(src)
+  const data=JSON.parse((await readFile(sourceState,'utf8')).replace(/^\uFEFF/,''))
+  if(!data?.draft?.match||!data.live||!Array.isArray(data.draft.todayMatches))throw Error('资料格式无法识别，原库未修改')
+  const stage=dest+'.staging-'+randomUUID()
+  await mkdir(stage)
+  for(const name of ['data','exports']){
+    const source=path.join(src,name)
+    if(fs.existsSync(source))await cp(source,path.join(stage,name),{recursive:true,force:false,errorOnExist:true})
+  }
+  if(before!==await inventory(stage)||before!==await inventory(src))throw Error('源文件正在变化或副本校验失败，未切换资料')
+  const refs=JSON.stringify(data).match(/\/assets\/[^"]+/g)??[]
+  let missing=0
+  for(const ref of new Set(refs)){
+    const file=path.resolve(stage,'data','.'+decodeURIComponent(ref))
+    if(!contains(path.join(stage,'data','assets'),file))throw Error('素材引用超出资料目录')
+    if(!(await stat(file).catch(()=>null))?.isFile())missing++
+  }
+  await rename(stage,dest)
+  return {dest,missing}
+}
+
+export function logEvent(folder:string,event:string,detail:Record<string,string|boolean|number>={}){
+  try{
+    fs.mkdirSync(folder,{recursive:true})
+    const today=new Date().toISOString().slice(0,10)
+    for(const file of fs.readdirSync(folder)){
+      if(!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file))continue
+      const full=path.join(folder,file)
+      if(Date.parse(file.slice(0,10))<Date.parse(today)-13*86400000)fs.unlinkSync(full)
+    }
+    const file=path.join(folder,today+'.jsonl')
+    if(fs.existsSync(file)&&fs.statSync(file).size>2_000_000)return
+    fs.appendFileSync(file,JSON.stringify({at:Date.now(),event,...detail})+'\n')
+  }catch{console.warn('诊断目录不可写')}
+}

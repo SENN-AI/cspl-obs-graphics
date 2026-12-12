@@ -1,0 +1,150 @@
+.ss-panel {
+  --ss-bg: #080808;
+  --ss-surface: #121212;
+  --ss-line: #292929;
+  --ss-dim: #aaa;
+  --ss-text: #f2f2f0;
+  --ss-accent: #ff5a00;
+  container: season / inline-size;
+  color-scheme: dark;
+  width: 100%;
+  min-width: 0;
+  color: var(--ss-text);
+  background: var(--ss-bg);
+  font: 400 14px/1.5 "Noto Sans SC Variable", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ss-panel *, .ss-panel *::before, .ss-panel *::after { box-sizing: border-box; min-width: 0; }
+.ss-panel :is(h3, h4, p, ol, ul, pre) { margin: 0; }
+.ss-panel h3 { display: flex; gap: 10px; align-items: center; color: var(--ss-text); font-size: 16px; font-weight: 750; }
+.ss-panel h3::before {
+  content: "";
+  width: 12px;
+  height: 13px;
+  transform: skew(-12deg);
+  background: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 4px);
+}
+.ss-panel h4 { font-size: 14px; font-weight: 650; }
+.ss-panel :is(small, summary) { color: var(--ss-dim); font-size: 12px; line-height: 1.6; }
+.ss-panel summary { cursor: pointer; }
+.ss-panel summary:hover { color: white; }
+.ss-panel ol { padding: 6px 0 0 26px; line-height: 2; }
+.ss-panel ol li::marker { color: var(--ss-dim); font-variant-numeric: tabular-nums; }
+.ss-panel pre { white-space: pre-wrap; margin-top: 6px; }
+.ss-panel :is(button, input, select, textarea) {
+  min-height: 34px;
+  max-width: 100%;
+  margin: 0;
+  border: 1px solid #414141;
+  border-radius: 3px;
+  padding: 6px 9px;
+  background: var(--ss-bg);
+  color: var(--ss-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: none;
+}
+.ss-panel :is(select, textarea, input:not([type="checkbox"])) { width: 100%; }
+.ss-panel textarea { resize: vertical; font: 13px/1.7 Consolas, "Microsoft YaHei", monospace; }
+.ss-panel ::placeholder { color: #909090; opacity: 1; }
+.ss-panel button {
+  height: auto;
+  cursor: pointer;
+  background: #1a1a1a;
+  font-weight: 550;
+  transition: color .12s, background-color .12s, border-color .12s;
+}
+.ss-panel button.ss-subtle { background: transparent; color: #bbb; border-color: transparent; }
+.ss-panel button.ss-primary { background: var(--ss-text); color: var(--ss-bg); font-weight: 700; border-color: transparent; }
+.ss-panel button:hover:not(:disabled) { border-color: #aaa; color: white; background: #292929; }
+.ss-panel button.ss-primary:hover:not(:disabled) { background: #ddd; color: black; }
+.ss-panel button:disabled { cursor: default; opacity: .55; }
+.ss-panel :is(button, input, textarea, select, summary):focus-visible { outline: 2px solid var(--ss-accent); outline-offset: 1px; }
+.ss-panel input[type="checkbox"] { width: 16px; height: 16px; min-height: auto; flex: none; accent-color: var(--ss-text); }
+.ss-panel label { display: grid; gap: 5px; color: #bdbdbd; font-size: 12px; font-weight: 500; }
+.ss-panel .ss-check, .ss-panel .ss-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.ss-panel .ss-warning { color: #ffc19f; }
+.ss-panel .ss-current { color: var(--ss-accent); font-size: 13px; font-weight: 700; }
+.ss-stack { display: grid; align-content: start; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.ss-stack.ss-tight { gap: 6px; }
+.ss-surface { padding: 16px; background: var(--ss-surface); border-top: 1px solid #363636; }
+.ss-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.ss-bar .ss-end { margin-inline-start: auto; }
+.ss-panel .ss-bar .ss-grow { flex: 1 1 160px; max-width: 360px; }
+.ss-rule { border-top: 1px solid var(--ss-line); padding-top: 10px; }
+.ss-context {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 20px;
+  background: #111;
+  border-left: 2px solid var(--ss-accent);
+  padding: 9px 14px;
+}
+.ss-context > div { display: flex; gap: 9px; align-items: baseline; }
+.ss-context > div > :first-child { flex: none; }
+.ss-panel .ss-context button {
+  text-align: left;
+  padding: 2px 0;
+  min-height: 26px;
+  background: transparent;
+  border: none;
+  font-weight: 600;
+}
+.ss-columns, .ss-split {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.3fr) minmax(360px, 1fr);
+  gap: 12px;
+}
+.ss-split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.ss-options, .ss-fields, .ss-filters { display: grid; align-items: start; gap: 9px; }
+.ss-options { grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); }
+.ss-panel .ss-options label { border: 1px solid var(--ss-line); padding: 8px; }
+.ss-panel .ss-options label:has(:checked) { color: white; background: #222; border-color: #666; }
+.ss-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.ss-filters { grid-template-columns: minmax(128px, 1.1fr) minmax(100px, .9fr) minmax(112px, 1.3fr); }
+.ss-list { display: grid; border-top: 1px solid var(--ss-line); }
+.ss-panel .ss-list button {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 50px;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  text-align: left;
+  padding: 11px 9px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--ss-line);
+  border-radius: 0;
+}
+.ss-panel .ss-list button[aria-pressed="true"] { background: #222; box-shadow: inset 2px 0 var(--ss-text); }
+.ss-list span { display: grid; gap: 3px; }
+.ss-list span:last-child { text-align: right; }
+.ss-list b { font-size: 17px; letter-spacing: .02em; }
+.ss-list strong { font-size: 15px; }
+.ss-empty { display: grid; gap: 12px; padding: 42px 12px; justify-items: center; color: var(--ss-dim); }
+.ss-diffs { padding: 0; list-style: none; }
+.ss-diffs li { border-top: 1px solid var(--ss-line); padding: 10px 0; }
+@container season (max-width: 840px) {
+  .ss-columns, .ss-context, .ss-split { grid-template-columns: minmax(0, 1fr); }
+  .ss-context { gap: 4px; }
+  .ss-surface { padding: 12px; }
+  .ss-panel .ss-bar .ss-grow { max-width: 100%; }
+}
+@container season (max-width: 480px) {
+  .ss-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ss-filters input { grid-column: 1 / -1; }
+  .ss-panel .ss-list button { grid-template-columns: minmax(0, 74px) minmax(0, 1fr) 40px; gap: 6px; padding: 9px 5px; }
+  .ss-list strong { font-size: 14px; }
+  .ss-panel .ss-bar .ss-grow { flex-basis: 100%; }
+  .ss-panel .ss-empty { padding: 20px 6px; }
+}

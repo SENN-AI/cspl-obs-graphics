@@ -1,3 +1,5 @@
+import { createContext, useContext, type CSSProperties } from 'react';
+import type { Brand, Card } from './director/model';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -74,7 +76,9 @@ const templateLabels: Record<TemplateName, string> = {
 const workflowTemplates: TemplateName[] = ['today', 'matchup', 'bp', 'holding'];
 const templateDescriptions: Record<TemplateName, string> = { today: '当天 1–4 场比赛', matchup: '双方、时间与赛制', bp: '禁选地图与阵营', holding: '中场视频与计时' };
 
+const seasonContext=createContext('CSPL S15');
 type RenderData = GraphicDraft & {
+ brand?:Brand; card?:Card;
   revision?: number;
   visible?: boolean;
   bpPlayback?: BpPlayback;
@@ -1165,9 +1169,11 @@ function BpAudioPlaylist({ audio, uploadAsset, onChange }: { audio: BpConfig['au
   return <div className="bp-audio-playlist"><div className="bp-audio-toolbar"><div><span>随机音频库</span><strong>每次预览播放或同步显示时随机选择 1 首</strong></div><b>{audio.tracks.length}／{MAX_BP_AUDIO_TRACKS}</b><label className="file-button">上传音频<input type="file" multiple aria-label="上传 BP 流程音频" accept="audio/mpeg,audio/wav,audio/ogg,.mp3,.wav,.ogg" onChange={handleChange} /></label></div><small className="bp-audio-help">支持 MP3／WAV／OGG，单首不超过 20 MB；音频播放 1 次，不循环。</small><div className="bp-audio-list">{audio.tracks.map((track, index) => <article className="bp-audio-track" key={track.id}><span>{String(index + 1).padStart(2, '0')}</span><strong title={track.name}>{track.name}</strong><button className="danger" aria-label={`移出 ${track.name}`} onClick={() => remove(track)}>移出</button></article>)}{!audio.tracks.length && <div className="bp-audio-empty">尚未添加 BP 音频。可一次选择多首，系统每次自动随机播放 1 首。</div>}</div>{status && <small className="bp-audio-status" role="status" aria-live="polite">{status}</small>}</div>;
 }
 
-function GraphicRenderer({ data, visible, capture = false, preview = false }: { data: RenderData; visible: boolean; capture?: boolean; preview?: boolean }) {
+export function GraphicRenderer({ data, visible, capture = false, preview = false }: { data: RenderData; visible: boolean; capture?: boolean; preview?: boolean }) {
+  const brand=data.brand;
   const graphic = !visible
     ? <div className="off-air" />
+    : data.card && brand ? <div className="graphic event-card"><div className="bp-backdrop" /><div className="event-copy">{brand.logo&&<img src={brand.logo}/>}<small>///　{data.season}</small><h1>{brand[data.card]}</h1><b>{data.dayLabel}</b></div></div>
     : data.template === 'matchup'
       ? <MatchupGraphic data={data} />
       : data.template === 'bp'
@@ -1175,10 +1181,11 @@ function GraphicRenderer({ data, visible, capture = false, preview = false }: { 
         : data.template === 'holding'
           ? <HoldingGraphic data={data} enableVideo={!capture} videoMuted={preview || !data.holding.videoAudioEnabled} />
           : <TodayGraphic data={data} />;
+  if(brand)return <seasonContext.Provider value={data.season}><div className={brand.custom?'air-stage custom-brand':'air-stage'} style={{'--orange':brand.accent,'--event-art':brand.background?'url('+JSON.stringify(brand.background)+')':'none'} as CSSProperties}>{graphic}{visible&&brand.logo&&!data.card&&<img className="event-logo" src={brand.logo} alt=""/>}</div></seasonContext.Provider>
   return <>{data.template === 'bp' && !capture && !preview && <BpAudioPlayer bp={data.bp} playback={data.bpPlayback ?? createDefaultBpPlayback()} active={visible} />}{graphic}</>;
 }
 
-function PreviewFrame({ data }: { data: RenderData }) {
+export function PreviewFrame({ data }: { data: RenderData }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   useEffect(() => {
@@ -1383,7 +1390,7 @@ function AudioCuePlayer({ audioCues }: { audioCues: AudioCueState }) {
 }
 
 function TodayGraphic({ data }: { data: GraphicDraft & { revision?: number } }) { return <div className="graphic today-screen"><GraphicHeader title="赛程预告" english="SCHEDULE PREVIEW" /><div className={`today-cards count-${activeTodayMatches(data).length}`}>{activeTodayMatches(data).map((item, index) => <div className="today-card" key={item.id}><div className="card-kicker">MATCH 0{index + 1}<span className={item.status === 'live' ? 'card-live' : ''}>{item.status === 'live' ? 'LIVE' : ''}</span></div><div className="match-time">{item.time}</div><div className="start-label">{item.status === 'live' ? 'IN PROGRESS' : 'START'}</div><div className="card-teams"><Shield logo={item.teamA.logo} /><span className={todayTeamNameClass(item.teamA.name)}>{item.teamA.name}</span><b>VS</b><Shield logo={item.teamB.logo} /><span className={todayTeamNameClass(item.teamB.name)}>{item.teamB.name}</span></div><i className="orange-line" /></div>)}</div><FrameFooter /></div>; }
-function MatchupScene({ item }: { item: Match }) { return <div className="matchup-scene"><div className="matchup-heading"><span className="eyebrow">CSPL S15</span><h2>本场对阵</h2><span className="subline">CSPL S15</span></div><div className="matchup-body"><TeamPair item={item} large /></div><div className="matchup-meta"><span>比赛时间</span><strong>{item.time}</strong><b>{item.bestOf}</b><small>BEST OF {item.bestOf.replace('BO', '')}</small></div><div className="orange-slasher" /></div>; }
+function MatchupScene({ item }: { item: Match }) { return <div className="matchup-scene"><div className="matchup-heading"><span className="eyebrow">{useContext(seasonContext)}</span><h2>本场对阵</h2><span className="subline">{useContext(seasonContext)}</span></div><div className="matchup-body"><TeamPair item={item} large /></div><div className="matchup-meta"><span>比赛时间</span><strong>{item.time || "即将开始"}</strong><b>{item.bestOf}</b><small>BEST OF {item.bestOf.replace('BO', '')}</small></div><div className="orange-slasher" /></div>; }
 function MatchupGraphic({ data }: { data: GraphicDraft & { revision?: number } }) { return <div className="graphic matchup-screen"><div className="bp-backdrop" aria-hidden="true" /><MatchupScene item={data.match} /><FrameFooter /></div>; }
 function BpIntroLockup({ mode }: { mode: BpConfig['mode'] }) {
   return <div className="bp-intro-screen">
@@ -1391,14 +1398,14 @@ function BpIntroLockup({ mode }: { mode: BpConfig['mode'] }) {
     <div className="bp-intro-lockup">
       <div className="bp-intro-brand">
         <span className="bp-intro-slashes">///</span>
-        <strong>CSPL S15</strong>
+        <strong>{useContext(seasonContext)}</strong>
         <small>{mode} · MAP VETO</small>
       </div>
       <i aria-hidden="true" />
       <div className="bp-intro-title">
         <span>MAP SELECTION</span>
         <h2>地图BP环节</h2>
-        <small>SEASON 15</small>
+        <small>{useContext(seasonContext)}</small>
       </div>
     </div>
   </div>;
@@ -1410,7 +1417,7 @@ function BpGraphic({ data }: { data: RenderData }) {
   const teamLogo = (team?: 'teamA' | 'teamB') => team ? data.match[team].logo : undefined;
   const isIntro = playback.phase === 'intro';
   const isFinale = playback.phase === 'matchup';
-  return <div className="graphic bp-screen"><div className="bp-backdrop" aria-hidden="true" />{isIntro && <BpIntroLockup mode={data.bp.mode} />}<div className={`bp-stage-main phase-${playback.phase} ${isIntro ? 'is-hidden' : ''}`}><div className={`bp-heading phase-${playback.phase}`}><span className="eyebrow">CSPL S15</span><h2>地图 BP 环节</h2><span>{data.bp.mode} · MAP VETO</span></div><div className="bp-cards">{cards.map((card, index) => {
+  return <div className="graphic bp-screen"><div className="bp-backdrop" aria-hidden="true" />{isIntro && <BpIntroLockup mode={data.bp.mode} />}<div className={`bp-stage-main phase-${playback.phase} ${isIntro ? 'is-hidden' : ''}`}><div className={`bp-heading phase-${playback.phase}`}><span className="eyebrow">{useContext(seasonContext)}</span><h2>地图 BP 环节</h2><span>{data.bp.mode} · MAP VETO</span></div><div className="bp-cards">{cards.map((card, index) => {
     const revealed = index < playback.revealedCount;
     return <article className={`bp-card bp-${card.kind} ${revealed ? 'is-revealed' : ''} ${index === currentIndex ? 'is-dropping' : ''}`} key={`${index}-${card.map.id}`}><header><span>MAP {String(index + 1).padStart(2, '0')}</span><strong>{card.map.name}</strong></header><div className="bp-map-image">{card.map.image ? <img src={card.map.image} alt="" /> : <div className="bp-map-placeholder"><span>MAP</span><b>{String(index + 1).padStart(2, '0')}</b></div>}{card.kind === 'ban' && <Ban className="bp-ban-icon" aria-hidden="true" strokeWidth={2.4} />}</div><div className={`bp-card-actions ${card.kind === 'ban' ? 'one-row' : 'two-row'}`}>{card.kind === 'left' && <div className="bp-action-row bp-left-label"><span>最终剩余</span></div>}{card.actor && <div className="bp-action-row"><Shield logo={teamLogo(card.actor)} /><span>{card.kind === 'ban' ? '禁用' : '选择地图'}</span></div>}{card.sideChooser && <div className="bp-action-row bp-side-row"><Shield logo={teamLogo(card.sideChooser)} /><span>选择阵营 · <b>{card.side}</b></span></div>}</div></article>;
   })}</div></div>{isFinale && <><div className="bp-transition-sweep" aria-hidden="true" /><div className="bp-finale"><MatchupScene item={data.match} /></div></>}<FrameFooter /></div>;
@@ -1493,13 +1500,14 @@ function HoldingGraphic({ data, enableVideo, videoMuted }: { data: RenderData; e
   const countdown = data.holdingCountdown ?? fallbackCountdown;
   const remainingSeconds = useHoldingSeconds(countdown);
   const matches = data.holding.matches.slice(0, data.holding.matchCount);
+  const eventTitle=useContext(seasonContext);
   const announcements = data.holding.announcements.map((item) => item.trim()).filter(Boolean);
   const sponsors = data.holding.sponsors.filter((item) => item.logo);
   const visibleVideos = getVisibleHoldingVideos(data.holding.videos);
   return <div className={`graphic holding-screen ${countdown.status === 'running' ? 'is-counting' : ''}`}>
-    <div className={`holding-hero-art ${enableVideo && visibleVideos.length ? 'has-video' : ''}`} aria-hidden="true">{enableVideo && <HoldingVideoStage videos={visibleVideos} muted={videoMuted} />}</div>
+    <div className={`holding-hero-art ${enableVideo && visibleVideos.length ? 'has-video' : ''}`} aria-hidden="true">{data.brand ? <div id="holding-video-host" /> : enableVideo && <HoldingVideoStage videos={visibleVideos} muted={videoMuted} />}</div>
     <div className="holding-ambient-grain" aria-hidden="true" />
-    <div className="holding-brand-mask" aria-hidden="true"><div className="holding-brand-art" /><span className="holding-stage-label">{data.holding.stageLabel}</span></div>
+    <div className="holding-brand-mask" aria-hidden="true"><div className="holding-brand-art" />{data.brand?.custom&&<b className="holding-custom">{eventTitle}</b>}<span className="holding-stage-label">{data.holding.stageLabel}</span></div>
     <div className="holding-scanline" aria-hidden="true" />
     <div className="holding-orange-node" aria-hidden="true" />
     <section className={`holding-match-panel holding-count-${matches.length}`} aria-label="比赛列表">
@@ -1507,14 +1515,14 @@ function HoldingGraphic({ data, enableVideo, videoMuted }: { data: RenderData; e
         <div className="holding-time-label">{item.timeLabel}</div>
         <div className="holding-versus-row">
           <Shield logo={item.teamA.logo} className="holding-team-logo" />
-          <strong>{item.status === 'upcoming' ? 'VS' : `${item.scoreA} : ${item.scoreB}`}</strong>
+          <strong>{data.brand || item.status === 'upcoming' ? 'VS' : `${item.scoreA} : ${item.scoreB}`}</strong>
           <Shield logo={item.teamB.logo} className="holding-team-logo" />
         </div>
       </article>)}
     </section>
     <section className="holding-countdown-panel" aria-label="倒计时">
       <span>{data.holding.countdownLabel}</span>
-      <strong>{formatCountdown(remainingSeconds)}</strong>
+      {data.brand && countdown.status==='complete'?<b className="holding-zero">{data.brand.zero}</b>:<strong>{!remainingSeconds && countdown.status==='idle'?'∞':formatCountdown(remainingSeconds)}</strong>}
     </section>
     <section className="holding-bottom-strip" aria-label="公告与赞助商">
       <div className="holding-ticker-panel">
@@ -1522,7 +1530,7 @@ function HoldingGraphic({ data, enableVideo, videoMuted }: { data: RenderData; e
         <div className="holding-ticker-window">
           {announcements.length > 0 ? <div className="holding-ticker-track">
             {[0, 1].map((copy) => <div className="holding-ticker-set" key={copy} aria-hidden={copy === 1}>{announcements.map((announcement, index) => <span key={`${copy}-${index}`}>{announcement}<b>///</b></span>)}</div>)}
-          </div> : <span className="holding-ticker-empty">CSPL S15</span>}
+          </div> : <span className="holding-ticker-empty">{eventTitle}</span>}
         </div>
       </div>
       <div className="holding-sponsor-panel">
@@ -1533,7 +1541,7 @@ function HoldingGraphic({ data, enableVideo, videoMuted }: { data: RenderData; e
   </div>;
 }
 
-function GraphicHeader({ title, english }: { title: string; english: string }) { return <div className="graphic-header"><div><span className="eyebrow">CSPL S15</span><h2>{title}</h2><span className="english-title">{english}</span></div></div>; }
+function GraphicHeader({ title, english }: { title: string; english: string }) { return <div className="graphic-header"><div><span className="eyebrow">{useContext(seasonContext)}</span><h2>{title}</h2><span className="english-title">{english}</span></div></div>; }
 function FrameFooter() { return <div className="slash-mark">///</div>; }
 
-if (document.getElementById('root')) createRoot(document.getElementById('root')!).render(<App />);
+if (import.meta.env.MODE === "legacy" && document.getElementById('root')) createRoot(document.getElementById('root')!).render(<App />);

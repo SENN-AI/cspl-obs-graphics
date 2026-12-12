@@ -1,0 +1,148 @@
+import {useEffect,useRef,useState} from 'react'
+import type {Snapshot,Studio} from './model'
+import type {MediaStatus} from '../media/model'
+import type {BroadcastStatus} from '../broadcast/model'
+import {prepareImageForUpload} from '../shared/image-upload'
+import {combine} from '../shared/reconcile.mjs'
+
+declare global {
+  interface Window{
+    director:{
+      command:(key:string,value?:unknown)=>Promise<unknown>
+      onRequest:(fn:(key:string)=>Promise<void>)=>()=>void
+    }
+    imageReady?:Promise<void>
+  }
+}
+export type Machine={version:string,root:string,nextRoot?:string,enabled:boolean,keys:Record<string,string>,conflicts:string[],startAtLogin:boolean,external:boolean,passwordSet:boolean,freeGB:number}
+export type Monitor=Pick<Snapshot,'epoch'|'clock'|'live'|'previous'|'revision'>&{
+  outputUrl:string,connected:number,media:MediaStatus|null,signal:number,
+  receipt:null|{signal:number;revision:number;delay:number|null;fps:number;at:number;error:string},
+  obs:BroadcastStatus,errors:string[]
+}
+export const desktop=window.director
+class Failure extends Error{
+  constructor(message:string,readonly info:{warnings?:string[],approved?:string[],conflict?:boolean}){super(message)}
+}
+export async function api<T>(path:string,data?:unknown,method=data?'POST':'GET'):Promise<T>{
+  const form=data instanceof FormData
+  const response=await fetch('/api/'+path,{method,headers:form||!data?{}:{'Content-Type':'application/json'},body:form?data:JSON.stringify(data),signal:AbortSignal.timeout(form?180000:15000)})
+  const result=await response.json()
+  if(!response.ok)throw new Failure(result.error||'操作失败',result)
+  return result
+}
+export async function upload(file:File){
+  const isVideo=/\.(webm|mp4)$/i.test(file.name)
+  const form=new FormData()
+  const payload=file.type.startsWith('image/')?(await prepareImageForUpload(file)).file:file
+  form.append(isVideo?'video':'asset',payload)
+  return (await api<{url:string}>(isVideo?'videos':'assets',form)).url
+}
+
+export function useDirector(){
+  const [state,set]=useState<Snapshot>()
+  const [monitor,update]=useState<Monitor>()
+  const [message,notify]=useState('')
+  const [error,fail]=useState('')
+  const [online,connect]=useState(false)
+  const [saving,mark]=useState(false)
+  const [undoCount,setCount]=useState(0)
+  const current=useRef<Snapshot|undefined>(undefined)
+  const version=useRef(0)
+  const undo=useRef<Studio[]>([])
+  const dirty=useRef(false)
+  const block=useRef(false)
+  const scheduled=useRef<number>(0)
+  const pending=useRef<Promise<void>|null>(null)
+  const actionEpoch=useRef(0)
+  const cancel=useRef(0)
+  const requestSeq=useRef(0)
+  const [choice,ask]=useState<{lines:string[],accept:(value:boolean)=>void}>()
+  function apply(next:Snapshot){
+    version.current=next.revision
+    current.current=next
+    set(next)
+  }
+  async function reload(force=false){
+    const next=await api<Snapshot>('studio')
+    if(!force&&(dirty.current||version.current>next.revision))return
+    actionEpoch.current=Math.max(next.epoch,actionEpoch.current)
+    apply(next);connect(true);fail('');block.current=false;dirty.current=false;mark(false)
+    undo.current=[];setCount(0)
+  }
+  async function refresh(){
+    const seq=++requestSeq.current
+    try{
+      const info=await api<Monitor>('monitor')
+      if(seq!==requestSeq.current)return
+      actionEpoch.current=info.epoch
+      update(info);connect(true)
+      if(!current.current||(!dirty.current&&version.current<info.revision))await reload()
+    }catch{if(seq===requestSeq.current)connect(false)}
+  }
+  function flush():Promise<void>{
+    window.clearTimeout(scheduled.current)
+    if(pending.current)return pending.current
+    if(block.current)return Promise.reject(Error('请先解决保存冲突'))
+    if(!dirty.current)return Promise.resolve()
+    pending.current=(async()=>{
+      try{
+        while(dirty.current&&current.current){
+          const saved=current.current
+          const next=await api<Snapshot>('studio',{revision:saved.revision,studio:saved.studio},'PUT')
+          if(current.current===saved){dirty.current=false;apply(next);mark(false)}
+          else apply({...next,studio:combine(saved.studio,current.current.studio,next.studio)})
+          fail('')
+        }
+      }catch(e){block.current=true;fail((e as Error).message);throw e}
+      finally{pending.current=null}
+    })()
+    return pending.current
+  }
+  function change(studio:Studio,record=true){
+    if(!current.current)return
+    if(record){undo.current=[...undo.current.slice(-49),current.current.studio];setCount(undo.current.length)}
+    dirty.current=true;mark(true)
+    apply({...current.current,studio})
+    window.clearTimeout(scheduled.current)
+    scheduled.current=window.setTimeout(()=>void flush().catch(()=>{}),350)
+  }
+  const reverse=()=>{const prev=undo.current.pop();if(prev)change(prev,false);setCount(undo.current.length)}
+  async function resolve(keep:boolean){
+    if(!keep){await reload(true);return}
+    block.current=false;fail('')
+    await flush()
+  }
+  async function run(action:string,payload:Record<string,unknown>={}):Promise<unknown>{
+    const fast=['emergency','hide','stop','mute'].includes(action)
+    if(action==='emergency'||action==='hide'){cancel.current++;ask(c=>{c?.accept(false);return undefined})}
+    const key=cancel.current
+    const epoch=actionEpoch.current
+    try{
+      if(!fast)await flush()
+      const request={action,payload:{...payload,epoch,revision:version.current}}
+      if(key!==cancel.current)return
+      let result
+      try{result=await api('action',request)}
+      catch(e){
+        if(!(e instanceof Failure)||!e.info.warnings||key!==cancel.current)throw e
+        const accepted=await new Promise<boolean>(accept=>ask({lines:e.info.warnings!,accept}))
+        if(!accepted||key!==cancel.current)return
+        result=await api('action',{action,payload:{...request.payload,approved:e.info.approved}})
+      }
+      if(action==='emergency')notify('已停止 CSPL 画面和声音')
+      return result
+    }catch(e){notify((e as Error).message);throw e}
+    finally{void refresh()}
+  }
+  function act(action:string,params?:Record<string,unknown>){void run(action,params).catch(()=>{})}
+  useEffect(()=>{
+    void refresh()
+    const timer=window.setInterval(()=>void refresh(),1200)
+    const unsubscribe=desktop.onRequest(async key=>{if(key==='flush')await flush();else await run(key)})
+    return ()=>{window.clearInterval(timer);unsubscribe()}
+  },[])
+  useEffect(()=>{if(message){const id=setTimeout(()=>notify(''),5200);return ()=>clearTimeout(id)}},[message])
+  return {state,monitor,message,notify,online,error,resolve,change,refresh,act,run,saving,flush,reverse,undoCount,choice,answer:(answer:boolean)=>{choice?.accept(answer);ask(undefined)}}
+}
+export type Control=ReturnType<typeof useDirector>

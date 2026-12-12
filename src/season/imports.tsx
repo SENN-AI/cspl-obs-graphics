@@ -1,0 +1,177 @@
+import { useState } from 'react';
+import { createBpImportExample } from '../shared/bp-import.js';
+import type { LibraryState } from '../shared/state.js';
+import { direction, eventMaps, modes, ordered, type SeasonEvent, type SeasonMatch } from './model.js';
+import { cardLabels, previewBp } from './bp.js';
+import { previewSchedule, type Decisions, type ScheduleChange } from './merge.js';
+import { fixture, identity } from './match-editor.js';
+import { missingFields } from './projection.js';
+
+type Props = {
+  event: SeasonEvent;
+  library: LibraryState;
+  date: string;
+  apply: (value: SeasonEvent, focus: string | undefined, message: string) => void;
+  cancel: () => void;
+};
+
+function DiffRow({ row, change }: { row: ScheduleChange; change: (value: string) => void }) {
+  const { line, incoming, action, before, after, choice, candidates, changes, reason } = row;
+  const match = after ?? incoming;
+  const temps = [match.teamA, match.teamB].filter(t => !t.libraryId && t.name).map(t => t.name);
+  const missing = missingFields(match);
+  return <li className="ss-stack ss-tight">
+    <div className="ss-bar">
+      <strong className={action === '待确认' ? 'ss-warning' : ''}>{line} · {action}</strong>
+      <span>{identity(incoming)}</span>
+    </div>
+    {reason && <small>{reason}</small>}
+    <select aria-label={'第 ' + line + ' 行处理方式'} value={choice} onChange={e => change(e.target.value)}>
+      <option value="" disabled>选择原场次或新增…</option>
+      {candidates.map(m => <option key={m.id} value={'match:' + m.id}>合并到 {identity(m)}{m.bp ? ' · 保留 BP' : ''} · {m.id.slice(-6)}</option>)}
+      <option value="new">新增独立场次</option>
+      <option value="skip">跳过此行</option>
+    </select>
+    {changes.length > 0 && <span>{changes.join('，')}</span>}
+    {after && before && direction(before, incoming) === 'reverse' && <small>反向对阵，保留原顺序 {fixture(before)}</small>}
+    {after && before?.bp && before.bp.mode !== after.bestOf && <span className="ss-warning">保留 {before.bp.mode} BP，重录匹配赛制后再用。</span>}
+    {after && temps.length > 0 && <small>临时队 · {temps.join('、')}</small>}
+    {after && missing.length > 0 && <small>待补 · {missing.join('、')}</small>}
+    {after && !before && (after.note || after.score) && <small>内部 · {[after.score, after.note].filter(Boolean).join(' · ')}</small>}
+  </li>;
+}
+
+export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
+  const [source, setSource] = useState('');
+  const [fallback, setFallback] = useState(date);
+  const [decisions, setDecisions] = useState<Decisions>({});
+  const [seed] = useState(() => crypto.randomUUID());
+  const [fileError, setFileError] = useState('');
+  const [reading, setReading] = useState(false);
+  const preview = source.trim() ? previewSchedule(source, fallback, event, library, decisions, seed) : undefined;
+  const additions = preview?.rows.filter(row => row.action === '新增').length ?? 0;
+  const updates = preview?.rows.filter(row => row.action === '更新').length ?? 0;
+  const pending = preview?.rows.filter(row => row.action === '待确认').length ?? 0;
+  const message = `新增 ${additions} 场，更新 ${updates} 场`;
+  function load(value: string) {
+    setSource(value);
+    setDecisions({});
+    setFileError('');
+  }
+  async function read(file: File) {
+    load('');
+    setReading(true);
+    try {
+      load(await file.text());
+    } catch {
+      setFileError('文件读取失败，可直接粘贴内容');
+    } finally {
+      setReading(false);
+    }
+  }
+  function commit() {
+    if (!preview?.next) return;
+    const focus = preview.rows.find(row => row.action === '新增' || row.action === '更新')?.after;
+    apply(preview.next, focus?.id, message);
+  }
+
+  return <section className="ss-surface ss-stack">
+    <div className="ss-bar"><h3>导入赛程</h3>
+      <button className="ss-end" onClick={cancel}>返回</button>
+      <button className="ss-primary" disabled={reading || !preview?.next || !(additions + updates)} onClick={commit}>合并 {additions + updates} 场</button>
+    </div>
+    <div className="ss-split">
+      <div className="ss-stack">
+        <div className="ss-fields">
+          <label>缺省日期<input type="date" value={fallback} onChange={e => { setFallback(e.target.value); setDecisions({}); }} /></label>
+          <label>本地 CSV / JSON<input type="file" accept=".csv,.json,.tsv,.txt" disabled={reading} onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void read(file);
+          }} /></label>
+        </div>
+        <label>粘贴 QQ 通知、表格或 JSON
+          <textarea rows={10} disabled={reading} spellCheck={false} value={source} onChange={e => load(e.target.value)}
+            placeholder={'12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 待定 BO1'} />
+        </label>
+        <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
+        <details><summary>查看 JSON 示例</summary>
+          <pre>{'[{"date":"2026-12-12","time":"18:30","teamA":"星火","teamB":"北辰","bestOf":"BO3"}]'}</pre>
+        </details>
+      </div>
+      <div className="ss-stack">
+        <h4>差异预览</h4>
+        {fileError && <p className="ss-warning" role="alert">{fileError}</p>}
+        {!preview && <small>{reading ? '正在读取…' : '粘贴后自动预检。合并仅更新选中的场次。'}</small>}
+        {preview && <>
+          <div role="status">{message} · 待确认 {pending} · 未匹配保留 {preview.untouched}</div>
+          {preview.errors.map(error => <p className="ss-warning" role="alert" key={error}>{error}</p>)}
+          <ul className="ss-diffs">
+            {preview.rows.map(row => <DiffRow key={row.line} row={row} change={value => setDecisions({ ...decisions, [row.line]: value })} />)}
+          </ul>
+        </>}
+      </div>
+    </div>
+  </section>;
+}
+
+export function BpImport({ event, library, date, apply, cancel, match }: Props & { match?: SeasonMatch }) {
+  const [source, setSource] = useState('');
+  const [target, setTarget] = useState(match ? 'match:' + match.id : '');
+  const [override, setOverride] = useState(false);
+  const [id] = useState(() => crypto.randomUUID());
+  const targetId = target.startsWith('match:') ? target.slice(6) : '';
+  const selected = event.matches.find(m => m.id === targetId);
+  const result = source.trim() ? previewBp(source, event, library, {
+    targetId, allowModeChange: override, newMatch: target === 'new' ? { id, date } : undefined,
+  }) : undefined;
+  const candidates = result?.candidates ?? [];
+  const sorted = ordered(event.matches);
+  const mode = modes.find(item => item === selected?.bestOf) ?? event.defaultMode;
+  const example = createBpImportExample(mode, eventMaps(event, library), selected?.teamA.name || 'Team1', selected?.teamB.name || 'Team2');
+  function commit() {
+    if (!result?.next || !result.target) return;
+    apply(result.next, result.target.id, '已写入 ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
+  }
+  return <section className="ss-surface ss-stack">
+    <div className="ss-bar">
+      <h3>{match ? '按场导入 BP' : '快速导入 BP'}</h3>
+      <button className="ss-end" onClick={cancel}>返回</button>
+      <button className="ss-primary" disabled={!result?.next} onClick={commit}>{result?.target?.bp ? '替换所选场次 BP' : '确认导入'}</button>
+    </div>
+    <div className="ss-split">
+      <div className="ss-stack">
+        {match ? <strong>{identity(match)}</strong> : <label>写入场次
+          <select value={target} onChange={e => { setTarget(e.target.value); setOverride(false); }}>
+            <option value="">按队名自动匹配</option>
+            {sorted.map(item => <option key={item.id} value={'match:' + item.id}>
+              {candidates.some(c => c.id === item.id) ? '匹配 · ' : ''}{identity(item)} · {item.id.slice(-6)}
+            </option>)}
+            <option value="new">新建临时场 · {date || '日期待定'}</option>
+          </select>
+        </label>}
+        <label>完整 BP 文本
+          <textarea spellCheck={false} rows={13} value={source} placeholder={example}
+            onChange={e => { setSource(e.target.value); setOverride(false); }} />
+        </label>
+        <small>自动识别 BO1 / BO3 / BO5。旧写法可省略 Left，选边可写 pick side CT。</small>
+      </div>
+      <div className="ss-stack">
+        <h4>导入预览{result?.bp && ' · ' + result.bp.mode}</h4>
+        {!result && <small>粘贴后检查队名、七图顺序与选边。</small>}
+        {result?.error && <p className="ss-warning" role="alert">{result.error}</p>}
+        {result?.actors && <span>文本先手 · {result.actors.team1?.name || 'Team1'} / {result.actors.team2?.name || 'Team2'}</span>}
+        {result?.target && <strong>{identity(result.target)}</strong>}
+        {result?.reversed && <small className="ss-warning">右队先手。本场画面按 BP 顺序，赛程保持原顺序。</small>}
+        {result?.target?.bp && <small>确认后将覆盖这场已有的 {result.target.bp.mode} BP。</small>}
+        {result?.conflict && <label className="ss-check ss-warning">
+          <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
+          {result.conflict}，同时修改所选场次赛制
+        </label>}
+        {result?.target && result.bp && !result.error && <ol>
+          {cardLabels(result.target, result.bp, !!result.reversed).map((label, index) => <li key={index}>{label}</li>)}
+        </ol>}
+      </div>
+    </div>
+  </section>;
+}

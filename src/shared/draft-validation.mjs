@@ -54,7 +54,7 @@ export function validateDraftForTemplate(draft, template = draft?.template) {
   return { valid: issues.length === 0, errors: [...new Set(issues.map((issue) => issue.message))], issues };
 }
 
-export function checkReadiness(draft, template = draft.template, assetExists = () => true) {
+export function checkReadiness(draft, template = draft.template, assetExists = (_url) => true) {
   const validation = validateDraftForTemplate(draft, template);
   const warnings = [];
   const image = (url, path, message, section) => {
