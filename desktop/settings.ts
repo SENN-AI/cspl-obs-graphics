@@ -5,6 +5,28 @@ import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
 
+const repository = 'SENN-AI/senn-studio'
+const releasesUrl = `https://github.com/${repository}/releases`
+
+async function latestRelease() {
+  const signal = AbortSignal.timeout(9000)
+  const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { signal })
+  if (response.ok) {
+    const data = (await response.json()) as { tag_name: string; body: string }
+    return { tag: data.tag_name, notes: data.body?.slice(0, 2000) }
+  }
+  const limited = response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0'
+  const unavailable = Error('暂时无法检查版本，请稍后再试')
+  if (!limited && response.status !== 429) throw unavailable
+
+  const page = await fetch(`${releasesUrl}/latest`, { method: 'HEAD', signal })
+  const prefix = `${releasesUrl}/tag/`
+  if (!page.ok || !page.url.startsWith(prefix)) throw unavailable
+  const tag = decodeURIComponent(page.url.slice(prefix.length).split(/[?#]/)[0])
+  if (!tag) throw unavailable
+  return { tag, notes: '请在 GitHub 查看此版本的更新说明。' }
+}
+
 export const defaults = {
   enabled: false,
   keys: {
@@ -150,15 +172,8 @@ export function preferences(profile: string, isolated: string | undefined) {
     }
     if (key === 'folder') return shell.openPath(root)
     if (key === 'exports') return shell.openPath(path.join(root, 'exports'))
-    if (key === 'update') {
-      const response = await fetch('https://api.github.com/repos/SENN-AI/senn-studio/releases/latest', {
-        signal: AbortSignal.timeout(9000),
-      })
-      if (!response.ok) throw Error('暂时无法检查版本，请稍后再试')
-      const data = (await response.json()) as { tag_name: string; body: string }
-      return { tag: data.tag_name, notes: data.body?.slice(0, 2000) }
-    }
-    if (key === 'releases') return shell.openExternal('https://github.com/SENN-AI/senn-studio/releases')
+    if (key === 'update') return latestRelease()
+    if (key === 'releases') return shell.openExternal(releasesUrl)
     if (key === 'diagnostics') {
       const dest = await dialog.showSaveDialog({
         title: '导出脱敏日志',
