@@ -35,7 +35,7 @@ if (-not $nodeSupported) {
 
 Write-Host "[CSPL] Node.js $nodeVersionText 已就绪。" -ForegroundColor Green
 
-Write-Host '[CSPL] 正在安装依赖、重新构建前端并准备 Chromium……' -ForegroundColor Cyan
+Write-Host '[CSPL] 正在安装开发依赖并构建桌面导播台……' -ForegroundColor Cyan
 Invoke-Npm -Arguments @('ci', '--include=dev')
 Invoke-Npm -Arguments @('run', 'setup')
 Write-Host '[CSPL] 安装完成。' -ForegroundColor Green
