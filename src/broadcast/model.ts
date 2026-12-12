@@ -20,6 +20,8 @@ export type BroadcastConfig = {
 };
 
 export type Overview = {
+  streaming?:boolean;
+  recording?:boolean;
   version: string;
   websocketVersion: string;
   currentScene: string;

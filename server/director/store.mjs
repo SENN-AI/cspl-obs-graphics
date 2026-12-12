@@ -2,7 +2,7 @@ import {isDeepStrictEqual as same} from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import {activeEvent} from '../../src/season/model.ts'
-import {migrate,scene} from '../../src/director/model.ts'
+import {migrate,scene,profile} from '../../src/director/model.ts'
 
 import {combine,keyed} from '../../src/shared/reconcile.mjs'
 export function createStore({get,commit,dataDir}){
@@ -24,7 +24,9 @@ export function createStore({get,commit,dataDir}){
   backup()
   if(!state.studio){
     const studio=migrate(state)
-    commit({studio,studioRevision:1,history:{},schema:1,draft:scene(studio,state.draft,'matchup')})
+    const {brand,media}=profile(studio)
+    const adapt=live=>live?{...live,brand:live.brand??brand,eventId:studio.book.activeId}:null
+    commit({studio,live:adapt(state.live),previousLive:adapt(state.previousLive),liveMedia:media,previousMedia:media,studioRevision:1,history:{},schema:1,draft:scene(studio,state.draft,'matchup')})
   }
   const revisions=new Map()
   function remember(){
@@ -33,11 +35,11 @@ export function createStore({get,commit,dataDir}){
     if(revisions.size>50)revisions.delete(revisions.keys().next().value)
   }
   remember()
-  function change(revision,next){
+  function change(revision,next,resolveAt){
     state=get()
     const base=revisions.get(revision)
-    if(!base)throw Error('草稿版本已过期，请重新载入')
-    const studio=combine(base,next,state.studio)
+    if(!base)throw Object.assign(Error('草稿版本已过期，请重新载入'),{code:'EXPIRED'})
+    const studio=combine(base,next,state.studio,'',resolveAt===state.studioRevision)
     if(same(studio,state.studio))return
     if(!keyed(studio.book.events)||!studio.book.events.some(e=>e.id===studio.book.activeId)||!keyed(studio.library.teams)||!keyed(studio.library.maps))throw Error('赛事或资料库结构无效')
     const history={...state.history}

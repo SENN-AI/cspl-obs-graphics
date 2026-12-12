@@ -57,7 +57,7 @@ export function OutputLine({s,c}:Props){
   return <div className="air-info"><span className={air.visible?'lit':''}><Radio/>{!c.online?'最后状态':air.visible?'输出显示中':'输出已隐藏'}</span><b>{air.revision?captions[air.card||air.template]:'尚未同步'}</b><small>{!m?.connected?'输出页未接入':arrived?'输出已确认':'等待回执'}</small></div>
 }
 
-export function LiveDesk({s,c,manage,mixer}:Props&{manage:(bp:boolean)=>void,mixer:MediaPanelProps}){
+export function LiveDesk({s,c,manage,mixer}:Props&{manage:(mode:'bp'|'schedule'|'manage')=>void,mixer:MediaPanelProps}){
   const [selected,select]=useState('matchup')
   const [compare,toggle]=useState(false)
   const [more,open]=useState(false)
@@ -82,19 +82,28 @@ export function LiveDesk({s,c,manage,mixer}:Props&{manage:(bp:boolean)=>void,mix
     c.change({...studio,book:chooseCurrent(studio.book,id)})
   }
   function launch(key:string){
-    if(key==='bp'&&!active?.bp){manage(true);return}
+    if(key==='bp'&&!active?.bp){manage('bp');return}
     if(Object.hasOwn(scenes,key))select(key)
     c.act(key)
   }
   const audio=c.monitor?.media
   const playing=audio&&Object.values(audio.channels).find(v=>v?.state==='playing')
   const sync=isDraftSynced(draft,onair)
+  if(!event.matches.length)return <div className="first-show">
+    <small>{event.name}　{event.season}</small>
+    <h1>准备今天的比赛</h1>
+    <p>粘贴一整天的对阵和时间。核对一次，开播时直接选场。</p>
+    <div className="inline"><button className="primary" onClick={()=>manage('schedule')}>导入赛程<ChevronRight/></button>
+    <button onClick={()=>manage('manage')}>管理场次</button></div>
+    <div className="first-source"><span>{c.monitor?.connected?'输出已接入':'OBS 浏览器来源'}</span><code>{c.monitor?.outputUrl}</code>
+    <button onClick={async()=>{await navigator.clipboard.writeText(c.monitor?.outputUrl??'');c.notify('已复制 OBS 来源地址')}}>复制地址</button></div>
+  </div>
   return <div className="live-grid">
     <header className="match-strip">
       <div><small>{event.name} {event.season}　/　{page.date||'本场比赛'}　·　{active?.bestOf||event.defaultMode}</small>
       <h1>{active?<>{active.teamA.name||'待定'} <em>VS</em> {active.teamB.name||'待定'}</>:'准备今天的比赛'}</h1></div>
-      <div className="inline">{active&&<button onClick={()=>manage(true)}>{active.bp?'核对 BP':'粘贴 BP'}</button>}
-      <button className={!active?'primary':''} onClick={()=>active&&next?switchTo(next):manage(false)}>{!active?'导入赛程':next?'准备下一场':'管理场次'}<ChevronRight/></button></div>
+      <div className="inline">{active&&<button onClick={()=>manage('bp')}>{active.bp?'核对 BP':'粘贴 BP'}</button>}
+      <button className={!active?'primary':''} onClick={()=>!active?page.matches[0]?switchTo(page.matches[0].id):manage('manage'):next?switchTo(next):manage('manage')}>{!active?'准备首场':next?'准备下一场':'管理场次'}<ChevronRight/></button></div>
     </header>
     <div className="program-pane">
       <div className="section-line"><b>准备画面</b><span>{captions[draft.card||draft.template]}　·　{sync?'与播出一致':'静音预览'}</span><button onClick={()=>toggle(!compare)}><Expand/>{compare?'收起对比':'对比输出'}</button></div>
@@ -102,9 +111,9 @@ export function LiveDesk({s,c,manage,mixer}:Props&{manage:(bp:boolean)=>void,mix
         <div className="screen">{visible&&<PreviewFrame data={draft}/>}</div>
         <div className="screen pip" title="已同步版本" onClick={()=>toggle(!compare)}>{visible&&onair.revision>0&&<PreviewFrame data={{...onair,visible:true,holdingCountdown:c.monitor?.clock}}/>}<span>{onair.revision?'播出版':'未同步'}</span></div>
       </div>
-      
+
       <div className="inline publish"><select aria-label="准备画面" value={selected} onChange={e=>select(e.target.value)}>{Object.keys(scenes).map(k=><option key={k} value={k}>{label(k)}</option>)}</select><button className="primary" onClick={()=>launch(selected)}><Play/>{prereq?'导入 BP':'播出'+label(selected)}</button>
-      
+
       <button onClick={()=>open(!more)}>更多<ChevronDown/></button></div>
       {more&&<div className="inline more">
         <button onClick={()=>c.act(selected,{hidden:true})}>同步并隐藏</button><button onClick={()=>c.act('show')}>显示已同步画面</button>
@@ -118,7 +127,7 @@ export function LiveDesk({s,c,manage,mixer}:Props&{manage:(bp:boolean)=>void,mix
       <div className="pinned">{pins.map(key=><button key={key} onClick={()=>launch(key)}>{key==='game'?<Gamepad2/>:key==='break'?<Timer/>:<Play/>}{key==='game'?'进入比赛':label(key)}</button>)}</div>
       <div className="section-line"><b>赛程</b><span>{event.matches.length} 场</span></div>
       <div className="fixtures">{page.matches.map(m=><button key={m.id} onClick={()=>switchTo(m.id)} className={m.id===active?.id?'selected':''}><time>{m.time||'待定'}</time><b>{m.teamA.name||'待定'} <em>vs</em> {m.teamB.name||'待定'}</b><small>{m.id===active?.id?'当前':m.status==='finished'?'结束':'准备'}</small></button>)}
-      {!page.matches.length&&<button className="empty" onClick={()=>manage(false)}>粘贴赛程或快速创建一场 <ChevronRight/></button>}</div>
+      {!page.matches.length&&<button className="empty" onClick={()=>manage('manage')}>粘贴赛程或快速创建一场 <ChevronRight/></button>}</div>
       {(selected==='break'||onair.template==='holding'||c.monitor?.clock.status==='running')&&<TimeControls c={c} s={s}/>}
       <div className="section-line"><b>声音</b><span>{audio?.muted&&!audio.cold?'已静音':playing?.name||'等待播放'}</span><button onClick={()=>setMixer(!showMixer)}><Music2/>混音器</button></div>
       <Cues c={c}/>{showMixer&&<Mixer {...mixer}/>}

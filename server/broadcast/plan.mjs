@@ -87,7 +87,7 @@ export async function execute(job, indices, config, signal, obs, local, publish)
       if (step.delayMs) await wait(step.delayMs, undefined, { signal: connected });
       connected.throwIfAborted();
       result = step.kind === 'local'
-        ? await local(step.action, structuredClone(payload))
+        ? await local(step.action, payload)
         : await commands.get(i)();
       signal.throwIfAborted();
       results[i].state = 'success';

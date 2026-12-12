@@ -1,15 +1,17 @@
-import {useState} from 'react'
+import {useState,useRef,useLayoutEffect} from 'react'
 import {Copy,ChevronUp,Upload,Trash2,FolderOpen} from 'lucide-react'
 import {activeEvent,updateEvent,setMatch} from '../season/model'
 import {BroadcastPanel,listActions} from '../broadcast'
 import {MediaPanel,type MediaPanelProps} from '../media'
 import {type LibraryTeam,type LibraryMap} from '../shared/state'
-import {type Snapshot,profile,type Profile} from './model'
+import {type Snapshot,profile,matchProfile,type Profile} from './model'
 import {desktop,upload,type Machine,type Control} from './control'
 
 type Props={s:Snapshot,c:Control,patch:(p:Partial<Profile>)=>void}
 function ImageField({label,value,onChange,c}:{label:string,value:string,onChange:(url:string)=>void,c:Control}){
-  return <label className="asset-pick">{value?<img alt="" src={value}/>:<Upload/>}{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{const file=e.target.files?.[0];if(file)try{onChange(await upload(file))}catch(error){c.notify(String(error))}}}/></label>
+  const current=useRef<typeof onChange|null>(onChange)
+  useLayoutEffect(()=>{current.current=onChange;return ()=>{current.current=null}},[onChange])
+  return <label className="asset-pick">{value?<img alt="" src={value}/>:<Upload/>}{label}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={async e=>{const file=e.target.files?.[0];if(file)try{const url=await upload(file);current.current?.(url)}catch(error){c.notify(String(error))}}}/></label>
 }
 type Asset=(LibraryTeam|LibraryMap)&{aliases?:string[],shortName?:string,displayName?:string,alternate?:string}
 export function Library({s,c,mixer}:Props&{mixer:MediaPanelProps}){
@@ -36,7 +38,7 @@ export function Library({s,c,mixer}:Props&{mixer:MediaPanelProps}){
     {type!=='tracks'&&<><input value={q} onChange={e=>filter(e.target.value)} placeholder="搜索名称或别名"/><button className="primary" onClick={()=>edit({id:crypto.randomUUID(),name:'',...type==='teams'?{logo:''}:{image:''}})}>添加{type==='teams'?'战队':'地图'}</button></>}
   </div>
   {type==='tracks'?<MediaPanel {...mixer}/>:<>
-    {draft&&<div className="fields editor">
+    {draft&&<div key={draft.id} className="fields editor">
       <label>名称<input value={draft.name} onChange={e=>edit({...draft,name:e.target.value})}/></label>
       <label>别名（逗号分隔）<input value={draft.aliases?.join(',')||''} onChange={e=>edit({...draft,aliases:e.target.value.split(/[,，]/)})}/></label>
       {'logo' in draft&&<><label>播出名称<input value={draft.displayName||''} onChange={e=>edit({...draft,displayName:e.target.value})}/></label>
@@ -53,7 +55,16 @@ export function Library({s,c,mixer}:Props&{mixer:MediaPanelProps}){
   </section>
 }
 export function BrandPanel({s,c,patch}:Props){
-  const {brand,holding,manual}=profile(s.studio)
+  const event=activeEvent(s.studio.book)
+  const current=event.matches.find(m=>m.id===event.currentId)
+  const {brand,holding,manual,media}=matchProfile(s.studio)
+  const override=(key:'customMedia'|'customSponsors',enabled:boolean)=>{
+    if(!current)return
+    if(!enabled&&!confirm('恢复使用赛事默认配置？可用撤销找回本场设置。'))return
+    const value=key==='customMedia'?media:holding.sponsors
+    const updated=setMatch(event,{...current,[key]:enabled?structuredClone(value):undefined})
+    c.change({...s.studio,book:updateEvent(s.studio.book,updated)})
+  }
   const set=(update:Partial<typeof holding>)=>patch({holding:{...holding,...update}})
   return <div className="subpage">
     <h2>赛事包装</h2>
@@ -63,6 +74,10 @@ export function BrandPanel({s,c,patch}:Props){
       <ImageField value={brand.logo} label="赛事标识" c={c} onChange={logo=>patch({brand:{...brand,logo}})}/>
       <ImageField value={brand.background} label="赛事背景" c={c} onChange={background=>patch({brand:{...brand,background}})}/></>}</div>
     <div className="fields">{(['opening','ending','announcement','zero'] as const).map((key,i)=><label key={key}>{['开场文案','结束文案','临时公告','倒计时归零提示'][i]}<input maxLength={key==='zero'?14:60} value={brand[key]} onChange={e=>patch({brand:{...brand,[key]:e.target.value}})}/></label>)}</div>
+    {current&&<details><summary>本场单独设置 · {current.teamA.name} vs {current.teamB.name}</summary>
+      <div className="inline"><label><input type="checkbox" checked={!!current.customSponsors} onChange={e=>override('customSponsors',e.target.checked)}/>仅本场使用下方赞助商</label>
+      <label><input type="checkbox" checked={!!current.customMedia} onChange={e=>override('customMedia',e.target.checked)}/>仅本场使用独立音乐与视频列表</label></div>
+    </details>}
     <h2>中场休息</h2>
     <div className="fields"><label>标题<input value={holding.headline} onChange={e=>set({headline:e.target.value})}/></label><label>计时说明<input value={holding.countdownLabel} onChange={e=>set({countdownLabel:e.target.value})}/></label>
       <label>滚动公告（每行一条）<textarea value={holding.announcements.join('\n')} onChange={e=>set({announcements:e.target.value.split('\n').slice(0,5)})}/></label>
@@ -106,7 +121,7 @@ export function Settings({s,c,patch,info,reload}:Props&{info:Machine,reload:()=>
     <div className="inline"><span>{m?.outputUrl}</span><button onClick={()=>navigator.clipboard.writeText(m?.outputUrl??'').then(()=>c.notify('已复制 OBS 来源地址'))}><Copy/>复制地址</button><small>浏览器来源　1920 × 1080　60 FPS　通过 OBS 控制音频</small></div>
     <details open><summary>开播检查</summary>
       <div className="checks"><span>{c.online?'服务正常':'服务断线'}</span><span>{m?.connected?'输出页已接入':'请添加 OBS 浏览器来源'}</span><span>{m?.receipt?'输出版本 '+m.receipt.revision+' · '+m.receipt.fps+' FPS · '+(m.receipt.delay??'—')+' ms':'尚无画面回执'}</span><span>可用空间 {info.freeGB} GB</span></div>
-      {[...m?.errors??[],m?.receipt?.error,m?.media?.warning,info.conflicts.length?'快捷键未注册 '+info.conflicts.join('、'):'',info.freeGB<2?'资料磁盘空间不足':''].filter(Boolean).map(item=><p key={item}>{item}</p>)}
+      {[...new Set([...m?.errors??[],...m?.warnings??[]]),info.warning,m?.receipt?.error,m?.media?.warning,info.conflicts.length?'快捷键未注册 '+info.conflicts.join('、'):'',info.freeGB<2?'资料磁盘空间不足':''].filter(Boolean).map(item=><p key={item}>{item}</p>)}
     </details>
     <details><summary>OBS 连接与自动动作</summary>
       <BroadcastPanel config={config} status={m?.obs??null} onChange={({actions,...obs})=>{const e=activeEvent(s.studio.book);c.change({...s.studio,obs:{...obs,actions:[]},book:updateEvent(s.studio.book,{...e,profile:{...p,actions}})})}} savePassword={async value=>{await desktop.command('password',value);reload()}} run={c.run} outputUrl={m?.outputUrl||''} notify={c.notify}/>

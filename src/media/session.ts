@@ -186,6 +186,7 @@ export class MediaSession {
   dispatch({ id, action, value }: MediaCommand) {
     if (!id || this.seen.has(id)) return false;
     this.seen.add(id);
+    if(this.seen.size > 512)this.seen.delete(this.seen.values().next().value!);
     switch (action) {
       case 'emergency':
         this.clear();

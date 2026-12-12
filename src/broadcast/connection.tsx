@@ -10,6 +10,7 @@ function Diagnostic({ info }: { info: Overview }) {
       <div><small>画布 / 输出</small><strong>{info.width}×{info.height} / {info.outputWidth}×{info.outputHeight}</strong></div>
       <div><small>实测 / 设定帧率</small><strong>{info.activeFps.toFixed(1)} / {info.fps.toFixed(1)} FPS</strong></div>
     </div>
+    {info.streaming!==undefined&&<small>检查时　{info.streaming?'推流中':'未推流'}　{info.recording===undefined?'':info.recording?'正在录制':'未录制'}</small>}
     {info.stale && <p className="bcast-alert">上次检查结果已过期，请重新检查连接以更新列表。</p>}
     <details>
       <summary>{info.scenes.length} 个场景 · {info.inputs.length} 个来源</summary>

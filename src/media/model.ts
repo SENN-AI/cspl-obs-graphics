@@ -50,6 +50,7 @@ export type MediaStatus = {
   warningId: number;
 };
 export type MediaPanelProps = {
+  catalog?: Track[];
   config: MediaConfig;
   onChange: (next: MediaConfig) => void;
   send: (command: MediaCommand) => void;

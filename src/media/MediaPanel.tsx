@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, GripVertical, Play, Upload } from 'lucide-react
 import { ChannelVolume, IconButton, Level, Source, updateSettings, Warning } from './controls';
 import { checkFiles, fileLimit, move, updateList, uploaded } from './library';
 import {
-  available, channels, command, modes, names, tracks,
+  available, channels, command, mediaId, modes, names, tracks,
   type Channel, type MediaPanelProps, type Mode, type Track,
 } from './model';
 import './media.css';
@@ -18,6 +18,13 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
     return () => { latest.current = null; };
   }, [panel]);
   const video = kind === 'video';
+  const existing=tracks(panel.config,kind)
+  const reusable=panel.catalog?.filter(item=>video===item.url.startsWith('/assets/videos/')&&!existing.some(t=>t.url===item.url))??[]
+  const reuse=(url:string)=>{
+    const item=reusable.find(t=>t.url===url)
+    if(!item||existing.length>=fileLimit(kind))return
+    panel.onChange(updateList(panel.config,kind,[...existing,{...item,id:mediaId(),visible:true,group:video?panel.config.videoGroup:''}]))
+  }
   const add = async (files: File[]) => {
     if (!files.length || progress) return;
     const error = checkFiles(panel.config, kind, files);
@@ -60,6 +67,10 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
       <Upload />{progress || (video ? '添加视频' : '添加音频')}
     </button>
     <span>{video ? 'MP4 / WebM · 单条 ≤ 1 GB' : 'MP3 / WAV / OGG · 单首 ≤ 20 MB'}</span>
+    {!!reusable.length&&<select aria-label="复用已有素材" value="" onChange={e=>reuse(e.target.value)} disabled={existing.length>=fileLimit(kind)}>
+      <option value="">从素材库添加…</option>
+      {reusable.map(t=><option key={t.url} value={t.url}>{t.name}</option>)}
+    </select>}
     {message && <span className="cspl-media-message" role="status">{message}</span>}
   </div>;
 }

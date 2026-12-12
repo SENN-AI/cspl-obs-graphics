@@ -88,7 +88,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     }
   }
 
-  async function run(action, payload = {}) {
+  async function run(action, payload = {}, response) {
     if (closed) throw new Error('导播服务已关闭');
     if (action === 'emergency') return emergency();
     if (action === 'obs:disconnect') {
@@ -124,9 +124,14 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     const controller = new AbortController();
     const task = { action, payload: structuredClone(payload), controller, promise };
     active = task;
+    const onClose=()=>{
+      if (!response.writableEnded && active===task) cancelActive('控制台已断开，取消后续步骤')
+    }
+    response?.once('close',onClose)
     controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
     publish({ busy: action });
     perform(task, config).finally(() => {
+      response?.off('close',onClose)
       if (active !== task) return;
       active = undefined;
       publish({ busy: '' });
@@ -142,5 +147,9 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     publish({ busy: '', receipt: undefined, canRetry: false, canLocal: false });
   }
 
-  return { run, status, close };
+  function cancelActive(reason) {
+    cancel(reason)
+    publish({busy:'',canRetry:false,canLocal:false,receipt:undefined})
+  }
+  return { run, status, close, cancelActive };
 }

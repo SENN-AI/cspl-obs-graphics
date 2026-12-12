@@ -11,6 +11,22 @@ import { MediaSession } from '../src/media/session';
 import { Ramp } from '../src/media/ramp';
 import { checkFiles, move, updateList } from '../src/media/library';
 
+it.each(['resume', 'game'])('%s 时让提示音淡出，结束后不再续播', action => {
+  const media = config();
+  media.playlists.pause = songs;
+  media.playlists.victory = songs;
+  const session = new MediaSession(media);
+  for (const cue of ['pause', 'victory']) {
+    session.dispatch({ id: cue, action: cue });
+    const voice = session.runs()[0];
+    expect(voice.kind).toBe(cue);
+    session.dispatch({ id: action + cue, action });
+    expect(voice.fadeOut).toBe(media.fadeOutMs);
+    session.finish(voice);
+    expect(session.runs()).toHaveLength(0);
+  }
+});
+
 function config() {
   const state = createDefaultState();
   return createMediaConfig(state.draft, state.audioCues);
@@ -271,7 +287,7 @@ it('真实渲染控制面板与折叠混音器，无音视频元素与自动播�
   const lists = renderToStaticMarkup(createElement(MediaPanel, panel));
   const mixer = renderToStaticMarkup(createElement(Mixer, panel));
   expect(lists).toContain('播放 A');
-  expect(mixer).toContain('紧急停音');
+  expect(mixer).toContain('紧急停止');
   expect(mixer).toContain('aria-expanded="false"');
   expect(lists + mixer).not.toMatch(/<audio|<video|autoPlay/i);
   expect(session.runs()).toEqual([]);

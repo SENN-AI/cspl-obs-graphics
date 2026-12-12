@@ -1,3 +1,4 @@
+import type {MediaConfig} from '../media/model'
 import { teamSnapshot } from '../shared/library.js';
 import type { BpConfig, BpMode, GraphicDraft, LibraryState, Match, Team } from '../shared/state.js';
 
@@ -8,6 +9,9 @@ export type SeasonMatch = Match & {
   note?: string;
   score?: string;
   temporary?: boolean;
+  customMedia?:MediaConfig;
+  customSponsors?:GraphicDraft['holding']['sponsors'];
+  disposition?: 'deferred' | 'cancelled';
 };
 
 export type SeasonEvent = {
@@ -19,6 +23,7 @@ export type SeasonEvent = {
   teamIds: string[];
   mapIds: string[];
   schedule?: { date: string; page: number };
+  initialPage?: string[];
   defaultMode: BpMode;
   defaultStage: string;
   [extra: string]: unknown;
@@ -101,7 +106,7 @@ export function ordered(matches: SeasonMatch[]) {
 export function chooseCurrent(book: SeasonBook, matchId: string): SeasonBook {
   const event = activeEvent(book);
   if (!event?.matches.some(m => m.id === matchId)) return book;
-  const { schedule: _schedule, ...rest } = event;
+  const { schedule: _schedule, initialPage: _initialPage, ...rest } = event;
   return updateEvent(book, { ...rest, currentId: matchId });
 }
 
@@ -110,11 +115,15 @@ export function nextMatchId(book: SeasonBook): string | undefined {
   if (!event) return undefined;
   const matches = ordered(event.matches);
   const start = matches.findIndex(m => m.id === event.currentId) + 1;
-  return matches.slice(start).find(m => m.status !== 'finished')?.id;
+  return matches.slice(start).find(m => m.status !== 'finished' && !m.disposition)?.id;
 }
 
 export function schedulePage(event: SeasonEvent) {
-  const sorted = ordered(event.matches);
+  const sorted = ordered(event.matches.filter(m=>!m.disposition));
+  if (event.initialPage?.length && !event.schedule) {
+    const items=event.initialPage.map(id=>sorted.find(m=>m.id===id)).filter((m):m is SeasonMatch=>!!m);
+    if(items.length)return {date:items[0].date,page:0,pages:Math.ceil(sorted.length/4),matches:items}
+  }
   const current = sorted.find(m => m.id === event.currentId);
   const pin = sorted.some(m => m.date === event.schedule?.date) ? event.schedule : undefined;
   const date = pin?.date ?? current?.date ?? sorted[0]?.date ?? '';
@@ -140,7 +149,7 @@ export function newEvent(id: string, name: string, season: string, library: Libr
 }
 
 export function copyEvent(event: SeasonEvent, id: string, name: string, season: string): SeasonEvent {
-  const { matches: _matches, schedule: _schedule, ...settings } = event;
+  const { matches: _matches, schedule: _schedule, initialPage:_initialPage, ...settings } = event;
   return { ...structuredClone(settings), id, name, season, currentId: '', matches: [] };
 }
 
@@ -152,12 +161,13 @@ export function createBook(draft: GraphicDraft, library: LibraryState): SeasonBo
   event.defaultMode = draft.bp.mode;
   const ids = draft.bp.maps.filter(m => m.name.trim()).map(m => m.libraryId || m.id);
   event.mapIds = [...new Set([...ids, ...event.mapIds])].slice(0, 7);
-  const populated = (m: Match) => !!(m.teamA.name || m.teamB.name || m.time || m.date);
+  const populated = (m: Match) => !!(m.teamA.name || m.teamB.name || m.time || m.date || m.teamA.logo || m.teamB.logo);
   const legacy = (m: Match): SeasonMatch => ({
     ...structuredClone(m), date: m.date || (/^\d{4}-\d\d-\d\d$/.test(draft.dateLabel) ? draft.dateLabel : ''),
     stage: event.defaultStage,
   });
-  event.matches = draft.todayMatches.slice(0, draft.todayMatchCount).filter(populated).map(legacy);
+  event.matches = draft.todayMatches.filter(populated).map(legacy);
+  if(draft.todayMatches.slice(draft.todayMatchCount).some(populated))event.initialPage=draft.todayMatches.slice(0,draft.todayMatchCount).filter(populated).map(m=>m.id);
   if (populated(draft.match)) {
     const current = legacy(draft.match);
     const candidates = event.matches.filter(m => direction(current, m) && m.date === current.date && m.time === current.time);

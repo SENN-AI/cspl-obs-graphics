@@ -4,11 +4,11 @@ import {flushSync} from 'react-dom'
 import {Settings2,PanelsTopLeft,Undo2,AlertTriangle,Monitor} from 'lucide-react'
 import {GraphicRenderer} from '../main'
 import {SeasonPanel} from '../season'
-import {BpImport} from '../season/imports'
-import {activeEvent,chooseCurrent,updateEvent} from '../season/model'
+import {BpImport,ScheduleImport} from '../season/imports'
+import {activeEvent,chooseCurrent,updateEvent,setMatch} from '../season/model'
 import type {MediaPanelProps} from '../media/model'
 import {api,desktop,useDirector,upload,type Machine} from './control'
-import {addProfiles,profile,scene,type Snapshot,type Profile} from './model'
+import {addProfiles,matchProfile,scene,type Snapshot,type Profile} from './model'
 import {Mini,LiveDesk,Stop,OutputLine} from './LiveDesk'
 import {History,Settings,Library,BrandPanel} from './Panels'
 import './output.css'
@@ -29,9 +29,10 @@ async function capture(mode:string){
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
 }
 function App(){
-  const [page,go]=useState('直播台')
+  const [page,go]=useState(query.has('editor')?'赛事管理':'直播台')
   const [brand,branding]=useState(false)
   const [bp,importing]=useState(false)
+  const [schedule,pasting]=useState(false)
   const [info,set]=useState<Machine>()
   const c=useDirector()
   const reload=()=>{void desktop.command('info').then(v=>set(v as Machine)).catch(e=>c.notify(String(e)))}
@@ -40,21 +41,29 @@ function App(){
   if(!s||!info)return <main className="waiting"><h2>CSPL　/　导播台</h2><span>{c.message||'正在读取本机资料…'}</span><button onClick={()=>location.reload()}>重新连接</button></main>
   const studio=s.studio
   const event=activeEvent(studio.book)
-  const p=profile(studio)
+  const p=matchProfile(studio)
+  const current=event.matches.find(item=>item.id===event.currentId)
   const patch=(update:Partial<Profile>)=>{
-    const library=update.media?[...Object.values(update.media.playlists).flat(),...update.media.videos].map(({name,url})=>({name,url})):[]
+    const library=update.media?[...Object.values(update.media.playlists).flat(),...update.media.videos]:[]
     const catalog=library.length?Array.from(new Map([...studio.catalog,...library].map(t=>[t.url,t])).values()):studio.catalog
-    c.change({...studio,catalog,book:updateEvent(studio.book,{...event,profile:{...p,...update}})})
+    const next={...p,...update}
+    const original=event.profile as Profile
+    let revised=event
+    if(current?.customMedia||current?.customSponsors){
+      revised=setMatch(event,{...current,customMedia:current.customMedia?next.media:undefined,customSponsors:current.customSponsors?next.holding.sponsors:undefined})
+      if(current.customMedia)next.media=original.media
+      if(current.customSponsors)next.holding={...next.holding,sponsors:original.holding.sponsors}
+    }
+    c.change({...studio,catalog,book:updateEvent(studio.book,{...revised,profile:next})})
   }
   const mixer:MediaPanelProps={
-    config:p.media,status:c.monitor?.media??null,upload,notify:c.notify,
-    onChange:media=>{patch({media});if(page==='直播台')void c.flush().then(()=>api('mixer',{action:'configure'})).catch(e=>c.notify(String(e)))},
-    send:cmd=>{void c.flush().then(()=>api('mixer',cmd)).then(c.refresh).catch(e=>c.notify(String(e)))}
+    config:p.media,catalog:studio.catalog,status:c.monitor?.media??null,upload,notify:c.notify,
+    onChange:media=>{patch({media});if(page==='直播台')void c.mix({action:'configure'})},
+    send:cmd=>{void c.mix(cmd).catch(()=>{})}
   }
   const props={s,c,patch}
   const m=c.monitor
-  const current=event.matches.find(item=>item.id===event.currentId)
-  const warning=m?.media?.warning||m?.receipt?.error||m?.obs?.obsError
+  const warning=m?.storageError||info.warning||m?.media?.warning||m?.receipt?.error||m?.obs?.obsError
   const goTo=(v:string)=>{go(v);branding(false);importing(false)}
   return <main className={'director'+(mini?' mini':'')}>
     {mini?<Mini {...props}/>:<>
@@ -66,21 +75,26 @@ function App(){
           <button onClick={()=>desktop.command('mini')}><PanelsTopLeft/>迷你台</button><button aria-label="设置" onClick={()=>goTo('设置')}><Settings2/></button>
         </div></header>
       <section className="canvas" key={page}>
-        {page==='直播台'&&<LiveDesk {...props} mixer={mixer} manage={wantBp=>{if(wantBp)importing(true);else goTo('赛事管理')}}/>}
+        {page==='直播台'&&<LiveDesk {...props} mixer={mixer} manage={mode=>{if(mode==='bp')importing(true);else if(mode==='schedule')pasting(true);else goTo('赛事管理')}}/>}
         {page==='赛事管理'&&<>
-          <div className="inline subsections"><button className={!brand?'selected':''} onClick={()=>branding(false)}>比赛与 BP</button><button className={brand?'selected':''} onClick={()=>branding(true)}>赛事包装</button></div>
-          {brand?<BrandPanel {...props}/>:<><SeasonPanel library={studio.library} book={studio.book} notify={c.notify} onChange={book=>{
+          <div className="inline subsections"><button className={!brand?'selected':''} onClick={()=>branding(false)}>比赛与 BP</button><button className={brand?'selected':''} onClick={()=>branding(true)}>赛事包装</button>{!query.has('editor')&&<button onClick={()=>desktop.command('editor')}><PanelsTopLeft/>独立编辑窗口</button>}</div>
+          {brand?<BrandPanel key={event.id+current?.id} {...props}/>:<><SeasonPanel library={studio.library} book={studio.book} notify={c.notify} onChange={book=>{
             if(m?.live.visible&&activeEvent(book).id!==event.id&&!confirm('切换赛事准备区？当前播出画面将保持不变。'))return
             c.change({...studio,book:addProfiles(book,s.draft)})
           }}/><History {...props}/></>}
         </>}
-        {page==='素材库'&&<Library {...props} mixer={mixer}/>}
+        {page==='素材库'&&<Library key={current?.id??event.id} {...props} mixer={mixer}/>}
         {page==='设置'&&<Settings {...props} info={info} reload={reload}/>}
       </section>
-      <footer className="transport"><OutputLine {...props}/><span className="save-label">{c.error?'保存冲突':c.saving?'正在保存':'已保存'}</span><Stop c={c}/></footer>
+      <footer className="transport"><OutputLine {...props}/><span className="save-label">{m?.obs.busy?'正在执行动作　':''}{c.error?'未保存':c.saving?'正在保存':'已保存'}</span><Stop c={c}/></footer>
     </>}
     {!c.online&&<aside className="offline"><AlertTriangle/>服务已断开，请在 OBS 中隐藏来源。正在重连…</aside>}
     {c.online&&warning&&!mini&&page==='直播台'&&<button className="issue" onClick={()=>goTo('设置')}><AlertTriangle/>{warning}</button>}
+    {schedule&&<div className="shade"><div className="dialog ss-panel"><ScheduleImport event={event} library={studio.library} date={current?.date??new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)} cancel={()=>pasting(false)} apply={(changed,focus,message)=>{
+      let book=updateEvent(studio.book,changed)
+      if(!event.currentId&&focus)book=chooseCurrent(book,focus)
+      c.change({...studio,book});pasting(false);c.notify(message)
+    }}/></div></div>}
     {bp&&<div className="shade"><div className="dialog ss-panel"><BpImport event={event} library={studio.library} date={current?.date??''} match={current} cancel={()=>importing(false)} apply={(changed,focus,message)=>{
       let book=updateEvent(studio.book,changed)
       if(!event.currentId&&focus)book=chooseCurrent(book,focus)
@@ -88,9 +102,9 @@ function App(){
     }}/></div></div>}
     {c.choice&&<div className="shade"><div className="dialog" role="alertdialog"><h2>上屏前确认</h2>{c.choice.lines.map((line,i)=><p key={i}>{line}</p>)}
       <div className="inline"><button onClick={()=>c.answer(false)}>取消</button><button className="primary" onClick={()=>c.answer(true)}>确认继续</button></div></div></div>}
-    {c.error&&<aside className="conflict"><span>{c.error}</span><button onClick={()=>void c.resolve(true).catch(e=>c.notify(String(e)))}>重试保存</button><button onClick={()=>{if(confirm('放弃本窗口未保存内容，载入最新草稿？'))void c.resolve(false)}}>载入最新草稿</button></aside>}
+    {c.error&&<aside className="conflict"><span>{c.error}</span><button onClick={()=>void c.resolve(true).catch(e=>c.notify(String(e)))}>{c.conflict?'保留本窗口的冲突字段':'重试保存'}</button><button onClick={()=>{if(confirm('放弃本窗口未保存内容，载入最新草稿？'))void c.resolve(false)}}>载入最新草稿</button></aside>}
     {c.message&&<div className="notification" role="status" onClick={()=>c.notify('')}>{c.message}</div>}
-    {(bp||c.choice)&&<button className="panic safety" onClick={()=>{c.answer(false);importing(false);c.act('emergency')}}>紧急停止</button>}
+    {(bp||schedule||c.choice)&&<button className="panic safety" onClick={()=>{c.answer(false);importing(false);pasting(false);c.act('emergency')}}>紧急停止</button>}
   </main>
 }
 if(query.has('capture'))window.imageReady=capture(query.get('capture')!)

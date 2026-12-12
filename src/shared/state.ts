@@ -103,6 +103,9 @@ export type Team = {
 };
 
 export type LibraryTeam = {
+  displayName?:string;
+  alternate?:string;
+  shortName?:string;
   id: string;
   name: string;
   logo: string;

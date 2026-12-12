@@ -73,7 +73,7 @@ export function Mixer(panel: MediaPanelProps) {
         {muted ? '解除全静音' : '全静音'}
       </button>
       <button type="button" className="cspl-media-urgent"
-        onClick={() => send(command('emergency'))}>紧急停音</button>
+        onClick={() => send(command('emergency'))}>紧急停止</button>
     </div>
     <Warning {...panel} />
     {open && <>

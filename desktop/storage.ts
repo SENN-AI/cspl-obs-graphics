@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import {cp, mkdir, rename, stat, lstat, readdir, readFile} from 'node:fs/promises'
 import {createHash, randomUUID} from 'node:crypto'
 import path from 'node:path'
+import {readState,mediaPath} from '../server/state-format.mjs'
 
 export function writeJson(file:string, value:unknown) {
   fs.mkdirSync(path.dirname(file),{recursive:true})
@@ -20,6 +21,16 @@ function contains(root:string, file:string){
   return rel===''||(!path.isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+path.sep))
 }
 
+export function separate(first:string,second:string){
+  const real=(dir:string):string=>{
+    if(fs.existsSync(dir))return fs.realpathSync(dir)
+    if(path.dirname(dir)===dir)throw Error('资料盘不可用')
+    return path.join(real(path.dirname(dir)),path.basename(dir))
+  }
+  const left=real(path.resolve(first)),right=real(path.resolve(second))
+  if(contains(left,right)||contains(right,left))throw Error('安装、资料和副本目录不能重合或嵌套')
+}
+
 async function digest(name:string){
   const hash=createHash('sha256')
   for await (const part of fs.createReadStream(name)) hash.update(part)
@@ -32,7 +43,8 @@ async function inventory(root:string){
     const file=path.join(root,rel)
     const info=await lstat(file)
     if(info.isSymbolicLink())throw Error('资料包含链接，请先使用普通目录的备份')
-    if(info.isFile()){out[rel]=await digest(file);return}
+    if(info.isFile()){if(rel.startsWith('data'+path.sep+'assets'+path.sep)&&!mediaPath('/'+path.relative('data/assets',rel).split(path.sep).join('/')))throw Error('资料目录含不支持的素材类型')
+      out[rel]=await digest(file);return}
     if(!info.isDirectory())throw Error('异常资料文件')
     for(const next of (await readdir(file)).sort())await visit(path.join(rel,next))
   }
@@ -45,11 +57,11 @@ export async function copyLibrary(from:string,into:string){
   const src=fs.realpathSync(from)
   const parent=fs.realpathSync(path.dirname(path.resolve(into)))
   const dest=path.join(parent,path.basename(into))
-  if(contains(src,dest)||contains(dest,src)||fs.existsSync(dest))throw Error('目标必须是独立的新目录，不能与原目录重合或嵌套')
+  separate(src,dest)
+  if(fs.existsSync(dest))throw Error('目标必须是独立的新目录，不能与原目录重合或嵌套')
   const sourceState=path.join(src,'data/state.json')
   const before=await inventory(src)
-  const data=JSON.parse((await readFile(sourceState,'utf8')).replace(/^\uFEFF/,''))
-  if(!data?.draft?.match||!data.live||!Array.isArray(data.draft.todayMatches))throw Error('资料格式无法识别，原库未修改')
+  const data=readState(await readFile(sourceState,'utf8'))
   const stage=dest+'.staging-'+randomUUID()
   await mkdir(stage)
   for(const name of ['data','exports']){
@@ -60,7 +72,9 @@ export async function copyLibrary(from:string,into:string){
   const refs=JSON.stringify(data).match(/\/assets\/[^"]+/g)??[]
   let missing=0
   for(const ref of new Set(refs)){
-    const file=path.resolve(stage,'data','.'+decodeURIComponent(ref))
+    const decoded=decodeURIComponent(ref)
+    if(!mediaPath(decoded.slice(7)))throw Error('素材类型或引用不合法')
+    const file=path.resolve(stage,'data','.'+decoded)
     if(!contains(path.join(stage,'data','assets'),file))throw Error('素材引用超出资料目录')
     if(!(await stat(file).catch(()=>null))?.isFile())missing++
   }

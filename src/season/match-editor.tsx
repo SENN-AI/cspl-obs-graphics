@@ -90,13 +90,14 @@ export function MatchEditor({ match, event, library, save, choose, openBp, remov
       <TeamField {...teamProps} title="右队" team={match.teamB} opposite={match.teamA} change={teamB => patch({ teamB })} />
     </div>
     {missing.length > 0 && <small className="ss-warning">待补 · {missing.join('、')}</small>}
-    <div className="ss-fields">
+    <details><summary>赛况和内部备注</summary><div className="ss-fields">
+      <label>安排<select value={match.disposition??''} onChange={e=>patch({disposition:e.target.value as SeasonMatch['disposition']||undefined})}><option value="">正常</option><option value="deferred">延期</option><option value="cancelled">取消</option></select></label>
       <label>手动赛况<select value={match.status} onChange={e => patch({ status: e.target.value as SeasonMatch['status'] })}>
         {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label>比分 · 不播出<input value={match.score ?? ''} placeholder="选填" onChange={e => patch({ score: e.target.value })} /></label>
     </div>
-    <label>内部备注<input value={match.note ?? ''} placeholder="仅赛事管理可见" onChange={e => patch({ note: e.target.value })} /></label>
+    <label>内部备注<input value={match.note ?? ''} placeholder="仅赛事管理可见" onChange={e => patch({ note: e.target.value })} /></label></details>
     <div className="ss-bar ss-rule">
       <strong>{problem || match.bp?.mode + ' · BP 已录入'}</strong>
       <button className="ss-end" onClick={openBp}>{match.bp ? '重新导入 BP' : '导入 BP'}</button>

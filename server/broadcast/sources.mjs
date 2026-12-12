@@ -26,7 +26,10 @@ export async function readOverview(request) {
   if (!Number.isFinite(fps) || fps <= 0 || !Number.isFinite(stats.activeFps)) {
     throw new Error('无法读取 OBS 帧率');
   }
+  const status = async type => version.availableRequests?.includes(type) ? (await request(type, {})).outputActive : undefined
+  const [streaming, recording] = await Promise.all([status('GetStreamStatus'), status('GetRecordStatus')])
   return {
+    streaming, recording,
     ...sceneInfo,
     version: version.obsVersion,
     websocketVersion: version.obsWebSocketVersion,

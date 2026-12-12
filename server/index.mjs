@@ -1,4 +1,5 @@
 import express from 'express';
+import {readState,mediaPath} from './state-format.mjs'
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -400,8 +401,8 @@ function defaultState() {
 
 function loadState() {
   try {
-    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    if (!legacy && (!saved.draft?.match || !saved.live?.match || !Array.isArray(saved.draft.todayMatches))) throw Error('资料结构异常，请从备份恢复');
+    const text=fs.readFileSync(statePath,'utf8')
+    const saved=legacy?JSON.parse(text):readState(text)
     const library = normalizeLibrary(saved.library, saved.draft);
     if (!legacy && saved.studio) {
       if (saved.schema !== 1 || !saved.studio.book?.events?.length) throw Error('资料版本不支持');
@@ -502,18 +503,24 @@ function syncDraftWithLibrary(draft) {
   return next;
 }
 
-let state = loadState();
+let state;
 let bpPlaybackTimer = null;
 let bpAnimationTimer = null;
 let holdingCountdownTimer = null;
 let audioCueStopTimer = null;
 const app = express();
 const httpServer = http.createServer(app);
+if(!legacy)await new Promise((resolve,reject)=>{
+  httpServer.once('error',reject)
+  httpServer.listen(port,'127.0.0.1',()=>{httpServer.off('error',reject);resolve()})
+})
+state=loadState()
 const localHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 function isLocalRequest({ headers }) {
   return localHosts.has(headers.host) && (!headers.origin || headers.origin === `http://${headers.host}`);
 }
 const io = new SocketServer(httpServer, {
+  ...(legacy?{}:{pingInterval:2000,pingTimeout:3500}),
   allowRequest: (request, done) => done(null, isLocalRequest(request)),
 });
 app.use((req, res, next) => {
@@ -521,8 +528,8 @@ app.use((req, res, next) => {
     res.set('X-Content-Type-Options','nosniff');
     res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:"+port+"; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.set('Cache-Control','no-store');
-    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(assets|characters|transition|holding)\//.test(req.path));
-    if (!output && req.get('x-cspl-token')!==token && req.path!=='/api/trigger') return res.status(403).end();
+    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|characters|transition|holding)\//.test(req.path));
+    if (!output && req.get('x-cspl-token')!==token && !(req.method==='POST' && req.path==='/api/trigger')) return res.status(403).end();
   }
   if (!isLocalRequest(req)) return res.status(403).json({ error: '请从本机控制台访问。' });
   next();
@@ -552,7 +559,7 @@ const upload = multer({
     destination: assetsDir,
     filename: (_req, file, cb) => {
       const safe = file.originalname.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase();
-      cb(null, `${Date.now()}-${safe}`);
+      cb(null, legacy ? `${Date.now()}-${safe}` : randomUUID()+path.extname(safe));
     },
   }),
   limits: { fileSize: maxUploadBytes },
@@ -593,7 +600,10 @@ const videoUpload = multer({
 });
 
 app.use(express.json({limit: legacy?'1mb':'32mb'}));
-app.use('/assets', express.static(assetsDir));
+app.use('/assets', (req,res,next)=>{
+  if(!legacy&&!mediaPath(decodeURI(req.path)))return res.status(404).end()
+  next()
+}, express.static(assetsDir));
 
 function emitLive() {
   if (!legacy) return director?.changed();
@@ -638,6 +648,17 @@ function cancelHoldingCountdownTimer() {
   holdingCountdownTimer = null;
 }
 
+function savePlayback(){
+  try {saveState(state);return true}
+  catch(error){
+    if(legacy)throw error;
+    cancelBpPlayback();
+    state={...state,live:{...state.live,visible:false,bpPlayback:{...state.live.bpPlayback,playing:false,audioSuppressed:true}}};
+    director?.storageFailure();
+    return false;
+  }
+}
+
 function scheduleHoldingCountdownCompletion() {
   cancelHoldingCountdownTimer();
   if (state.holdingCountdown.status !== 'running') return;
@@ -660,7 +681,7 @@ function scheduleHoldingCountdownCompletion() {
         revision: state.holdingCountdown.revision + 1,
       },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitHoldingCountdown();
     holdingCountdownTimer = null;
   }, delay);
@@ -692,7 +713,7 @@ function scheduleBpPlayback() {
       },
     },
   };
-  saveState(state);
+  if(!savePlayback())return;
   emitLive();
 
   const revealNext = () => {
@@ -704,7 +725,7 @@ function scheduleBpPlayback() {
       ...state,
       live: { ...state.live, bpPlayback: advanceBpPlayback(state.live.bpPlayback) },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitLive();
     const animationRunId = state.live.bpPlayback.runId;
     const animationIndex = state.live.bpPlayback.animateIndex;
@@ -712,7 +733,7 @@ function scheduleBpPlayback() {
       if (state.live.bpPlayback.runId === animationRunId && state.live.bpPlayback.animateIndex === animationIndex) {
         const { animateIndex: _animateIndex, ...bpPlayback } = state.live.bpPlayback;
         state = { ...state, live: { ...state.live, bpPlayback } };
-        saveState(state);
+        if(!savePlayback())return;
         emitLive();
       }
       bpAnimationTimer = null;
@@ -725,7 +746,7 @@ function scheduleBpPlayback() {
           ...state,
           live: { ...state.live, bpPlayback: enterBpMatchupStage(state.live.bpPlayback) },
         };
-        saveState(state);
+        if(!savePlayback())return;
         emitLive();
         bpPlaybackTimer = null;
       }, BP_CARD_ANIMATION_CLEAR_MS + BP_FINALE_HOLD_MS);
@@ -750,7 +771,7 @@ function scheduleBpPlayback() {
         bpPlayback: { ...state.live.bpPlayback, phase: 'cards' },
       },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitLive();
     bpPlaybackTimer = setTimeout(revealNext, BP_FIRST_CARD_DELAY_MS);
   }, BP_INTRO_STAGE_MS);
@@ -1269,8 +1290,8 @@ scheduleHoldingCountdownCompletion();
 const exportRuntime = legacy ? await getExportRuntimeStatus() : {ready:true};
 if (!exportRuntime.ready) console.warn(exportRuntime.message);
 
-httpServer.listen(port, '127.0.0.1', () => {
-  if(!legacy){process.parentPort?.postMessage({type:'ready'});return}
+if(!legacy)process.parentPort?.postMessage({type:'ready'})
+else httpServer.listen(port, '127.0.0.1', () => {
   console.log(`CSPL graphics server: http://127.0.0.1:${port}/control`);
   console.log(`OBS Browser Source: http://127.0.0.1:${port}/render/live`);
   if (process.platform === 'win32' && process.argv.includes('--open')) {

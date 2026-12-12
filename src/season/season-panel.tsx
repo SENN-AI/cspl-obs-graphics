@@ -163,7 +163,7 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
               <span><strong>{fixture(item)}</strong>
                 <small>{[item.bestOf, item.stage, item.temporary && '临时', missingFields(item).length > 0 && '待补', problem || 'BP 已齐'].filter(Boolean).join(' · ')}</small>
               </span>
-              <span>{item.id === event.currentId && <b className="ss-current">本场</b>}<small>{statuses[item.status]}</small></span>
+              <span>{item.id === event.currentId && <b className="ss-current">本场</b>}<small>{item.disposition==='deferred'?'已延期':item.disposition==='cancelled'?'已取消':statuses[item.status]}</small></span>
             </button>;
           })}
           {!visible.length && <div className="ss-empty">
@@ -177,11 +177,11 @@ function Workspace({ book, library, onChange, notify, event }: SeasonPanelProps 
           <button disabled={page + 1 >= pages} onClick={() => changeFilter({ page: page + 1 })}>下一页</button>
         </div>
         {!!matches.length && <div className="ss-bar ss-rule">
-          <small>预告与挂机 · {schedule.date || '日期待定'} · 第 {schedule.page + 1} 页</small>
+          <small>赛程预告 · {schedule.date || '日期待定'} · 第 {schedule.page + 1} 页</small>
           {isSchedule ? <span className="ss-end">当前草稿页</span> :
             <button className="ss-end" onClick={() => setFilter({ ...emptyFilter, date: schedule.date, page: schedule.page })}>定位草稿页</button>}
           {!isSchedule && !!visible.length && !query && !filter.status && filter.date !== allDates &&
-            <button onClick={() => { save({ ...event, schedule: { date, page } }); notify('预告和挂机已使用此页'); }}>使用此页</button>}
+            <button onClick={() => { save({ ...event, schedule: { date, page } }); notify('赛程预告已使用此页'); }}>使用此页</button>}
         </div>}
       </section>
       {selected ? <MatchEditor key={selected.id} event={event} match={selected} library={library} save={edit}

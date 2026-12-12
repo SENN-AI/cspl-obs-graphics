@@ -1182,7 +1182,7 @@ export function GraphicRenderer({ data, visible, capture = false, preview = fals
           ? <HoldingGraphic data={data} enableVideo={!capture} videoMuted={preview || !data.holding.videoAudioEnabled} />
           : <TodayGraphic data={data} />;
   if(brand)return <seasonContext.Provider value={data.season}><div className={brand.custom?'air-stage custom-brand':'air-stage'} style={{'--orange':brand.accent,'--event-art':brand.background?'url('+JSON.stringify(brand.background)+')':'none'} as CSSProperties}>{graphic}{visible&&brand.logo&&!data.card&&<img className="event-logo" src={brand.logo} alt=""/>}</div></seasonContext.Provider>
-  return <>{data.template === 'bp' && !capture && !preview && <BpAudioPlayer bp={data.bp} playback={data.bpPlayback ?? createDefaultBpPlayback()} active={visible} />}{graphic}</>;
+  return <>{import.meta.env.MODE === 'legacy' && data.template === 'bp' && !capture && !preview && <BpAudioPlayer bp={data.bp} playback={data.bpPlayback ?? createDefaultBpPlayback()} active={visible} />}{graphic}</>;
 }
 
 export function PreviewFrame({ data }: { data: RenderData }) {
@@ -1505,7 +1505,7 @@ function HoldingGraphic({ data, enableVideo, videoMuted }: { data: RenderData; e
   const sponsors = data.holding.sponsors.filter((item) => item.logo);
   const visibleVideos = getVisibleHoldingVideos(data.holding.videos);
   return <div className={`graphic holding-screen ${countdown.status === 'running' ? 'is-counting' : ''}`}>
-    <div className={`holding-hero-art ${enableVideo && visibleVideos.length ? 'has-video' : ''}`} aria-hidden="true">{data.brand ? <div id="holding-video-host" /> : enableVideo && <HoldingVideoStage videos={visibleVideos} muted={videoMuted} />}</div>
+    <div className={`holding-hero-art ${enableVideo && visibleVideos.length ? 'has-video' : ''}`} aria-hidden="true">{import.meta.env.MODE !== 'legacy' || data.brand ? <div id="holding-video-host" /> : enableVideo && <HoldingVideoStage videos={visibleVideos} muted={videoMuted} />}</div>
     <div className="holding-ambient-grain" aria-hidden="true" />
     <div className="holding-brand-mask" aria-hidden="true"><div className="holding-brand-art" />{data.brand?.custom&&<b className="holding-custom">{eventTitle}</b>}<span className="holding-stage-label">{data.holding.stageLabel}</span></div>
     <div className="holding-scanline" aria-hidden="true" />

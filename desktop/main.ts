@@ -7,7 +7,7 @@ import {preferences} from './settings'
 import {exportPng} from './capture'
 
 const isolated=process.env.CSPL_INSTALL_ROOT
-const profile=isolated?path.resolve(isolated,'desktop-profile'):path.join(process.env.LOCALAPPDATA||app.getPath('appData'),'CSPL-Director')
+const profile=isolated?path.resolve(isolated)+'.profile':path.join(process.env.LOCALAPPDATA||app.getPath('appData'),'CSPL-Director')
 app.setPath('userData',profile)
 app.setAppUserModelId('org.cspl.director')
 const port=Number(process.env.PORT||3190)
@@ -16,6 +16,7 @@ const token=randomBytes(32).toString('hex')
 const icon=path.join(__dirname,'icon.ico')
 const quiet=!!isolated&&process.env.CSPL_ACCEPTANCE==='1'
 let main:BrowserWindow|undefined
+let editor:BrowserWindow|undefined
 let mini:BrowserWindow|undefined
 let tray:Tray
 let quitting=false
@@ -25,16 +26,16 @@ let prefs:ReturnType<typeof preferences>
 const pending=new Map<string,{id:number,finish:(ok:boolean)=>void}>()
 
 function log(key:string,params:Record<string,string|number|boolean>={}){logEvent(prefs.logDir,key,params)}
-function openWindow(small:boolean){
-  const old=small?mini:main
+function openWindow(small:boolean,editing=false){
+  const old=small?mini:editing?editor:main
   if(old&&!old.isDestroyed()){if(old.isMinimized())old.restore();if(!quiet){old.show();old.focus()};return old}
   const win=new BrowserWindow({
     width:small?364:1320,height:small?370:820,minWidth:small?305:690,minHeight:small?300:480,
     title:small?'CSPL · 迷你台':'CSPL 导播台',show:false,alwaysOnTop:small,icon,
     backgroundColor:'#101010',autoHideMenuBar:true,
-    webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:path.join(__dirname,'preload.cjs')}
+    webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:!quiet,preload:path.join(__dirname,'preload.cjs')}
   })
-  if(small)mini=win;else main=win
+  if(small)mini=win;else if(editing)editor=win;else main=win
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   win.webContents.on('will-navigate',event=>event.preventDefault())
   win.webContents.setAudioMuted(true)
@@ -42,9 +43,15 @@ function openWindow(small:boolean){
   win.once('ready-to-show',()=>{if(!quiet)win.show()})
   win.webContents.on('render-process-gone',(_event,details)=>{
     log('renderer.gone',{reason:details.reason,mini:small})
-    if(!quitting&&!win.isDestroyed())setTimeout(()=>{if(!win.isDestroyed())win.reload()},300)
+    if(!quitting&&!win.isDestroyed())setTimeout(()=>{
+      if(quitting||win.isDestroyed())return
+      const reopen=win.isVisible()||!small&&!editing
+      win.destroy()
+      if(small)mini=undefined;else if(editing)editor=undefined;else main=undefined
+      if(reopen||quiet)openWindow(small,editing)
+    },300)
   })
-  void win.loadURL(origin+'/studio'+(small?'?mini=1':''))
+  void win.loadURL(origin+'/studio'+(small?'?mini=1':editing?'?editor=1':''))
   return win
 }
 
@@ -78,7 +85,7 @@ async function quit(){
       const result=await dialog.showMessageBox({type:'question',message:'保存草稿、隐藏画面并停止 CSPL 的声音和服务？',buttons:['取消','退出导播台'],cancelId:0,defaultId:0})
       if(result.response!==1)return
     }
-    if(!await request(main,'flush'))throw Error('尚有未保存内容，请先回到直播台处理')
+    if(!await request(main,'flush')||(editor&&!editor.isDestroyed()&&!await request(editor,'flush')))throw Error('尚有未保存内容，请先回到直播台处理')
     await post('action',{action:'emergency'})
     await post('service/stop',{})
     quitting=true
@@ -92,9 +99,12 @@ function launch(){
     env:{...process.env,CSPL_INSTALL_ROOT:prefs.root,PORT:String(port),CSPL_DESKTOP_TOKEN:token,CSPL_TEST_LEGACY:'0'},
     stdio:'pipe',serviceName:'CSPL 本地播出'
   })
+  let ready=false
   service=child
   child.on('message',message=>{
     if(message?.type==='ready'){
+      try{prefs.activate()}catch{child.kill();return}
+      ready=true
       child.postMessage(prefs.secrets())
       log('service.ready')
       openWindow(false)
@@ -106,6 +116,7 @@ function launch(){
   child.on('exit',code=>{
     if(service===child)service=undefined
     if(quitting)return
+    if(!ready&&prefs.fallback()){log('migration.reverted');launch();return}
     log('service.exit',{code})
     if(!quiet)dialog.showErrorBox('本地服务已停止','请检查资料目录和端口 '+port+'，确认 OBS 状态后重新启动。')
     quitting=true
@@ -115,6 +126,7 @@ function launch(){
 
 async function boot(){
   prefs=preferences(profile,isolated)
+  await prefs.prepare()
   fs.mkdirSync(prefs.root,{recursive:true})
   log('desktop.start')
   Menu.setApplicationMenu(null)
@@ -132,7 +144,8 @@ async function boot(){
   ]))
   prefs.bind(trigger)
   ipcMain.handle('director',async(event,key:string,value:unknown)=>{
-    if(![main?.webContents,mini?.webContents].includes(event.sender)||event.senderFrame!==event.sender.mainFrame)throw Error('操作来源无效')
+    if(![main,mini,editor].some(win=>win&&!win.isDestroyed()&&win.webContents===event.sender)||event.senderFrame!==event.sender.mainFrame)throw Error('操作来源无效')
+    if(key==='editor'){openWindow(false,true);return}
     if(key==='mini'){openWindow(true);return}
     if(key==='main'){openWindow(false);return}
     if(key==='pin'){mini?.setAlwaysOnTop(!!value);return}

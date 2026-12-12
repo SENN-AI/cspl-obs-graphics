@@ -23,7 +23,9 @@ function Program(){
   const [air,setAir]=useState<Air>()
   const [command,send]=useState<MediaCommand|null>(null)
   useLayoutEffect(()=>{
-    socket.on('air',next=>{if(next.live.revision!==air?.live.revision)error='';flushSync(()=>setAir(next))})
+    let revision=-1
+    socket.on('disconnect',()=>flushSync(()=>{setAir(undefined);send(null)}))
+    socket.on('air',(next:Air)=>{if(next.live.revision!==revision)error='';revision=next.live.revision;flushSync(()=>setAir(next))})
     socket.on('media:command',next=>flushSync(()=>send(next)))
     socket.connect()
     return ()=>{socket.disconnect();socket.removeAllListeners()}
