@@ -1,4 +1,5 @@
 import express from 'express';
+import {readState,mediaPath} from './state-format.mjs'
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -15,12 +16,18 @@ import { mergeBpSideChoices, normalizeHoldingVideoSettings, normalizeUploadFilen
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
-const installRoot = path.resolve(process.env.CSPL_INSTALL_ROOT || root);
+const legacy = process.env.CSPL_TEST_LEGACY === '1' && !process.versions.electron;
+const token = process.env.CSPL_DESKTOP_TOKEN;
+if (!process.env.CSPL_INSTALL_ROOT || (!legacy && !token)) throw Error('请使用桌面程序启动导播台');
+const installRoot = path.resolve(process.env.CSPL_INSTALL_ROOT);
+const dist = path.join(root, legacy ? 'work/legacy-dist' : 'dist');
+let director;
+
 const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const port = Number(process.env.PORT || 3190);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT 必须是 1 到 65535 的整数。');
-const dev = process.argv.includes('--dev');
-const entry = path.join(root, 'dist', 'index.html');
+const dev = legacy && process.argv.includes('--dev');
+const entry = path.join(dist, 'index.html');
 const buildId = dev || !fs.existsSync(entry) ? 'development' : createHash('sha256').update(fs.readFileSync(entry)).digest('hex').slice(0, 12);
 const dataDir = path.join(installRoot, 'data');
 const assetsDir = path.join(dataDir, 'assets');
@@ -195,7 +202,7 @@ function selectRandomBpAudioTrackId(audio) {
 }
 
 function clampHoldingSeconds(seconds) {
-  return Math.min(5999, Math.max(1, Math.round(Number(seconds) || 1)));
+  return Math.min(legacy?5999:604800, Math.max(1, Math.round(Number(seconds) || 1)));
 }
 
 function getHoldingRemainingSeconds(countdown, now = Date.now()) {
@@ -394,9 +401,14 @@ function defaultState() {
 
 function loadState() {
   try {
-    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const text=fs.readFileSync(statePath,'utf8')
+    const saved=legacy?JSON.parse(text):readState(text)
     const library = normalizeLibrary(saved.library, saved.draft);
-    const normalizeDraft = (draft) => {
+    if (!legacy && saved.studio) {
+      if (saved.schema !== 1 || !saved.studio.book?.events?.length) throw Error('资料版本不支持');
+      return { ...saved, live: { ...saved.live, visible:false, bpPlayback:{...saved.live.bpPlayback, playing:false, audioSuppressed:true, animateIndex:undefined} },holdingCountdown:normalizeHoldingCountdown(saved.holdingCountdown),audioCues:normalizeAudioCueState(saved.audioCues) };
+    }
+    const normalizeDraft = (draft, maps) => {
       if (!draft) return draft;
       const normalizeMatch = (item) => item ? ({
         ...item,
@@ -412,17 +424,18 @@ function loadState() {
         season: 'CSPL S15',
         todayMatches: (draft.todayMatches || []).map(normalizeMatch),
         match: normalizeMatch(draft.match),
-        bp: normalizeBpConfig(draft.bp, library),
+        bp: normalizeBpConfig(draft.bp, maps),
         holding: normalizeHoldingConfig(draft.holding),
       };
     };
-    const normalizedLive = normalizeDraft(saved.live);
-    const normalizedPrevious = normalizeDraft(saved.previousLive);
+    const publishedMaps = legacy ? library : defaultLibrary();
+    const normalizedLive = normalizeDraft(saved.live, publishedMaps);
+    const normalizedPrevious = normalizeDraft(saved.previousLive, publishedMaps);
     return {
       ...saved,
       onboarding: saved.onboarding || { skipped: false, completed: false, pictureConfirmedAt: null, audioConfirmedAt: null },
       library,
-      draft: normalizeDraft(saved.draft),
+      draft: normalizeDraft(saved.draft, library),
       live: normalizedLive ? {
         ...normalizedLive,
         visible: false,
@@ -436,6 +449,7 @@ function loadState() {
       audioCues: normalizeAudioCueState(saved.audioCues),
     };
   } catch (error) {
+    if (!legacy && error.code !== 'ENOENT') throw error;
     let backupPath = null;
     try {
       backupPath = createCorruptStateBackup(statePath);
@@ -452,7 +466,7 @@ function loadState() {
 
 function saveState(state) {
   const temp = `${statePath}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 2), 'utf8');
+  fs.writeFileSync(temp, JSON.stringify(state), {encoding:'utf8',flush:true});
   fs.renameSync(temp, statePath);
 }
 
@@ -490,21 +504,34 @@ function syncDraftWithLibrary(draft) {
   return next;
 }
 
-let state = loadState();
+let state;
 let bpPlaybackTimer = null;
 let bpAnimationTimer = null;
 let holdingCountdownTimer = null;
 let audioCueStopTimer = null;
 const app = express();
 const httpServer = http.createServer(app);
+if(!legacy)await new Promise((resolve,reject)=>{
+  httpServer.once('error',reject)
+  httpServer.listen(port,'127.0.0.1',()=>{httpServer.off('error',reject);resolve()})
+})
+state=loadState()
 const localHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 function isLocalRequest({ headers }) {
   return localHosts.has(headers.host) && (!headers.origin || headers.origin === `http://${headers.host}`);
 }
 const io = new SocketServer(httpServer, {
+  ...(legacy?{}:{pingInterval:2000,pingTimeout:3500}),
   allowRequest: (request, done) => done(null, isLocalRequest(request)),
 });
 app.use((req, res, next) => {
+  if (!legacy) {
+    res.set('X-Content-Type-Options','nosniff');
+    res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:"+port+"; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.set('Cache-Control','no-store');
+    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|characters|transition|holding)\//.test(req.path));
+    if (!output && req.get('x-cspl-token')!==token && !(req.method==='POST' && req.path==='/api/trigger')) return res.status(403).end();
+  }
   if (!isLocalRequest(req)) return res.status(403).json({ error: '请从本机控制台访问。' });
   next();
 });
@@ -514,10 +541,10 @@ const materialConfirmations = new Map();
 const installationId = createHash('sha256').update(installRoot.toLowerCase()).digest('hex').slice(0, 20);
 async function runtimeStatus() {
   return { appId: 'cspl-obs-graphics', version: packageInfo.version, buildId,
-    installationId, outputClients: outputClients.size, visibilityEpoch, export: await getExportRuntimeStatus(),
+    installationId, outputClients: outputClients.size, visibilityEpoch, export: legacy ? await getExportRuntimeStatus() : {ready:true},
     outputUrl: `http://127.0.0.1:${port}/render/live`, controlUrl: `http://127.0.0.1:${port}/control` };
 }
-function emitRuntime() { void runtimeStatus().then((runtime) => io.emit('state:runtime', runtime)); }
+function emitRuntime() { if (!legacy) return; void runtimeStatus().then((runtime) => io.emit('state:runtime', runtime)); }
 function assetExists(url) {
   if (!String(url).startsWith('/assets/')) return false;
   const file = path.resolve(assetsDir, String(url).slice('/assets/'.length));
@@ -533,7 +560,7 @@ const upload = multer({
     destination: assetsDir,
     filename: (_req, file, cb) => {
       const safe = file.originalname.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase();
-      cb(null, `${Date.now()}-${safe}`);
+      cb(null, legacy ? `${Date.now()}-${safe}` : randomUUID()+path.extname(safe));
     },
   }),
   limits: { fileSize: maxUploadBytes },
@@ -573,18 +600,24 @@ const videoUpload = multer({
   },
 });
 
-app.use(express.json({ limit: '1mb' }));
-app.use('/assets', express.static(assetsDir));
+app.use(express.json({limit: legacy?'1mb':'32mb'}));
+app.use('/assets', (req,res,next)=>{
+  if(!legacy&&!mediaPath(decodeURI(req.path)))return res.status(404).end()
+  next()
+}, express.static(assetsDir));
 
 function emitLive() {
+  if (!legacy) return director?.changed();
   io.emit('state:live', state.live);
 }
 
 function emitHoldingCountdown() {
+  if (!legacy) return director?.changed();
   io.emit('state:holding-countdown', state.holdingCountdown);
 }
 
 function emitAudioCues() {
+  if (!legacy) return;
   io.emit('state:audio-cues', state.audioCues);
 }
 
@@ -616,6 +649,17 @@ function cancelHoldingCountdownTimer() {
   holdingCountdownTimer = null;
 }
 
+function savePlayback(){
+  try {saveState(state);return true}
+  catch(error){
+    if(legacy)throw error;
+    cancelBpPlayback();
+    state={...state,live:{...state.live,visible:false,bpPlayback:{...state.live.bpPlayback,playing:false,audioSuppressed:true}}};
+    director?.storageFailure();
+    return false;
+  }
+}
+
 function scheduleHoldingCountdownCompletion() {
   cancelHoldingCountdownTimer();
   if (state.holdingCountdown.status !== 'running') return;
@@ -638,7 +682,7 @@ function scheduleHoldingCountdownCompletion() {
         revision: state.holdingCountdown.revision + 1,
       },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitHoldingCountdown();
     holdingCountdownTimer = null;
   }, delay);
@@ -670,7 +714,7 @@ function scheduleBpPlayback() {
       },
     },
   };
-  saveState(state);
+  if(!savePlayback())return false;
   emitLive();
 
   const revealNext = () => {
@@ -682,7 +726,7 @@ function scheduleBpPlayback() {
       ...state,
       live: { ...state.live, bpPlayback: advanceBpPlayback(state.live.bpPlayback) },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitLive();
     const animationRunId = state.live.bpPlayback.runId;
     const animationIndex = state.live.bpPlayback.animateIndex;
@@ -690,7 +734,7 @@ function scheduleBpPlayback() {
       if (state.live.bpPlayback.runId === animationRunId && state.live.bpPlayback.animateIndex === animationIndex) {
         const { animateIndex: _animateIndex, ...bpPlayback } = state.live.bpPlayback;
         state = { ...state, live: { ...state.live, bpPlayback } };
-        saveState(state);
+        if(!savePlayback())return;
         emitLive();
       }
       bpAnimationTimer = null;
@@ -703,7 +747,7 @@ function scheduleBpPlayback() {
           ...state,
           live: { ...state.live, bpPlayback: enterBpMatchupStage(state.live.bpPlayback) },
         };
-        saveState(state);
+        if(!savePlayback())return;
         emitLive();
         bpPlaybackTimer = null;
       }, BP_CARD_ANIMATION_CLEAR_MS + BP_FINALE_HOLD_MS);
@@ -728,12 +772,46 @@ function scheduleBpPlayback() {
         bpPlayback: { ...state.live.bpPlayback, phase: 'cards' },
       },
     };
-    saveState(state);
+    if(!savePlayback())return;
     emitLive();
     bpPlaybackTimer = setTimeout(revealNext, BP_FIRST_CARD_DELAY_MS);
   }, BP_INTRO_STAGE_MS);
+  return true;
 }
 
+if (!legacy) {
+  const {installDirector}=await import('../build/director.mjs');
+  director=installDirector({
+    get:()=>state, app, io, port, dataDir, exists:assetExists, startBp:scheduleBpPlayback,cancelBp:cancelBpPlayback,
+    commit(patch, urgent=false) {
+      const next = {...state,...patch};
+      if (urgent) state = next;
+      saveState(next);
+      state = next;
+    },
+    clock({action,seconds}) {
+      const c=state.holdingCountdown;
+      const delta=Number(seconds);
+      let next;
+      if (action==='adjust' && Number.isInteger(delta) && Math.abs(delta)<=604800) {
+        const n=Math.max(0, Math.min(604800, getHoldingRemainingSeconds(c)+delta));
+        next={...c,status:n===0?'complete':c.status==='complete'?'running':c.status,remainingSeconds:n,revision:c.revision+1};
+        next.endsAt=next.status==='running'?Date.now()+n*1000:0;
+      } else if (action==='start'&&Number.isInteger(delta)&&delta>0&&delta<=604800) next=startHoldingCountdown(c,delta);
+      else if (action==='pause' && c.status==='running') next=pauseHoldingCountdown(c);
+      else if (action==='resume' && c.status==='paused') next=resumeHoldingCountdown(c);
+      else if (action==='reset') next=resetHoldingCountdown(c);
+      else if (action==='infinite') next={...c,status:'idle',remainingSeconds:0,endsAt:0,revision:c.revision+1};
+      else throw Error('倒计时状态已变化或时长无效');
+      const revised={...state,holdingCountdown:next};
+      saveState(revised);state=revised;
+      scheduleHoldingCountdownCompletion();
+      emitHoldingCountdown();
+    }
+  });
+  const permitted=new Set(['/api/assets','/api/videos','/api/service/stop']);
+  app.use('/api',(req,res,next)=>permitted.has('/api'+req.path)?next():res.status(404).end());
+}
 app.get('/api/state', (_req, res) => res.json(state));
 app.get('/api/runtime', async (_req, res) => res.json(await runtimeStatus()));
 app.get('/api/readiness', (req, res) => {
@@ -754,6 +832,7 @@ app.put('/api/onboarding', (req, res) => {
   res.json(state.onboarding);
 });
 app.post('/api/service/stop', (_req, res) => {
+  director?.stop();
   cancelBpPlayback();
   cancelAudioCueStopTimer();
   state = { ...state,
@@ -1178,7 +1257,7 @@ app.get('/api/exports/:fileName', (req, res) => {
   return res.sendFile(file);
 });
 
-io.on('connection', (socket) => {
+if (legacy) io.on('connection', (socket) => {
   if (socket.handshake.auth?.role === 'output') { outputClients.add(socket.id); emitRuntime(); }
   socket.on('disconnect', () => { if (outputClients.delete(socket.id)) emitRuntime(); });
   void runtimeStatus().then((runtime) => socket.emit('state:runtime', runtime));
@@ -1192,24 +1271,29 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ error: '本地操作失败，请检查安装目录是否可写及服务日志。用户输入仍保留在页面。' });
 });
 
-if (dev) {
+if (!legacy) {
+  app.get('/render/live',(_req,res)=>res.sendFile(path.join(dist,'output.html')));
+  app.get('/studio',(_req,res)=>res.sendFile(path.join(dist,'index.html')));
+  app.use(express.static(dist,{index:false}));
+} else if (dev) {
   const { createServer } = await import('vite');
   const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
   app.use(vite.middlewares);
 } else {
-  app.use(express.static(path.join(root, 'dist')));
+  app.use(express.static(dist));
   app.use((req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/assets')) return next();
-    return res.sendFile(path.join(root, 'dist', 'index.html'));
+    return res.sendFile(path.join(dist, 'index.html'));
   });
 }
 
 scheduleHoldingCountdownCompletion();
 
-const exportRuntime = await getExportRuntimeStatus();
+const exportRuntime = legacy ? await getExportRuntimeStatus() : {ready:true};
 if (!exportRuntime.ready) console.warn(exportRuntime.message);
 
-httpServer.listen(port, '127.0.0.1', () => {
+if(!legacy)process.parentPort?.postMessage({type:'ready'})
+else httpServer.listen(port, '127.0.0.1', () => {
   console.log(`CSPL graphics server: http://127.0.0.1:${port}/control`);
   console.log(`OBS Browser Source: http://127.0.0.1:${port}/render/live`);
   if (process.platform === 'win32' && process.argv.includes('--open')) {

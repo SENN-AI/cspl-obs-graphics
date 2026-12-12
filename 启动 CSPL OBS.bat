@@ -28,7 +28,7 @@ if not exist "dist\index.html" (
   exit /b 1
 )
 
-node server/index.mjs --open
+call npm.cmd start
 if errorlevel 1 (
   echo [CSPL] 启动失败。请查看上方错误，确认端口空闲且已完成安装。
   pause

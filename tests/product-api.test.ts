@@ -20,7 +20,7 @@ beforeAll(async () => {
   const listener = net.createServer(); await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
   const port = (listener.address() as net.AddressInfo).port; await new Promise<void>((resolve) => listener.close(() => resolve()));
   origin = `http://127.0.0.1:${port}`;
-  processHandle = spawn(process.execPath, ['server/index.mjs'], { env: { ...process.env, PORT: String(port), CSPL_INSTALL_ROOT: install }, windowsHide: true, stdio: 'pipe' });
+  processHandle = spawn(process.execPath, ['server/index.mjs'], { env: { ...process.env, CSPL_TEST_LEGACY:'1', PORT: String(port), CSPL_INSTALL_ROOT: install }, windowsHide: true, stdio: 'pipe' });
   let logs = ''; processHandle.stderr?.on('data', (chunk) => { logs += chunk; });
   for (let i = 0; i < 100; i++) {
     try { if ((await request('/api/runtime')).status === 200) return; } catch { /* server is starting */ }

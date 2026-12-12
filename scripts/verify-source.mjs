@@ -32,7 +32,7 @@ async function api(route, body) {
 
 async function start(install) {
   server = spawn(process.execPath, ['server/index.mjs'], {
-    env: { ...process.env, CSPL_INSTALL_ROOT: install, PORT: String(port) },
+    env: { ...process.env, CSPL_TEST_LEGACY:'1', CSPL_INSTALL_ROOT: install, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
   });
   const child = server;

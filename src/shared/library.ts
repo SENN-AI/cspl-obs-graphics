@@ -89,7 +89,7 @@ export function syncDraftWithLibrary(draft: GraphicDraft, library: LibraryState)
     if (!team.libraryId) return team;
     const source = library.teams.find((item) => item.id === team.libraryId);
     return source
-      ? { ...team, id: source.id, libraryId: source.id, name: source.name, shortName: source.name, logo: source.logo }
+      ? { ...team, id: source.id, libraryId: source.id, name: source.displayName?.trim()||source.name, shortName: source.shortName?.trim()||source.displayName?.trim()||source.name, logo: source.logo||source.alternate||'' }
       : team;
   });
 

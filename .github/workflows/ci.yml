@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -29,14 +29,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck, test, and build
-        run: npm run check
-
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Typecheck, lint, test, and build
+        run: npm run check
 
       - name: Check export runtime
         run: npm run export:check
 
-      - name: Verify the source installation
+      - name: Verify 0.3 compatibility
+        run: npm run test:legacy
+
+      - name: Build the Windows application
+        if: runner.os == 'Windows'
+        run: npm run dist:win
+
+      - name: Exercise the packaged desktop app
+        if: runner.os == 'Windows'
+        env:
+          CSPL_TEST_EXECUTABLE: releases/windows/win-unpacked/CSPL-Director.exe
         run: npm run test:e2e

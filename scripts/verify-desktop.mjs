@@ -1,0 +1,364 @@
+import { createBpImportExample } from '../src/shared/bp-import.ts'
+import { eventMaps } from '../src/season/model.ts'
+import { isolation } from './verify-isolation.mjs'
+import { windows, shortcuts, tray } from './verify-windows.mjs'
+import { interlocks, damagedSecret } from './verify-interlocks.mjs'
+import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import electron from 'electron'
+
+const soak = process.argv.includes('--soak')
+const exe = process.env.CSPL_TEST_EXECUTABLE
+let root = await fixture()
+console.log('evidence', root)
+const obsPort = soak ? Number(process.env.CSPL_TEST_OBS_PORT) : 0
+const port = obsPort || (await freePort())
+const png = async (file, root) => {
+  const data = await readFile(path.join(root, 'exports', file))
+  assert.deepEqual([data.readUInt32BE(16), data.readUInt32BE(20)], [1920, 1080])
+  assert(data.length > 15000)
+}
+async function snapshot(app, page, name) {
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const url = page.url()
+  const bytes = await app.evaluate(async ({ BrowserWindow }, url) => {
+    const w = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)
+    const image = await w.webContents.capturePage(undefined, { stayHidden: true })
+    return image.toPNG().toString('base64')
+  }, url)
+  const data = Buffer.from(bytes, 'base64')
+  assert(data.length > 2500, name + ' 截图为空')
+  await writeFile(path.join(root, name + '.png'), data)
+}
+async function layouts({ w, app, log }) {
+  for (const [x, y, scale] of [
+    [1366, 768, 1],
+    [1366, 768, 1.5],
+    [1920, 1080, 1.25],
+    [2560, 1440, 1.5],
+  ]) {
+    const width = Math.floor(x / scale) - 16,
+      height = Math.floor(y / scale) - 70
+    await app.evaluate(
+      ({ BrowserWindow }, [width, height]) =>
+        BrowserWindow.getAllWindows()
+          .find((win) => win.webContents.getURL().endsWith('/studio'))
+          .setContentSize(width, height),
+      [width, height],
+    )
+    await w.waitForFunction((width) => Math.abs(innerWidth - width) <= 2, width)
+    await w.waitForFunction(() => {
+      const frame = document.querySelector('.preview-frame')?.getBoundingClientRect()
+      const media = document.querySelector('.preview-canvas')?.getBoundingClientRect()
+      return frame && media && ['left', 'top', 'right', 'bottom'].every((k) => Math.abs(frame[k] - media[k]) < 2)
+    })
+    await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const name = x + '-' + scale
+    const report = await w.evaluate(() => {
+      const canvas = document.querySelector('.canvas')
+      const rect = (s) => document.querySelector(s).getBoundingClientRect()
+      return {
+        width: innerWidth,
+        height: innerHeight,
+        overflow: canvas.scrollWidth - canvas.clientWidth,
+        panic: rect('.panic').bottom <= innerHeight,
+        common: rect('.cue-buttons').bottom <= rect('.transport').top,
+        publish: rect('.publish .primary').bottom <= rect('.transport').top,
+      }
+    })
+    await log('layout', { name, ...report })
+    assert(report.overflow <= 2 && report.panic && report.common && report.publish, JSON.stringify(report))
+    await snapshot(app, w, name)
+  }
+}
+async function editDuringBroadcast(a) {
+  const { w, app, call, monitor, log } = a
+  const before = await monitor()
+  const event = async () => (await call('studio')).studio.book.events[0]
+  const current = (await event()).currentId
+  const { studio } = await call('studio')
+  const bpText = createBpImportExample('BO1', eventMaps(await event(), studio.library), '暮光', '北极')
+  const button = (p, name) => p.getByRole('button', { name, exact: true })
+  const first = (p) => p.getByRole('tab', { name: /星火/ })
+  const second = (p) => p.getByRole('tab', { name: /暮光/ })
+  const note = (p) => p.getByLabel('内部备注', { exact: true })
+  assert.equal(await w.locator('.cspl-media-strip').count(), 6)
+  assert.equal(await w.locator('details:not([open])').count(), 0)
+  for (const option of ['公告', '中场', '地图 BP', '对阵']) {
+    const scene = w.getByRole('group', { name: '准备画面' }).getByRole('button', { name: option, exact: true })
+    await scene.click()
+    assert.equal(await scene.getAttribute('aria-pressed'), 'true')
+    assert.deepEqual((await monitor()).live, before.live)
+  }
+  await button(w, '赛事管理').click()
+  assert.equal(await w.getByRole('tab').count(), 2)
+  assert.equal(await w.locator('.ss-maps li:visible').count(), 7)
+  assert(await note(w).isVisible())
+  await button(w, '独立编辑窗口').click()
+  const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
+  editor.setDefaultTimeout(6000)
+  await second(editor).click()
+  assert.equal(await first(w).getAttribute('aria-selected'), 'true')
+  await note(editor).fill('第二场备注')
+  const bp = editor.getByLabel('本场 BP 文本')
+  await bp.fill('输入错误')
+  assert(await button(editor, '确认导入').isDisabled())
+  assert.equal((await event()).matches[1].bp, undefined)
+  await bp.fill(bpText)
+  await button(editor, '关闭标签 暮光 vs 北极').click()
+  assert.equal(await first(editor).getAttribute('aria-selected'), 'true')
+  await editor.locator('.ss-list button').filter({ hasText: '暮光' }).click()
+  assert.equal(await note(editor).inputValue(), '第二场备注')
+  assert.equal(await bp.inputValue(), bpText)
+  await button(editor, '确认导入').click()
+  assert.equal(await editor.locator('.ss-maps li:visible').count(), 7)
+  await until(async () => (await event()).matches[1].bp?.mode === 'BO1', '确认后写入第二场 BP')
+  await second(editor).press('ArrowLeft')
+  assert.equal(await first(editor).getAttribute('aria-selected'), 'true')
+  assert.equal(await note(editor).inputValue(), '')
+  await until(async () => (await event()).matches[1].note === '第二场备注', '隔窗保存')
+  await second(w).click()
+  await until(async () => (await note(w).inputValue()) === '第二场备注', '隔窗读回')
+  await button(w, '直播台').click()
+  await button(w, '赛事管理').click()
+  assert.equal(await second(w).getAttribute('aria-selected'), 'true')
+  assert.equal((await event()).matches.length, 2)
+  assert.equal((await event()).currentId, current)
+  assert.deepEqual((await monitor()).live, before.live)
+  await button(w, '直播台').click()
+  await log('editing', { inlineBP: true, previewOnly: true, detached: true, reopen: true, keyboard: true, liveUnchanged: true })
+}
+async function pasteSchedule(a) {
+  const { w, monitor, call, ack, openOutput, log } = a
+  await snapshot(a.app, w, 'start')
+  await w.getByRole('button', { name: '导入赛程' }).click()
+  await w.locator('.dialog textarea').fill('2026年12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 北极 BO1')
+  await w.getByRole('button', { name: '合并 2 场' }).click()
+  await w.locator('.match-strip').getByText(/星火/).waitFor()
+  await w.getByRole('button', { name: '粘贴 BP' }).click()
+  const field = w.locator('.dialog textarea')
+  const example = await field.getAttribute('placeholder')
+  await field.fill('错误内容')
+  const apply = w.getByRole('button', { name: '确认导入' })
+  assert(await apply.isDisabled())
+  await field.fill(example)
+  await apply.click()
+  await w.locator('.save-label').getByText('已保存').waitFor()
+  const s = await call('studio')
+  assert.equal(s.studio.book.events[0].matches.length, 2)
+  assert.equal(s.studio.book.events[0].matches[0].bp.maps.length, 7)
+  assert(!s.live.visible)
+  const page = await openOutput()
+  await layouts(a)
+  const start = performance.now()
+  await w.locator('.publish .primary').click()
+  await w.getByRole('button', { name: '确认继续' }).click()
+  await until(async () => (await monitor()).live.visible, '对阵上屏')
+  await ack('UI matchup')
+  await page.getByText('星火', { exact: true }).first().waitFor({ timeout: 5000 })
+  await log('interaction', {
+    ms: Math.round(performance.now() - start),
+    clicks: 2,
+    withMaterialConfirmation: true,
+  })
+  await editDuringBroadcast(a)
+  const before = await monitor()
+  w.once('dialog', (d) => d.accept())
+  await w.getByRole('button', { name: '准备下一场' }).click()
+  await w.locator('.match-strip').getByText(/暮光/).waitFor()
+  await w.locator('.save-label').getByText('已保存').waitFor()
+  assert.deepEqual((await monitor()).live, before.live)
+  await page.screenshot({ path: path.join(root, 'program.png') })
+  await w.getByRole('button', { name: '撤销编辑' }).click()
+  await w.locator('.match-strip').getByText(/星火/).waitFor()
+  await w.locator('.pinned').getByText('地图 BP').click()
+  await w.getByRole('button', { name: '确认继续' }).click()
+  await until(async () => (await monitor()).live.template === 'bp', 'BP')
+  await w.locator('.panic').click()
+  await until(async () => !(await monitor()).live.visible, '紧急停止')
+  assert.equal(await w.locator('video,audio').count(), 0)
+}
+async function integration(a) {
+  const { w, app, call, raw, action, ack, monitor, origin, log, openOutput } = a
+  assert((await w.evaluate(() => window.director.command('info'))).warning.includes('密钥'))
+  const page = await openOutput()
+  for (const route of ['/studio', '/api/studio', '/api/state', '/api/monitor', '/api/trigger', '/control']) {
+    assert.equal((await fetch(origin + route)).status, 403, route)
+  }
+  assert.equal(
+    (
+      await fetch(origin + '/api/trigger', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"action":"hide"}',
+      })
+    ).status,
+    403,
+  )
+  const second = spawn(exe || electron, exe ? [] : ['.'], {
+    windowsHide: true,
+    env: { ...process.env, CSPL_ACCEPTANCE: '1', CSPL_INSTALL_ROOT: root, PORT: String(port) },
+    stdio: 'ignore',
+  })
+  try {
+    const [exit] = await once(second, 'exit', { signal: AbortSignal.timeout(9000) })
+    assert.equal(exit, 0)
+  } finally {
+    if (second.exitCode === null) second.kill()
+  }
+  const library = (await w.evaluate(() => window.director.command('info'))).root
+  const migrated = JSON.parse(await readFile(path.join(library, 'data/state.json'), 'utf8'))
+  assert.equal(migrated.liveMedia.playlists.bp[0]?.id, 'victory')
+  assert.equal(migrated.studio.book.events[0].profile.media.playlists.bp[0]?.id, 'pause')
+  await action('matchup')
+  const m = await ack('matchup')
+  assert(m.live.visible)
+  assert.equal(m.previous, undefined)
+  assert.equal((await raw('action', { action: 'restore', payload: { expected: 0 } })).status, 422)
+  assert.notEqual(library, root)
+  assert.equal(JSON.parse(await readFile(path.join(root, 'data/state.json'), 'utf8')).studio, undefined)
+  await png(await w.evaluate(() => window.director.command('export', 'live')), library)
+  await png(await w.evaluate(() => window.director.command('export', 'draft-bp')), library)
+  const clock = await call('clock', { action: 'start', seconds: 120 })
+  const old = await call('studio')
+  const first = structuredClone(old)
+  first.studio.book.events[0].matches[0].note = 'private note'
+  const put = (s) => raw('studio', { studio: s.studio, revision: s.revision }, 'PUT')
+  assert.equal((await put(first)).status, 200)
+  const next = structuredClone(old)
+  next.studio.book.events[0].matches[1].note = 'independent'
+  const saved = await put(next)
+  assert.equal(saved.status, 200)
+  assert.deepEqual(
+    saved.data.studio.book.events[0].matches.slice(0, 2).map((m) => m.note),
+    ['private note', 'independent'],
+  )
+  next.studio.book.events[0].matches[0].note = 'different'
+  assert.equal((await put(next)).status, 409)
+  assert.deepEqual((await monitor()).live, m.live)
+  await action('bp')
+  const r = (await monitor()).live.revision
+  await action('bp')
+  assert.equal((await monitor()).live.revision, r)
+  await action('game')
+  await ack('game')
+  assert(!(await monitor()).live.visible)
+  for (const cue of ['pause', 'victory']) {
+    await action(cue)
+    await until(async () => (await monitor()).media?.channels[cue]?.state === 'playing', cue)
+    await action(cue === 'pause' ? 'resume' : 'stop')
+    await until(async () => !(await monitor()).media?.channels[cue], '停止 ' + cue)
+  }
+  await action('break')
+  assert.equal((await ack('break')).clock.endsAt, clock.endsAt)
+  await action('ending')
+  const last = await monitor()
+  await action('restore', { expected: last.previous })
+  const restored = await ack('restore')
+  assert.equal(restored.clock.endsAt, clock.endsAt)
+  assert.equal(restored.live.template, 'holding')
+  await action('emergency')
+  assert.equal((await raw('action', { action: 'show', payload: { epoch: last.epoch } })).status, 409)
+  await ack('emergency')
+  assert(!JSON.stringify((await monitor()).live).includes('private note'))
+  await until(async () => (await monitor()).media?.cold, '急停静音')
+  await page.reload()
+  await until(async () => (await monitor()).media?.cold, '输出重连')
+  await interlocks(a, library, page)
+  await windows(a)
+  await shortcuts(a)
+  const beforeMini = await monitor()
+  await w.getByRole('button', { name: '迷你台' }).click()
+  const mini = await until(() => app.windows().find((p) => p.url().includes('mini=1')), '迷你台')
+  await mini.locator('.compact').waitFor()
+  await snapshot(app, mini, 'mini')
+  await mini.locator('.panic').click()
+  await until(async () => (await monitor()).epoch > beforeMini.epoch, '迷你台急停')
+  const recovered = app.waitForEvent('window', { timeout: 12000 })
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((win) => win.webContents.getURL().endsWith('/studio'))
+      .webContents.forcefullyCrashRenderer(),
+  )
+  const replacement = await recovered
+  await replacement.locator('.live-grid').waitFor({ timeout: 9000 })
+  a.useWindow(replacement)
+  assert.equal((await call('studio')).studio.book.events[0].matches[1].note, 'independent')
+  assert(!(await monitor()).live.visible)
+  await log('desktop', await a.metrics())
+  await tray(a)
+}
+async function endurance(a) {
+  const { w, log, action, ack, monitor, metrics } = a
+  if (obsPort) await until(async () => (await monitor()).connected === 1, '等待隔离 OBS', 150000)
+  else await a.openOutput()
+  await metrics()
+  await action('matchup')
+  const start = performance.now()
+  await log('endurance-start', { obs: !!obsPort })
+  let i = 0
+  do {
+    const name = ['matchup', 'opening', 'bp', 'game', 'break', 'ending', 'emergency'][i % 7]
+    await action(name)
+    await ack(name)
+    if (i === 0) await snapshot(a.app, w, 'soak-' + i)
+    await sleep(60000)
+    const m = await monitor()
+    assert(m.connected === 1 && m.receipt?.signal === m.signal && Date.now() - m.receipt.at < 5000)
+    assert.deepEqual(a.errors, [])
+    await log('soak', { minutes: ++i, fps: m.receipt.fps, ...(await metrics()) })
+  } while (performance.now() - start < 8 * 3600000)
+  await action('emergency')
+  await log('endurance-complete', { elapsed: performance.now() - start })
+}
+async function run(test) {
+  const a = await launch(root, port, exe)
+  try {
+    await test(a)
+  } catch (e) {
+    console.error(
+      (
+        await a.w
+          .locator('body')
+          .innerText({ timeout: 2000 })
+          .catch(() => '')
+      ).slice(-600),
+    )
+    await a.w.screenshot({ path: path.join(root, 'failure.png'), timeout: 2500 }).catch(() => {})
+    throw e
+  } finally {
+    await a.close()
+  }
+}
+if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
+if (!soak) {
+  await isolation(port, exe)
+  const fresh = await fixture()
+  const previous = root
+  root = fresh
+  console.log('evidence', root)
+  await seed(fresh)
+  await damagedSecret(fresh)
+  const a = await launch(fresh, port, exe)
+  try {
+    await integration(a)
+  } catch (error) {
+    console.error(error)
+    throw error
+  } finally {
+    await a.close()
+  }
+  if (!process.argv.includes('--integration')) await readFile(path.join(previous, 'data/state.json'))
+} else {
+  await seed(root)
+  await run(endurance)
+}
+console.log(JSON.stringify({ ok: true, soak, root }))
