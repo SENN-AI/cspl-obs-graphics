@@ -1,0 +1,29 @@
+// The broadcast comparison deliberately excludes runtime state and inactive templates.
+export function activeTodayMatches(draft) {
+  const count = [1, 2, 3, 4].includes(draft?.todayMatchCount) ? draft.todayMatchCount : 4;
+  return (draft?.todayMatches || []).slice(0, count);
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().filter((key) => value[key] !== undefined).map((key) => [key, canonical(value[key])]));
+  }
+  return value;
+}
+
+export function draftContent(draft, template = draft.template) {
+  const common = { template, season: draft.season };
+  if (template === 'today') return { ...common, matches: activeTodayMatches(draft) };
+  if (template === 'matchup') return { ...common, match: draft.match };
+  if (template === 'bp') return { ...common, match: draft.match, bp: draft.bp };
+  return { ...common, holding: { ...draft.holding, matches: draft.holding.matches.slice(0, draft.holding.matchCount) } };
+}
+
+export function contentFingerprint(draft, template = draft.template) {
+  return JSON.stringify(canonical(draftContent(draft, template)));
+}
+
+export function savedDraftFingerprint(draft) {
+  return JSON.stringify(canonical(draft));
+}

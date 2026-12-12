@@ -1,0 +1,616 @@
+{
+  "library": {
+    "teams": [],
+    "maps": [
+      {
+        "id": "province",
+        "name": "Province",
+        "image": ""
+      },
+      {
+        "id": "rust",
+        "name": "Rust",
+        "image": ""
+      },
+      {
+        "id": "hanami",
+        "name": "Hanami",
+        "image": ""
+      },
+      {
+        "id": "sandstone",
+        "name": "Sandstone",
+        "image": ""
+      },
+      {
+        "id": "breeze",
+        "name": "Breeze",
+        "image": ""
+      },
+      {
+        "id": "dune",
+        "name": "Dune",
+        "image": ""
+      },
+      {
+        "id": "prison",
+        "name": "Prison",
+        "image": ""
+      }
+    ]
+  },
+  "draft": {
+    "template": "matchup",
+    "season": "CSPL S15",
+    "dayLabel": "",
+    "dateLabel": "",
+    "weekday": "",
+    "liveLabel": "LIVE",
+    "todayMatches": [
+      {
+        "id": "match-01",
+        "time": "13:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+          "name": "LEGACY ALPHA 1",
+          "shortName": "LEGACY ALPHA 1",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "61066952-1f61-4700-8f33-57df80a244b3",
+          "name": "LEGACY BRAVO 1",
+          "shortName": "LEGACY BRAVO 1",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-02",
+        "time": "14:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-02-a",
+          "name": "LEGACY ALPHA 2",
+          "shortName": "LEGACY ALPHA 2",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-02-b",
+          "name": "LEGACY BRAVO 2",
+          "shortName": "LEGACY BRAVO 2",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-03",
+        "time": "15:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-03-a",
+          "name": "LEGACY ALPHA 3",
+          "shortName": "LEGACY ALPHA 3",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-03-b",
+          "name": "LEGACY BRAVO 3",
+          "shortName": "LEGACY BRAVO 3",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-04",
+        "time": "16:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-04-a",
+          "name": "LEGACY ALPHA 4",
+          "shortName": "LEGACY ALPHA 4",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-04-b",
+          "name": "LEGACY BRAVO 4",
+          "shortName": "LEGACY BRAVO 4",
+          "logo": ""
+        }
+      }
+    ],
+    "match": {
+      "id": "next-match",
+      "time": "20:00",
+      "date": "",
+      "bestOf": "BO3",
+      "status": "upcoming",
+      "teamA": {
+        "id": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+        "libraryId": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+        "name": "验收 Alpha",
+        "shortName": "验收 Alpha",
+        "logo": ""
+      },
+      "teamB": {
+        "id": "61066952-1f61-4700-8f33-57df80a244b3",
+        "libraryId": "61066952-1f61-4700-8f33-57df80a244b3",
+        "name": "验收 Bravo",
+        "shortName": "验收 Bravo",
+        "logo": ""
+      }
+    },
+    "bp": {
+      "mode": "BO3",
+      "maps": [
+        {
+          "id": "province",
+          "name": "Province",
+          "libraryId": "province",
+          "image": ""
+        },
+        {
+          "id": "rust",
+          "name": "Rust",
+          "libraryId": "rust",
+          "image": ""
+        },
+        {
+          "id": "hanami",
+          "name": "Hanami",
+          "libraryId": "hanami",
+          "image": ""
+        },
+        {
+          "id": "sandstone",
+          "name": "Sandstone",
+          "libraryId": "sandstone",
+          "image": ""
+        },
+        {
+          "id": "breeze",
+          "name": "Breeze",
+          "libraryId": "breeze",
+          "image": ""
+        },
+        {
+          "id": "dune",
+          "name": "Dune",
+          "libraryId": "dune",
+          "image": ""
+        },
+        {
+          "id": "prison",
+          "name": "Prison",
+          "libraryId": "prison",
+          "image": ""
+        }
+      ],
+      "sideChoices": {
+        "map3": "CT",
+        "map4": "T",
+        "map5": "CT",
+        "map6": "T",
+        "map7": "CT"
+      },
+      "audio": {
+        "tracks": []
+      }
+    },
+    "holding": {
+      "matchCount": 4,
+      "stageLabel": "SWISS STAGE",
+      "matches": [
+        {
+          "id": "holding-match-1",
+          "enabled": true,
+          "timeLabel": "明日 14:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-1-a",
+            "name": "LEGACY ALPHA 1",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-1-b",
+            "name": "LEGACY BRAVO 1",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-2",
+          "enabled": true,
+          "timeLabel": "明日 15:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-2-a",
+            "name": "LEGACY ALPHA 2",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-2-b",
+            "name": "LEGACY BRAVO 2",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-3",
+          "enabled": true,
+          "timeLabel": "明日 16:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-3-a",
+            "name": "LEGACY ALPHA 3",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-3-b",
+            "name": "LEGACY BRAVO 3",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-4",
+          "enabled": true,
+          "timeLabel": "明日 17:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-4-a",
+            "name": "LEGACY ALPHA 4",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-4-b",
+            "name": "LEGACY BRAVO 4",
+            "shortName": "",
+            "logo": ""
+          }
+        }
+      ],
+      "countdownLabel": "距离比赛继续",
+      "countdownDurationSeconds": 600,
+      "headline": "中场休息",
+      "announcements": [
+        "比赛将在倒计时结束后继续",
+        "感谢观看 CSPL S15"
+      ],
+      "sponsorTitle": "SPONSORS BY",
+      "sponsors": [
+        {
+          "id": "sponsor-1",
+          "logo": ""
+        },
+        {
+          "id": "sponsor-2",
+          "logo": ""
+        },
+        {
+          "id": "sponsor-3",
+          "logo": ""
+        }
+      ],
+      "videos": [],
+      "videoAudioEnabled": true
+    }
+  },
+  "live": {
+    "template": "matchup",
+    "season": "CSPL S15",
+    "dayLabel": "",
+    "dateLabel": "",
+    "weekday": "",
+    "liveLabel": "LIVE",
+    "todayMatches": [
+      {
+        "id": "match-01",
+        "time": "13:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+          "name": "LEGACY ALPHA 1",
+          "shortName": "LEGACY ALPHA 1",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "61066952-1f61-4700-8f33-57df80a244b3",
+          "name": "LEGACY BRAVO 1",
+          "shortName": "LEGACY BRAVO 1",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-02",
+        "time": "14:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-02-a",
+          "name": "LEGACY ALPHA 2",
+          "shortName": "LEGACY ALPHA 2",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-02-b",
+          "name": "LEGACY BRAVO 2",
+          "shortName": "LEGACY BRAVO 2",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-03",
+        "time": "15:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-03-a",
+          "name": "LEGACY ALPHA 3",
+          "shortName": "LEGACY ALPHA 3",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-03-b",
+          "name": "LEGACY BRAVO 3",
+          "shortName": "LEGACY BRAVO 3",
+          "logo": ""
+        }
+      },
+      {
+        "id": "match-04",
+        "time": "16:00",
+        "date": "",
+        "bestOf": "BO3",
+        "status": "upcoming",
+        "teamA": {
+          "id": "match-04-a",
+          "name": "LEGACY ALPHA 4",
+          "shortName": "LEGACY ALPHA 4",
+          "logo": ""
+        },
+        "teamB": {
+          "id": "match-04-b",
+          "name": "LEGACY BRAVO 4",
+          "shortName": "LEGACY BRAVO 4",
+          "logo": ""
+        }
+      }
+    ],
+    "match": {
+      "id": "next-match",
+      "time": "20:00",
+      "date": "",
+      "bestOf": "BO3",
+      "status": "upcoming",
+      "teamA": {
+        "id": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+        "libraryId": "130d2270-1c94-4579-97b2-f8ef2914f9aa",
+        "name": "验收 Alpha",
+        "shortName": "验收 Alpha",
+        "logo": ""
+      },
+      "teamB": {
+        "id": "61066952-1f61-4700-8f33-57df80a244b3",
+        "libraryId": "61066952-1f61-4700-8f33-57df80a244b3",
+        "name": "验收 Bravo",
+        "shortName": "验收 Bravo",
+        "logo": ""
+      }
+    },
+    "bp": {
+      "mode": "BO3",
+      "maps": [
+        {
+          "id": "province",
+          "name": "Province",
+          "libraryId": "province",
+          "image": ""
+        },
+        {
+          "id": "rust",
+          "name": "Rust",
+          "libraryId": "rust",
+          "image": ""
+        },
+        {
+          "id": "hanami",
+          "name": "Hanami",
+          "libraryId": "hanami",
+          "image": ""
+        },
+        {
+          "id": "sandstone",
+          "name": "Sandstone",
+          "libraryId": "sandstone",
+          "image": ""
+        },
+        {
+          "id": "breeze",
+          "name": "Breeze",
+          "libraryId": "breeze",
+          "image": ""
+        },
+        {
+          "id": "dune",
+          "name": "Dune",
+          "libraryId": "dune",
+          "image": ""
+        },
+        {
+          "id": "prison",
+          "name": "Prison",
+          "libraryId": "prison",
+          "image": ""
+        }
+      ],
+      "sideChoices": {
+        "map3": "CT",
+        "map4": "T",
+        "map5": "CT",
+        "map6": "T",
+        "map7": "CT"
+      },
+      "audio": {
+        "tracks": []
+      }
+    },
+    "holding": {
+      "matchCount": 4,
+      "stageLabel": "SWISS STAGE",
+      "matches": [
+        {
+          "id": "holding-match-1",
+          "enabled": true,
+          "timeLabel": "明日 14:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-1-a",
+            "name": "LEGACY ALPHA 1",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-1-b",
+            "name": "LEGACY BRAVO 1",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-2",
+          "enabled": true,
+          "timeLabel": "明日 15:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-2-a",
+            "name": "LEGACY ALPHA 2",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-2-b",
+            "name": "LEGACY BRAVO 2",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-3",
+          "enabled": true,
+          "timeLabel": "明日 16:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-3-a",
+            "name": "LEGACY ALPHA 3",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-3-b",
+            "name": "LEGACY BRAVO 3",
+            "shortName": "",
+            "logo": ""
+          }
+        },
+        {
+          "id": "holding-match-4",
+          "enabled": true,
+          "timeLabel": "明日 17:00",
+          "status": "upcoming",
+          "scoreA": 0,
+          "scoreB": 0,
+          "teamA": {
+            "id": "holding-4-a",
+            "name": "LEGACY ALPHA 4",
+            "shortName": "",
+            "logo": ""
+          },
+          "teamB": {
+            "id": "holding-4-b",
+            "name": "LEGACY BRAVO 4",
+            "shortName": "",
+            "logo": ""
+          }
+        }
+      ],
+      "countdownLabel": "距离比赛继续",
+      "countdownDurationSeconds": 600,
+      "headline": "中场休息",
+      "announcements": [
+        "比赛将在倒计时结束后继续",
+        "感谢观看 CSPL S15"
+      ],
+      "sponsorTitle": "SPONSORS BY",
+      "sponsors": [
+        {
+          "id": "sponsor-1",
+          "logo": ""
+        },
+        {
+          "id": "sponsor-2",
+          "logo": ""
+        },
+        {
+          "id": "sponsor-3",
+          "logo": ""
+        }
+      ],
+      "videos": [],
+      "videoAudioEnabled": true
+    },
+    "revision": 1,
+    "visible": true,
+    "bpPlayback": {
+      "phase": "hidden",
+      "revealedCount": 0,
+      "playing": false,
+      "runId": 0,
+      "cardDelays": [],
+      "startedAt": 0
+    }
+  },
+  "previousLive": null,
+  "holdingCountdown": {
+    "status": "idle",
+    "configuredSeconds": 600,
+    "remainingSeconds": 600,
+    "endsAt": 0,
+    "revision": 0
+  },
+  "audioCues": {
+    "pause": [],
+    "victory": [],
+    "playback": {
+      "status": "idle",
+      "requestId": 0
+    }
+  }
+}

@@ -1,0 +1,47 @@
+name: Bug 报告
+description: 报告可重复出现的控制台、OBS 画面或导出问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请勿在公开 Issue 中提交密钥、私人赛事数据或未公开素材。
+  - type: input
+    id: version
+    attributes:
+      label: 项目版本
+      placeholder: 例如 v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: 例如 Windows 11、Node.js 20.19、OBS 31
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序写出最短复现步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 请先移除个人资料、访问令牌和未公开赛事内容。
+      render: shell
