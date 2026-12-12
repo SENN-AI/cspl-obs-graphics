@@ -26,6 +26,19 @@
     ${If} $0 != 0
       Goto reject
     ${EndIf}
+    IfFileExists "$1\CSPL-Director.exe" checkParent
+    FindFirst $3 $4 "$1\*.*"
+    checkChild:
+      StrCmp $4 "" inspected
+      StrCmp $4 "." nextItem
+      StrCmp $4 ".." nextItem
+      FindClose $3
+      Goto reject
+    nextItem:
+      FindNext $3 $4
+      Goto checkChild
+    inspected:
+      FindClose $3
     checkParent:
       IfFileExists "$1\data\state.json" reject
       StrCpy $2 $1
@@ -33,7 +46,7 @@
       StrCmp $1 "" done
       StrCmp $1 $2 done checkParent
     reject:
-      MessageBox MB_ICONSTOP|MB_OK "此位置包含导播资料，请选择独立的安装目录。" /SD IDOK
+      MessageBox MB_ICONSTOP|MB_OK "请为导播台选择独立的空目录，不要与资料库重合。" /SD IDOK
       Quit
     done:
       Abort

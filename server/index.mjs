@@ -713,7 +713,7 @@ function scheduleBpPlayback() {
       },
     },
   };
-  if(!savePlayback())return;
+  if(!savePlayback())return false;
   emitLive();
 
   const revealNext = () => {
@@ -775,6 +775,7 @@ function scheduleBpPlayback() {
     emitLive();
     bpPlaybackTimer = setTimeout(revealNext, BP_FIRST_CARD_DELAY_MS);
   }, BP_INTRO_STAGE_MS);
+  return true;
 }
 
 if (!legacy) {

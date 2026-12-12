@@ -1,104 +1,145 @@
-import {mkdir,rmdir,readFile,writeFile} from 'node:fs/promises'
+import { mkdir, rmdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
-import {setTimeout as sleep} from 'node:timers/promises'
-import {io} from 'socket.io-client'
-import {once} from 'node:events'
-import {until} from './desktop-harness.mjs'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { io } from 'socket.io-client'
+import { once } from 'node:events'
+import { until } from './desktop-harness.mjs'
 
-export async function interlocks(a,library,page){
-  const {action,monitor,ack,call,raw,origin,w,log}=a
-  const first=await call('studio')
-  const event=first.studio.book.events[0]
-  const step=(action,delayMs)=>({kind:'local',action,delayMs})
-  event.profile.actions=[
-    {id:'custom:go',label:'连播切换',steps:[step('game',0),step('next',1),step('matchup',0)]},
-    {id:'custom:wait',label:'延迟播放',steps:[step('pause',800)]},
-    {id:'custom:cancel',label:'中断切换',steps:[step('opening',1200)]},
+export async function interlocks(a, library, page) {
+  const { action, monitor, ack, call, raw, origin, w, log } = a
+  const first = await call('studio')
+  const event = first.studio.book.events[0]
+  const step = (action, delayMs) => ({ kind: 'local', action, delayMs })
+  event.profile.actions = [
+    { id: 'custom:go', label: '连播切换', steps: [step('game', 0), step('next', 1), step('matchup', 0)] },
+    { id: 'custom:wait', label: '延迟播放', steps: [step('pause', 800)] },
+    { id: 'custom:cancel', label: '中断切换', steps: [step('opening', 1200)] },
   ]
-  await call('studio',{revision:first.revision,studio:first.studio},'PUT')
-  const client=io(origin,{auth:{role:'output'},transports:['websocket'],autoConnect:false})
-  const connected=once(client,'air',{signal:AbortSignal.timeout(4000)})
+  await call('studio', { revision: first.revision, studio: first.studio }, 'PUT')
+  const client = io(origin, { auth: { role: 'output' }, transports: ['websocket'], autoConnect: false })
+  const connected = once(client, 'air', { signal: AbortSignal.timeout(4000) })
   client.connect()
-  try{
-    const [air]=await connected
+  try {
+    const [air] = await connected
     assert(!JSON.stringify(air).includes('private note'))
     assert(!JSON.stringify(air).includes('custom:go'))
-    assert.equal(air.live.visible,false)
-    client.emit('acknowledged',{signal:air.signal,fps:2222})
-    await until(async()=> (await monitor()).connected===2,'双输出')
-    assert.notEqual((await monitor()).receipt.fps,2222)
-  }finally{client.close()}
+    assert.equal(air.live.visible, false)
+    client.emit('acknowledged', { signal: air.signal, fps: 2222 })
+    await until(async () => (await monitor()).connected === 2, '双输出')
+    assert.notEqual((await monitor()).receipt.fps, 2222)
+  } finally {
+    client.close()
+  }
   await action('custom:go')
-  const go=await ack('macro game next matchup')
-  assert.equal(go.live.match.id,event.matches[1].id)
+  const go = await ack('macro game next matchup')
+  assert.equal(go.live.match.id, event.matches[1].id)
   assert(go.live.visible)
   await action('opening')
   await action('emergency')
-  const m=await monitor()
-  await action('restore',{expected:m.previous})
+  const m = await monitor()
+  await action('restore', { expected: m.previous })
   assert(!(await monitor()).live.visible)
-  assert((await monitor()).live.revision>m.live.revision)
-  await action('break',{hidden:true})
+  assert((await monitor()).live.revision > m.live.revision)
+  await action('break', { hidden: true })
   await action('show')
-  await until(async()=> (await monitor()).media?.inBreak,'显示已同步中场')
-  const stale=await monitor()
-  const pending=raw('action',{action:'custom:wait'})
-  await until(async()=> (await monitor()).obs.busy==='custom:wait','提交带延时的动作')
+  await until(async () => (await monitor()).media?.inBreak, '显示已同步中场')
+  const stale = await monitor()
+  const pending = raw('action', { action: 'custom:wait' })
+  await until(async () => (await monitor()).obs.busy === 'custom:wait', '提交带延时的动作')
   await action('emergency')
-  assert.equal((await pending).status,422)
-  assert.equal((await raw('mixer',{epoch:stale.epoch,revision:stale.revision,action:'play:pause'})).status,409)
-  assert.equal((await raw('mixer',{action:'play:pause'})).status,409)
-  const aborted=await w.evaluate(async()=>{
-    const abort=new AbortController()
-    const task=fetch('/api/action',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'custom:cancel'}),signal:abort.signal}).catch(error=>error.name)
-    for(let i=0;i<30;i++){
-      if((await (await fetch('/api/monitor')).json()).obs.busy==='custom:cancel')break
-      await new Promise(resolve=>setTimeout(resolve,15))
+  assert.equal((await pending).status, 422)
+  assert.equal(
+    (await raw('mixer', { epoch: stale.epoch, revision: stale.revision, action: 'play:pause' })).status,
+    409,
+  )
+  assert.equal((await raw('mixer', { action: 'play:pause' })).status, 409)
+  const aborted = await w.evaluate(async () => {
+    const abort = new AbortController()
+    const task = fetch('/api/action', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'custom:cancel' }),
+      signal: abort.signal,
+    }).catch((error) => error.name)
+    for (let i = 0; i < 30; i++) {
+      if ((await (await fetch('/api/monitor')).json()).obs.busy === 'custom:cancel') break
+      await new Promise((resolve) => setTimeout(resolve, 15))
     }
     abort.abort()
     return task
   })
-  assert.equal(aborted,'AbortError')
-  await until(async()=>!(await monitor()).obs.busy,'断开后取消动作',1000)
+  assert.equal(aborted, 'AbortError')
+  await until(async () => !(await monitor()).obs.busy, '断开后取消动作', 1000)
   await sleep(1300)
-  const stopped=await monitor()
-  assert(!stopped.live.visible&&stopped.media.cold&&!Object.keys(stopped.media.channels).length)
+  const stopped = await monitor()
+  assert(!stopped.live.visible && stopped.media.cold && !Object.keys(stopped.media.channels).length)
   await action('pause')
-  await until(async()=> (await monitor()).media?.channels.pause?.state==='playing','播放暂停音乐')
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '播放暂停音乐')
   await action('opening')
   assert((await monitor()).media.channels.pause)
   await page.context().setOffline(true)
-  try{
-    await until(async()=> !(await monitor()).connected,'输出掉线',11000)
-    await page.locator('#root:empty').waitFor({state:'attached',timeout:9000})
-    assert.equal((await monitor()).receipt,null)
-    assert.equal((await monitor()).media,null)
-  }finally{await page.context().setOffline(false)}
-  await until(async()=> (await monitor()).media?.cold,'输出重连静音',18000)
+  try {
+    await until(async () => !(await monitor()).connected, '输出掉线', 11000)
+    await page.locator('#root:empty').waitFor({ state: 'attached', timeout: 9000 })
+    assert.equal((await monitor()).receipt, null)
+    assert.equal((await monitor()).media, null)
+  } finally {
+    await page.context().setOffline(false)
+  }
+  await until(async () => (await monitor()).media?.cold, '输出重连静音', 18000)
   await action('emergency')
-  const obstacle=path.join(library,'data/state.json.tmp')
-  await call('clock',{action:'start',seconds:1})
+  const obstacle = path.join(library, 'data/state.json.tmp')
+  await call('clock', { action: 'start', seconds: 1 })
   await mkdir(obstacle)
-  try{
-    await until(async()=> (await monitor()).storageError,'计时归零写入故障')
-    const status=await monitor()
-    assert(!status.live.visible&&status.media.cold)
-    const draft=await call('studio')
-    draft.studio.book.events[0].name='写入验证'
-    assert.equal((await raw('studio',{revision:draft.revision,studio:draft.studio},'PUT')).status,507)
-  }finally{await rmdir(obstacle)}
-  const draft=await call('studio')
-  draft.studio.book.events[0].name='恢复后保存'
-  await call('studio',{revision:draft.revision,studio:draft.studio},'PUT')
-  assert.equal((await monitor()).storageError,'')
-  const data=JSON.parse(await readFile(path.join(library,'data/state.json'),'utf8'))
-  assert.equal(data.studio.book.events[0].name,'恢复后保存')
-  await log('interlocks',{delayed:true,emergency:true,restore:true,disconnected:true,storage:true})
+  try {
+    await until(async () => (await monitor()).storageError, '计时归零写入故障')
+    const status = await monitor()
+    assert(!status.live.visible && status.media.cold)
+    const draft = await call('studio')
+    draft.studio.book.events[0].name = '写入验证'
+    assert.equal((await raw('studio', { revision: draft.revision, studio: draft.studio }, 'PUT')).status, 507)
+  } finally {
+    await rmdir(obstacle)
+  }
+  const draft = await call('studio')
+  draft.studio.book.events[0].name = '恢复后保存'
+  draft.studio.book.events[0].currentId = event.matches[0].id
+  await call('studio', { revision: draft.revision, studio: draft.studio }, 'PUT')
+  assert.equal((await monitor()).storageError, '')
+  const data = JSON.parse(await readFile(path.join(library, 'data/state.json'), 'utf8'))
+  assert.equal(data.studio.book.events[0].name, '恢复后保存')
+  await action('matchup')
+  await action('bp')
+  await until(async () => (await monitor()).media?.channels.bp?.state === 'playing', 'BP 音轨启动')
+  await mkdir(obstacle)
+  try {
+    await until(async () => (await monitor()).storageError, 'BP 定时器写入失败', 10000)
+    await until(async () => {
+      const info = await monitor()
+      return !info.live.visible && info.media?.cold && !Object.keys(info.media.channels).length
+    }, 'BP 写盘失败后清屏停音')
+  } finally {
+    await rmdir(obstacle)
+  }
+  const later = await call('studio')
+  later.studio.book.events[0].name = '重新开播'
+  await call('studio', { revision: later.revision, studio: later.studio }, 'PUT')
+  await log('interlocks', {
+    bpStorage: true,
+    delayed: true,
+    emergency: true,
+    restore: true,
+    disconnected: true,
+    storage: true,
+  })
 }
 
-export async function damagedSecret(root){
-  const profile=root+'.profile'
-  await mkdir(profile,{recursive:true})
-  await writeFile(path.join(profile,'machine.json'),JSON.stringify({obsKey:'invalid',external:true,externalKey:'unreadable'}))
+export async function damagedSecret(root) {
+  const profile = root + '.profile'
+  await mkdir(profile, { recursive: true })
+  await writeFile(
+    path.join(profile, 'machine.json'),
+    JSON.stringify({ obsKey: 'invalid', external: true, externalKey: 'unreadable' }),
+  )
 }

@@ -1,196 +1,328 @@
-import {createHash,timingSafeEqual} from 'node:crypto'
-import {createBroadcast} from '../broadcast/index.mjs'
-import {activeEvent,chooseCurrent,nextMatchId} from '../../src/season/model.ts'
-import {scene,matchProfile as profile,scenes,validateScene} from '../../src/director/model.ts'
-import {contentFingerprint} from '../../src/shared/draft-content.mjs'
-import {createDefaultBpPlayback} from '../../src/shared/state.ts'
-import {outputs,emptyPlayback,forTemplate,forMixer} from './air.mjs'
-import {createStore} from './store.mjs'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createBroadcast } from '../broadcast/index.mjs'
+import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.ts'
+import { scene, matchProfile as profile, scenes, validateScene } from '../../src/director/model.ts'
+import { contentFingerprint } from '../../src/shared/draft-content.mjs'
+import { createDefaultBpPlayback } from '../../src/shared/state.ts'
+import { outputs, emptyPlayback, forTemplate, forMixer } from './air.mjs'
+import { createStore } from './store.mjs'
 
-const bypass=new Set(['mute','emergency','hide','stop'])
-const hash=value=>createHash('sha256').update(value).digest()
-const equal=(a,b)=>timingSafeEqual(hash(a),hash(b))
-export function installDirector(ctx){
-  const {get,commit,app,io,exists,cancelBp,startBp,clock,port}=ctx
-  const store=createStore(ctx)
-  let password='',externalKey='',epoch=0,storageError=''
-  let playback=emptyPlayback()
-  const output=outputs(io,get,()=>playback)
-  const {changed,command}=output
-  const outputUrl='http://127.0.0.1:'+port+'/render/live'
-  process.parentPort?.on('message',({data})=>{password=data.password;externalKey=data.key})
-  function storageFailure(){
+const bypass = new Set(['mute', 'emergency', 'hide', 'stop'])
+const hash = (value) => createHash('sha256').update(value).digest()
+const equal = (a, b) => timingSafeEqual(hash(a), hash(b))
+export function installDirector(ctx) {
+  const { get, commit, app, io, exists, cancelBp, startBp, clock, port } = ctx
+  const store = createStore(ctx)
+  let password = '',
+    externalKey = '',
+    epoch = 0,
+    storageError = ''
+  let playback = emptyPlayback()
+  const output = outputs(io, get, () => playback)
+  const { changed, command } = output
+  const outputUrl = 'http://127.0.0.1:' + port + '/render/live'
+  process.parentPort?.on('message', ({ data }) => {
+    password = data.password
+    externalKey = data.key
+  })
+  function storageFailure() {
     epoch++
-    storageError='本机写入失败，已停止播出。请检查磁盘和目录权限，保存成功后再继续。'
+    storageError = '本机写入失败，已停止播出。请检查磁盘和目录权限，保存成功后再继续。'
     broadcast.cancelActive(storageError)
     command('emergency')
     changed()
-    process.parentPort?.postMessage({type:'audit',event:'storage.failure',ok:false})
+    process.parentPort?.postMessage({ type: 'audit', event: 'storage.failure', ok: false })
   }
-  function snapshot(){
-    const s=get()
-    return {revision:s.studioRevision,studio:s.studio,draft:s.draft,live:s.live,previous:s.previousLive?.revision,clock:s.holdingCountdown,epoch,versions:store.versions()}
+  function snapshot() {
+    const s = get()
+    return {
+      revision: s.studioRevision,
+      studio: s.studio,
+      draft: s.draft,
+      live: s.live,
+      previous: s.previousLive?.revision,
+      clock: s.holdingCountdown,
+      epoch,
+      versions: store.versions(),
+    }
   }
-  const configuration=()=>({...get().studio.obs,actions:profile(get().studio).actions})
-  function check(action,s=get()){
-    const draft=scene(s.studio,s.draft,action)
-    const result=validateScene(draft,exists)
-    const event=activeEvent(s.studio.book)
-    if(['matchup','bp'].includes(action)&&event.matches.find(m=>m.id===event.currentId)?.disposition)result.errors.push('本场已取消或延期，请先调整赛程')
-    const warnings=result.warnings.map(w=>w.message)
-    if(s.live.visible&&s.live.eventId&&(s.live.eventId!==draft.eventId||s.live.match.id!==draft.match.id))warnings.unshift('正在播出另一场，确认替换画面？')
-    const proof=hash(JSON.stringify([action,contentFingerprint(draft),warnings])).toString('hex')
-    return {draft,errors:result.errors,warnings,proof}
+  const configuration = () => ({ ...get().studio.obs, actions: profile(get().studio).actions })
+  function check(action, s = get()) {
+    const draft = scene(s.studio, s.draft, action)
+    const result = validateScene(draft, exists)
+    const event = activeEvent(s.studio.book)
+    if (['matchup', 'bp'].includes(action) && event.matches.find((m) => m.id === event.currentId)?.disposition)
+      result.errors.push('本场已取消或延期，请先调整赛程')
+    const warnings = result.warnings.map((w) => w.message)
+    if (
+      s.live.visible &&
+      s.live.eventId &&
+      (s.live.eventId !== draft.eventId || s.live.match.id !== draft.match.id)
+    )
+      warnings.unshift('正在播出另一场，确认替换画面？')
+    const proof = hash(JSON.stringify([action, contentFingerprint(draft), warnings])).toString('hex')
+    return { draft, errors: result.errors, warnings, proof }
   }
-  function requirements(action){
-    const steps=configuration().actions.find(a=>a.id===action)?.steps
-    const targets=steps?steps.filter(step=>step.kind==='local').map(s=>s.action):[action]
-    let state=get()
-    const checks=[]
-    for(const target of targets){
-      if(target==='next'){
-        const id=nextMatchId(state.studio.book)
-        if(!id)throw Error('暂无下一场')
-        state={...state,studio:{...state.studio,book:chooseCurrent(state.studio.book,id)}}
+  function requirements(action) {
+    const steps = configuration().actions.find((a) => a.id === action)?.steps
+    const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
+    let state = get()
+    const checks = []
+    for (const target of targets) {
+      if (target === 'next') {
+        const id = nextMatchId(state.studio.book)
+        if (!id) throw Error('暂无下一场')
+        state = { ...state, studio: { ...state.studio, book: chooseCurrent(state.studio.book, id) } }
       }
-      if(['hide','game'].includes(target))state={...state,live:{...state.live,visible:false}}
-      if(!Object.hasOwn(scenes,target))continue
-      const item=check(target,state)
+      if (['hide', 'game'].includes(target)) state = { ...state, live: { ...state.live, visible: false } }
+      if (!Object.hasOwn(scenes, target)) continue
+      const item = check(target, state)
       checks.push(item)
-      state={...state,live:{...item.draft,visible:true}}
+      state = { ...state, live: { ...item.draft, visible: true } }
     }
     return checks
   }
-  function publish(action,payload){
-    const {draft,errors,warnings,proof}=check(action)
-    if(errors.length)throw Error(errors.join('，'))
-    if(warnings.length&&!payload.approved?.includes(proof))throw Error('内容已变化，请重新核对素材和场次')
-    const old=get().live
-    const same=contentFingerprint(old)===contentFingerprint(draft)&&old.eventId===draft.eventId
-    if(same&&old.visible&&!payload.hidden)return
-    const media=profile(get().studio).media
-    const live={...structuredClone(draft),revision:old.revision+1,visible:!payload.hidden,bpPlayback:{...createDefaultBpPlayback(),runId:old.bpPlayback?.runId||0}}
-    if(same&&action==='bp'&&old.bpPlayback?.phase!=='hidden')live.bpPlayback=old.bpPlayback
+  function publish(action, payload) {
+    const { draft, errors, warnings, proof } = check(action)
+    if (errors.length) throw Error(errors.join('，'))
+    if (warnings.length && !payload.approved?.includes(proof)) throw Error('内容已变化，请重新核对素材和场次')
+    const old = get().live
+    const same = contentFingerprint(old) === contentFingerprint(draft) && old.eventId === draft.eventId
+    if (same && old.visible && !payload.hidden) return
+    const media = profile(get().studio).media
+    const live = {
+      ...structuredClone(draft),
+      revision: old.revision + 1,
+      visible: !payload.hidden,
+      bpPlayback: { ...createDefaultBpPlayback(), runId: old.bpPlayback?.runId || 0 },
+    }
+    if (same && action === 'bp' && old.bpPlayback?.phase !== 'hidden') live.bpPlayback = old.bpPlayback
     cancelBp()
-    commit({previousLive:old,previousMedia:get().liveMedia,liveMedia:media,live})
-    playback=forTemplate(playback,media,live.template)
-    if(action==='bp'&&live.visible&&live.bpPlayback.phase==='hidden')startBp()
-    else changed()
-    if(!live.visible){command('hide');return}
-    if(action==='break')command('break',same?old.revision:live.revision)
-    else if(action==='bp'&&(!same||old.bpPlayback?.phase==='hidden'))command('bp')
+    commit({
+      previousLive: old.revision ? old : null,
+      previousMedia: old.revision ? get().liveMedia : null,
+      liveMedia: media,
+      live,
+    })
+    playback = forTemplate(playback, media, live.template)
+    if (action === 'bp' && live.visible && live.bpPlayback.phase === 'hidden') {
+      if (!startBp()) throw Error(storageError)
+    } else changed()
+    if (!live.visible) {
+      command('hide')
+      return
+    }
+    if (action === 'break') command('break', same ? old.revision : live.revision)
+    else if (action === 'bp' && (!same || old.bpPlayback?.phase === 'hidden')) command('bp')
     else command('show')
   }
-  function hide(emergency){
+  function hide(emergency) {
     epoch++
     cancelBp()
-    const old=get().live
-    const live={...old,visible:false,bpPlayback:{...old.bpPlayback,playing:false,animateIndex:undefined,audioSuppressed:true}}
-    command(emergency?'emergency':'hide')
-    try{commit({live},true)}catch{storageFailure();return}changed()
+    const old = get().live
+    const live = {
+      ...old,
+      visible: false,
+      bpPlayback: { ...old.bpPlayback, playing: false, animateIndex: undefined, audioSuppressed: true },
+    }
+    command(emergency ? 'emergency' : 'hide')
+    try {
+      commit({ live }, true)
+    } catch {
+      storageFailure()
+      return
+    }
+    changed()
   }
-  async function local(action,payload){
-    const s=get()
-    if(!bypass.has(action)&&(payload.epoch!==epoch||payload.revision!==s.studioRevision))throw Error('比赛资料或输出已变化，已取消这次操作')
-    if(Object.hasOwn(scenes,action))return publish(action,payload)
-    if(action==='emergency'||action==='hide'){hide(action==='emergency');payload.epoch=epoch;return}
-    if(action==='game'){hide(false);payload.epoch=epoch;command('game');return}
-    if(action==='next'){
-      const id=nextMatchId(s.studio.book)
-      if(!id)throw Error('暂无下一场')
-      store.change(s.studioRevision,{...s.studio,book:chooseCurrent(s.studio.book,id)})
-      payload.revision=get().studioRevision
+  async function local(action, payload) {
+    const s = get()
+    if (!bypass.has(action) && (payload.epoch !== epoch || payload.revision !== s.studioRevision))
+      throw Error('比赛资料或输出已变化，已取消这次操作')
+    if (Object.hasOwn(scenes, action)) return publish(action, payload)
+    if (action === 'emergency' || action === 'hide') {
+      hide(action === 'emergency')
+      payload.epoch = epoch
       return
     }
-    if(action==='show'||action==='replay'){
-      if(action==='replay'&&s.live.template!=='bp')throw Error('当前播出版本不是 BP')
-      if(!s.live.revision)throw Error('还没有已同步版本')
-      if(s.live.visible&&action==='show')return
-      commit({live:{...s.live,visible:true}})
-      playback=forTemplate(playback,s.liveMedia??emptyPlayback(),s.live.template)
-      if(action==='replay'||(s.live.template==='bp'&&s.live.bpPlayback.phase==='hidden')){startBp();command('restart:bp')}
-      else {changed();if(s.live.template==='holding')command('break',s.live.revision);else command('show')}
+    if (action === 'game') {
+      hide(false)
+      payload.epoch = epoch
+      command('game')
       return
     }
-    if(['pause','victory'].includes(action)){
-      const config=profile(s.studio).media
-      if(!config.playlists[action]?.length)throw Error('请先在素材库添加对应音乐')
-      playback=forMixer(playback,config,action)
+    if (action === 'next') {
+      const id = nextMatchId(s.studio.book)
+      if (!id) throw Error('暂无下一场')
+      store.change(s.studioRevision, { ...s.studio, book: chooseCurrent(s.studio.book, id) })
+      payload.revision = get().studioRevision
+      return
+    }
+    if (action === 'show' || action === 'replay') {
+      if (action === 'replay' && s.live.template !== 'bp') throw Error('当前播出版本不是 BP')
+      if (!s.live.revision) throw Error('还没有已同步版本')
+      if (s.live.visible && action === 'show') return
+      commit({ live: { ...s.live, visible: true } })
+      playback = forTemplate(playback, s.liveMedia ?? emptyPlayback(), s.live.template)
+      if (action === 'replay' || (s.live.template === 'bp' && s.live.bpPlayback.phase === 'hidden')) {
+        if (!startBp()) throw Error(storageError)
+        command('restart:bp')
+      } else {
+        changed()
+        if (s.live.template === 'holding') command('break', s.live.revision)
+        else command('show')
+      }
+      return
+    }
+    if (['pause', 'victory'].includes(action)) {
+      const config = profile(s.studio).media
+      if (!config.playlists[action]?.length) throw Error('请先在素材库添加对应音乐')
+      playback = forMixer(playback, config, action)
       changed()
     }
     command(action)
   }
-  const broadcast=createBroadcast({getConfig:configuration,getPassword:()=>password,local,notify:()=>{}})
-  app.get('/api/studio',(_req,res)=>res.json(snapshot()))
-  app.put('/api/studio',(req,res)=>{
-    try{
-      store.change(req.body.revision,req.body.studio,req.body.resolveAt)
-      storageError=''
+  const broadcast = createBroadcast({
+    getConfig: configuration,
+    getPassword: () => password,
+    local,
+    notify: () => {},
+  })
+  app.get('/api/studio', (_req, res) => res.json(snapshot()))
+  app.put('/api/studio', (req, res) => {
+    try {
+      store.change(req.body.revision, req.body.studio, req.body.resolveAt)
+      storageError = ''
       res.json(snapshot())
-    }catch(error){const disk=!!error.syscall
-      const conflict=error.code==='CONFLICT'
-      res.status(disk?507:conflict||error.code==='EXPIRED'?409:422).json({error:disk?'资料保存失败，请检查磁盘空间和写入权限':error.message,conflict,revision:get().studioRevision})}
+    } catch (error) {
+      const disk = !!error.syscall
+      const conflict = error.code === 'CONFLICT'
+      res
+        .status(disk ? 507 : conflict || error.code === 'EXPIRED' ? 409 : 422)
+        .json({
+          error: disk ? '资料保存失败，请检查磁盘空间和写入权限' : error.message,
+          conflict,
+          revision: get().studioRevision,
+        })
+    }
   })
-  app.get('/api/monitor',(req,res)=>{
-    const s=get()
-    const readiness=check(Object.hasOwn(scenes,req.query.scene)?req.query.scene:'matchup')
-    res.json({outputUrl,...output.status(),epoch,clock:s.holdingCountdown,
-      revision:s.studioRevision,live:s.live,previous:s.previousLive?.revision,obs:broadcast.status(),
-      errors:[...readiness.errors,...(storageError?[storageError]:[])],warnings:readiness.warnings,storageError})
+  app.get('/api/monitor', (req, res) => {
+    const s = get()
+    const readiness = check(Object.hasOwn(scenes, req.query.scene) ? req.query.scene : 'matchup')
+    res.json({
+      outputUrl,
+      ...output.status(),
+      epoch,
+      clock: s.holdingCountdown,
+      revision: s.studioRevision,
+      live: s.live,
+      previous: s.previousLive?.revision,
+      obs: broadcast.status(),
+      errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
+      warnings: readiness.warnings,
+      storageError,
+    })
   })
-  app.post('/api/mixer',(req,res)=>{
-    const {action,value}=req.body
-    if(typeof action!=='string'||!action||action.length>90)return res.status(400).end()
-    if(req.body.epoch!==epoch||req.body.revision!==get().studioRevision)return res.status(409).json({error:'已取消过期的播放操作'})
-    if(action==='emergency')return res.status(400).json({error:'请使用急停入口'})
-    playback=forMixer(playback,profile(get().studio).media,action,value)
+  app.post('/api/mixer', (req, res) => {
+    const { action, value } = req.body
+    if (typeof action !== 'string' || !action || action.length > 90) return res.status(400).end()
+    if (req.body.epoch !== epoch || req.body.revision !== get().studioRevision)
+      return res.status(409).json({ error: '已取消过期的播放操作' })
+    if (action === 'emergency') return res.status(400).json({ error: '请使用急停入口' })
+    playback = forMixer(playback, profile(get().studio).media, action, value)
     changed()
-    if(action!=='configure')command(action,value)
-    res.json({ok:true})
+    if (action !== 'configure') command(action, value)
+    res.json({ ok: true })
   })
-  app.post('/api/clock',(req,res)=>{
-    try{clock(req.body);res.json(get().holdingCountdown)}catch(error){res.status(422).json({error:error.message})}
+  app.post('/api/clock', (req, res) => {
+    try {
+      clock(req.body)
+      res.json(get().holdingCountdown)
+    } catch (error) {
+      res.status(422).json({ error: error.message })
+    }
   })
-  async function run(req,res,remote){
-    const started=Date.now()
-    const {action}=req.body
-    if(typeof action!=='string'||(remote&&/^(obs:|retry|local-only|restore)/.test(action)))return res.status(403).end()
-    const payload=remote?{}:{...req.body.payload}
-    if(!bypass.has(action)&&((payload.epoch!==undefined&&payload.epoch!==epoch)||(payload.revision!==undefined&&payload.revision!==get().studioRevision)))return res.status(409).json({error:'已取消过期操作，请检查当前场次'})
-    const audit=ok=>process.parentPort?.postMessage({type:'audit',event:/^[a-z]+$/.test(action)?action:'action',ms:Date.now()-started,ok})
-    try{
-      if(action==='restore'){
-        if(broadcast.status().busy)throw Error('请等待当前动作完成或执行紧急停止')
-        const old=get().previousLive
-        if(!old||old.revision!==payload.expected)throw Error('上一版已经变化')
+  async function run(req, res, remote) {
+    const started = Date.now()
+    const { action } = req.body
+    if (typeof action !== 'string' || (remote && /^(obs:|retry|local-only|restore)/.test(action)))
+      return res.status(403).end()
+    const payload = remote ? {} : { ...req.body.payload }
+    if (
+      !bypass.has(action) &&
+      ((payload.epoch !== undefined && payload.epoch !== epoch) ||
+        (payload.revision !== undefined && payload.revision !== get().studioRevision))
+    )
+      return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
+    const audit = (ok) =>
+      process.parentPort?.postMessage({
+        type: 'audit',
+        event: /^[a-z]+$/.test(action) ? action : 'action',
+        ms: Date.now() - started,
+        ok,
+      })
+    try {
+      if (action === 'restore') {
+        if (broadcast.status().busy) throw Error('请等待当前动作完成或执行紧急停止')
+        const old = get().previousLive
+        if (!old?.revision || old.revision !== payload.expected) throw Error('上一版已经变化')
         cancelBp()
-        const media=get().previousMedia??emptyPlayback()
-        const {visible,revision}=get().live
-        commit({previousLive:null,previousMedia:null,liveMedia:media,live:{...old,visible,revision:revision+1,bpPlayback:{...old.bpPlayback,playing:false,audioSuppressed:true,animateIndex:undefined}}})
-        playback=forTemplate(playback,media,old.template)
-        command('stop:bp');command('stop:holding');command('stop:video')
+        const media = get().previousMedia ?? emptyPlayback()
+        const { visible, revision } = get().live
+        commit({
+          previousLive: null,
+          previousMedia: null,
+          liveMedia: media,
+          live: {
+            ...old,
+            visible,
+            revision: revision + 1,
+            bpPlayback: { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined },
+          },
+        })
+        playback = forTemplate(playback, media, old.template)
+        command('stop:bp')
+        command('stop:holding')
+        command('stop:video')
         changed()
-        if(visible&&old.template==='holding')command('break',revision+1)
-      }else{
-        const checks=requirements(action)
-        const errors=checks.flatMap(c=>c.errors)
-        if(errors.length)throw Error([...new Set(errors)].join('，'))
-        const warn=checks.filter(c=>c.warnings.length&&!payload.approved?.includes(c.proof))
-        if(warn.length)return res.status(409).json({warnings:[...new Set(warn.flatMap(c=>c.warnings))],approved:checks.map(c=>c.proof),error:'请确认上屏素材'})
-        Object.assign(payload,{epoch,revision:get().studioRevision})
-        if(action.startsWith('obs:'))payload.outputUrl=outputUrl
-        const result=await broadcast.run(action,payload,res)
+        if (visible && old.template === 'holding') command('break', revision + 1)
+      } else {
+        const checks = requirements(action)
+        const errors = checks.flatMap((c) => c.errors)
+        if (errors.length) throw Error([...new Set(errors)].join('，'))
+        const warn = checks.filter((c) => c.warnings.length && !payload.approved?.includes(c.proof))
+        if (warn.length)
+          return res
+            .status(409)
+            .json({
+              warnings: [...new Set(warn.flatMap((c) => c.warnings))],
+              approved: checks.map((c) => c.proof),
+              error: '请确认上屏素材',
+            })
+        Object.assign(payload, { epoch, revision: get().studioRevision })
+        if (action.startsWith('obs:')) payload.outputUrl = outputUrl
+        const result = await broadcast.run(action, payload, res)
         audit(true)
-        return res.json(result??{ok:true})
+        return res.json(result ?? { ok: true })
       }
       audit(true)
-      res.json({ok:true})
-    }catch(error){audit(false);res.status(422).json({error:error.message})}
+      res.json({ ok: true })
+    } catch (error) {
+      audit(false)
+      res.status(422).json({ error: error.message })
+    }
   }
-  app.post('/api/action',(req,res)=>run(req,res,false))
-  app.post('/api/trigger',(req,res)=>{
-    if(!externalKey||!equal(req.get('authorization')||'','Bearer '+externalKey))return res.status(403).end()
-    return run(req,res,true)
+  app.post('/api/action', (req, res) => run(req, res, false))
+  app.post('/api/trigger', (req, res) => {
+    if (!externalKey || !equal(req.get('authorization') || '', 'Bearer ' + externalKey))
+      return res.status(403).end()
+    return run(req, res, true)
   })
-  return {changed,storageFailure,stop:()=>{broadcast.close();command('emergency')}}
+  return {
+    changed,
+    storageFailure,
+    stop: () => {
+      broadcast.close()
+      command('emergency')
+    },
+  }
 }

@@ -1,131 +1,223 @@
-import {app,dialog,safeStorage,shell,globalShortcut} from 'electron'
+import { app, dialog, safeStorage, shell, globalShortcut } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import {randomBytes} from 'node:crypto'
-import {readState} from '../server/state-format.mjs'
-import {copyLibrary,readJson,writeJson,separate} from './storage'
+import { randomBytes } from 'node:crypto'
+import { readState } from '../server/state-format.mjs'
+import { copyLibrary, readJson, writeJson, separate } from './storage'
 
-export const defaults={enabled:false,keys:{pause:'Ctrl+Alt+1',victory:'Ctrl+Alt+2',stop:'Ctrl+Alt+3',emergency:'Ctrl+Alt+0',mute:'Ctrl+Alt+M'} as Record<string,string>,startAtLogin:false, external:false}
-type Local=typeof defaults & { root?:string,pending?:string,moveTo?:string, obsKey?:string, externalKey?:string }
-export function preferences(profile:string,isolated:string|undefined){
-  const file=path.join(profile,'machine.json')
-  let config:Local={...defaults,...readJson(file,{})}
-  const original=config.root || isolated || path.join(profile,'Library')
-  let root=original
-  let warning=''
-  function checkRoot(dest:string){
-    if(app.isPackaged)separate(path.dirname(process.execPath),dest)
+export const defaults = {
+  enabled: false,
+  keys: {
+    pause: 'Ctrl+Alt+1',
+    victory: 'Ctrl+Alt+2',
+    stop: 'Ctrl+Alt+3',
+    emergency: 'Ctrl+Alt+0',
+    mute: 'Ctrl+Alt+M',
+  } as Record<string, string>,
+  startAtLogin: false,
+  external: false,
+}
+type Local = typeof defaults & {
+  root?: string
+  pending?: string
+  moveTo?: string
+  obsKey?: string
+  externalKey?: string
+}
+export function preferences(profile: string, isolated: string | undefined) {
+  const file = path.join(profile, 'machine.json')
+  let config: Local = { ...defaults, ...readJson(file, {}) }
+  const original = config.root || isolated || path.join(profile, 'Library')
+  let root = original
+  let warning = ''
+  let migratingLegacy = false
+  let secretWarning = ''
+  function checkRoot(dest: string) {
+    if (app.isPackaged) separate(path.dirname(process.execPath), dest)
   }
-  function activate(){
-    if(root!==original)update({root,pending:undefined,moveTo:undefined})
+  function activate() {
+    if (root !== original) update({ root, pending: undefined, moveTo: undefined })
   }
-  function fallback(){
-    if(root===original||isolated)return false
-    update({pending:undefined,moveTo:undefined})
-    root=original
-    warning='新资料未能启用，已回到原资料。请核对副本。'
+  function fallback() {
+    if (root === original || isolated || migratingLegacy) return false
+    update({ pending: undefined, moveTo: undefined })
+    root = original
+    warning = '新资料未能启用，已回到原资料。请核对副本。'
     return true
   }
-  async function prepare(){
+  async function prepare() {
     checkRoot(original)
-    const file=path.join(original,'data','state.json')
-    if(config.root&&!fs.existsSync(file))throw Error('未找到资料库，请检查磁盘连接')
-    const old=fs.existsSync(file)&&!readState(fs.readFileSync(file,'utf8')).studio
-    if(old){
-      const dest=path.join(profile,'Migrated-'+Date.now())
+    const file = path.join(original, 'data', 'state.json')
+    if (config.root && !fs.existsSync(file)) throw Error('未找到资料库，请检查磁盘连接')
+    const old = fs.existsSync(file) && !readState(fs.readFileSync(file, 'utf8')).studio
+    if (old) {
+      migratingLegacy = true
+      const dest = path.join(profile, 'Migrated-' + Date.now())
       checkRoot(dest)
-      const copy=await copyLibrary(original,dest)
-      root=copy.dest
-      if(copy.missing)warning='迁移保留了 '+copy.missing+' 个缺失素材引用，请在上屏前检查。'
+      const copy = await copyLibrary(original, dest)
+      root = copy.dest
+      if (copy.missing) warning = '迁移保留了 ' + copy.missing + ' 个缺失素材引用，请在上屏前检查。'
       return
     }
-    if(!config.pending&&!config.moveTo)return
-    try{
-      root=config.moveTo||config.pending!
+    if (!config.pending && !config.moveTo) return
+    try {
+      root = config.moveTo || config.pending!
       checkRoot(root)
-      if(config.moveTo)await copyLibrary(original,root)
-      readState(fs.readFileSync(path.join(root,'data/state.json'),'utf8'))
-    }catch(error){
-      if(!fallback())throw error
+      if (config.moveTo) await copyLibrary(original, root)
+      readState(fs.readFileSync(path.join(root, 'data/state.json'), 'utf8'))
+    } catch (error) {
+      if (!fallback()) throw error
     }
   }
-  const logDir=path.join(profile,'diagnostics')
-  const update=(patch:Partial<Local>)=>{const next={...config,...patch};writeJson(file,next);config=next}
-  const encrypt=(value:string)=>{
-    if(!value)return ''
-    if(!safeStorage.isEncryptionAvailable())throw Error('Windows 密钥服务不可用')
-    return safeStorage.encryptString(value).toString('base64')
+  const logDir = path.join(profile, 'diagnostics')
+  const update = (patch: Partial<Local>) => {
+    const next = { ...config, ...patch }
+    writeJson(file, next)
+    config = next
   }
-  const decrypt=(value?:string)=>{
-    if(!value)return ''
-    try{return safeStorage.decryptString(Buffer.from(value,'base64'))}
-    catch{warning='Windows 无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。';return ''}
+  const encrypt = async (value: string) => {
+    if (!value) return ''
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error('Windows 密钥服务不可用')
+    return (await safeStorage.encryptStringAsync(value)).toString('base64')
   }
-  const secrets=()=>({password:decrypt(config.obsKey),key:config.external?decrypt(config.externalKey):''})
-  let conflicts:string[]=[]
-  function bind(trigger:(action:string)=>void){
+  const decrypt = async (value?: string) => {
+    if (!value) return ''
+    try {
+      return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result
+    } catch {
+      secretWarning = 'Windows 无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。'
+      return ''
+    }
+  }
+  const secrets = async () => {
+    secretWarning = ''
+    return {
+      password: await decrypt(config.obsKey),
+      key: config.external ? await decrypt(config.externalKey) : '',
+    }
+  }
+  let conflicts: string[] = []
+  function bind(trigger: (action: string) => void) {
     globalShortcut.unregisterAll()
-    conflicts=[]
-    if(!config.enabled)return
-    for(const [action,key] of Object.entries(config.keys)){
-      if(!key)continue
-      try{if(!globalShortcut.register(key,()=>trigger(action)))conflicts.push(key)}
-      catch{conflicts.push(key)}
+    conflicts = []
+    if (!config.enabled) return
+    for (const [action, key] of Object.entries(config.keys)) {
+      if (!key) continue
+      try {
+        if (!globalShortcut.register(key, () => trigger(action))) conflicts.push(key)
+      } catch {
+        conflicts.push(key)
+      }
     }
   }
-  const info=()=>({enabled:config.enabled,keys:config.keys,startAtLogin:config.startAtLogin,external:config.external,conflicts,root,warning,nextRoot:config.moveTo??config.pending,version:app.getVersion(),freeGB:Math.floor(fs.statfsSync(root).bavail*fs.statfsSync(root).bsize/2**30),passwordSet:!!config.obsKey})
-  async function command(key:string,value:unknown){
-    if(key==='info')return info()
-    if(key==='password'){update({obsKey:encrypt(String(value))});return}
-    if(key==='showKey'&&config.external)return decrypt(config.externalKey)
-    if(key==='rotateKey'&&config.external){update({externalKey:encrypt(randomBytes(32).toString('hex'))});return}
-    if(key==='settings'){
-      const {enabled,keys,startAtLogin,external}=value as Local
-      if(!keys||!Object.values(keys).every(k=>typeof k==='string'&&k.length<90))throw Error('快捷键格式错误')
-      update({enabled,keys,startAtLogin,external,externalKey:external?config.externalKey||encrypt(randomBytes(32).toString('hex')):undefined})
-      if(!isolated&&app.isPackaged)app.setLoginItemSettings({openAtLogin:!!startAtLogin})
+  const info = () => ({
+    enabled: config.enabled,
+    keys: config.keys,
+    startAtLogin: config.startAtLogin,
+    external: config.external,
+    conflicts,
+    root,
+    warning: secretWarning || warning,
+    nextRoot: config.moveTo ?? config.pending,
+    version: app.getVersion(),
+    freeGB: Math.floor((fs.statfsSync(root).bavail * fs.statfsSync(root).bsize) / 2 ** 30),
+    passwordSet: !!config.obsKey,
+  })
+  async function command(key: string, value: unknown) {
+    if (key === 'info') return info()
+    if (key === 'password') {
+      update({ obsKey: await encrypt(String(value)) })
       return
     }
-    if(key==='folder')return shell.openPath(root)
-    if(key==='exports')return shell.openPath(path.join(root,'exports'))
-    if(key==='update'){
-      const response=await fetch('https://api.github.com/repos/SENN-AI/cspl-obs-graphics/releases/latest',{signal:AbortSignal.timeout(9000)})
-      if(!response.ok)throw Error('暂时无法检查版本，请稍后再试')
-      const data=await response.json() as {tag_name:string,body:string}
-      return {tag:data.tag_name,notes:data.body?.slice(0,2000)}
+    if (key === 'showKey' && config.external) return decrypt(config.externalKey)
+    if (key === 'rotateKey' && config.external) {
+      update({ externalKey: await encrypt(randomBytes(32).toString('hex')) })
+      return
     }
-    if(key==='releases')return shell.openExternal('https://github.com/SENN-AI/cspl-obs-graphics/releases')
-    if(key==='diagnostics'){
-      const dest=await dialog.showSaveDialog({title:'导出脱敏日志',defaultPath:'CSPL-diagnostics-'+Date.now()+'.json'})
-      if(!dest.filePath)return
-      const logs=fs.readdirSync(logDir).filter(name=>/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).map(name=>fs.readFileSync(path.join(logDir,name),'utf8'))
-      writeJson(dest.filePath,{version:app.getVersion(),arch:process.arch,logs})
+    if (key === 'settings') {
+      const { enabled, keys, startAtLogin, external } = value as Local
+      if (!keys || !Object.values(keys).every((k) => typeof k === 'string' && k.length < 90))
+        throw Error('快捷键格式错误')
+      update({
+        enabled,
+        keys,
+        startAtLogin,
+        external,
+        externalKey: external ? config.externalKey || (await encrypt(randomBytes(32).toString('hex'))) : undefined,
+      })
+      if (!isolated && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!startAtLogin })
+      return
+    }
+    if (key === 'folder') return shell.openPath(root)
+    if (key === 'exports') return shell.openPath(path.join(root, 'exports'))
+    if (key === 'update') {
+      const response = await fetch('https://api.github.com/repos/SENN-AI/cspl-obs-graphics/releases/latest', {
+        signal: AbortSignal.timeout(9000),
+      })
+      if (!response.ok) throw Error('暂时无法检查版本，请稍后再试')
+      const data = (await response.json()) as { tag_name: string; body: string }
+      return { tag: data.tag_name, notes: data.body?.slice(0, 2000) }
+    }
+    if (key === 'releases') return shell.openExternal('https://github.com/SENN-AI/cspl-obs-graphics/releases')
+    if (key === 'diagnostics') {
+      const dest = await dialog.showSaveDialog({
+        title: '导出脱敏日志',
+        defaultPath: 'CSPL-diagnostics-' + Date.now() + '.json',
+      })
+      if (!dest.filePath) return
+      const logs = fs
+        .readdirSync(logDir)
+        .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
+        .map((name) => fs.readFileSync(path.join(logDir, name), 'utf8'))
+      writeJson(dest.filePath, { version: app.getVersion(), arch: process.arch, logs })
       return '日志已导出'
     }
-    if(['migrate','backup','relocate'].includes(key)){
-      if(isolated&&key!=='backup')throw Error('固定资料根模式下不支持切换目录')
-      const selection=await dialog.showOpenDialog({title:key==='migrate'?'选择含 data 目录的旧版或备份目录':'选择独立存放位置，将新建子目录',properties:['openDirectory','createDirectory']})
-      if(!selection.filePaths.length)return
-      const stamp=new Date().toISOString().replace(/[:.]/g,'-')
-      const base=selection.filePaths[0]
-      const isImport=key==='migrate'
-      const dest=path.join(isImport?profile:base,'CSPL-'+(key==='backup'?'Backup-':'Library-')+stamp)
+    if (['migrate', 'backup', 'relocate'].includes(key)) {
+      if (isolated && key !== 'backup') throw Error('固定资料根模式下不支持切换目录')
+      const selection = await dialog.showOpenDialog({
+        title: key === 'migrate' ? '选择含 data 目录的旧版或备份目录' : '选择独立存放位置，将新建子目录',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (!selection.filePaths.length) return
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const base = selection.filePaths[0]
+      const isImport = key === 'migrate'
+      const dest = path.join(
+        isImport ? profile : base,
+        'CSPL-' + (key === 'backup' ? 'Backup-' : 'Library-') + stamp,
+      )
       checkRoot(dest)
-      separate(isImport?base:root,dest)
-      if(key==='relocate'){
-        update({moveTo:dest,pending:undefined})
+      separate(isImport ? base : root, dest)
+      if (key === 'relocate') {
+        update({ moveTo: dest, pending: undefined })
         return '下次启动时，将复制退出前保存的全部资料。原目录保留。'
       }
-      const copy=await copyLibrary(isImport?base:root,dest)
-      if(key==='backup')return '备份已核验并保存至 '+copy.dest
-      if(copy.missing){
-        const answer=await dialog.showMessageBox({message:'发现 '+copy.missing+' 个素材引用缺失，仍要切换到该副本吗？',buttons:['取消','切换'],cancelId:0})
-        if(answer.response!==1)return '未切换，保留副本供核对'
+      const copy = await copyLibrary(isImport ? base : root, dest)
+      if (key === 'backup') return '备份已核验并保存至 ' + copy.dest
+      if (copy.missing) {
+        const answer = await dialog.showMessageBox({
+          message: '发现 ' + copy.missing + ' 个素材引用缺失，仍要切换到该副本吗？',
+          buttons: ['取消', '切换'],
+          cancelId: 0,
+        })
+        if (answer.response !== 1) return '未切换，保留副本供核对'
       }
-      update({pending:copy.dest,moveTo:undefined})
-      return '副本已核验。下次启动切换，原资料保留在 '+root
+      update({ pending: copy.dest, moveTo: undefined })
+      return '副本已核验。下次启动切换，原资料保留在 ' + root
     }
     throw Error('未识别的桌面操作')
   }
-  return {get root(){return root},prepare,activate,fallback,logDir,secrets,bind,command,info}
+  return {
+    get root() {
+      return root
+    },
+    prepare,
+    activate,
+    fallback,
+    logDir,
+    secrets,
+    bind,
+    command,
+    info,
+  }
 }

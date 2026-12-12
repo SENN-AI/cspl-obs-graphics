@@ -137,3 +137,11 @@ body{background:#101010}
 .program-pane .publish select,.program-pane .publish .primary{min-height:34px;padding-block:5px}
 .director .program-pane .screens{max-width:min(100%,60vh)}
 }
+
+.inline-message{flex:1;min-width:0;text-align:center;color:#ffb382;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:13px}
+.transport .save-label,.transport .rescue{flex-shrink:0}
+.director .screen .preview-frame{container-type:inline-size}
+@supports(transform:scale(calc(100cqw / 1920px))){
+  .director .screen .preview-canvas{transform:scale(calc(100cqw / 1920px))!important}
+}
+@media(max-width:970px){.transport:has(.inline-message) .air-info small,.transport:has(.inline-message) .save-label{display:none}}

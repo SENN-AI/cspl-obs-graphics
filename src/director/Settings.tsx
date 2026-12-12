@@ -1,0 +1,215 @@
+import { useState } from 'react'
+import { Copy, ChevronUp, FolderOpen } from 'lucide-react'
+import { activeEvent, updateEvent } from '../season/model'
+import { BroadcastPanel, listActions } from '../broadcast'
+import { profile, type Profile, type Snapshot } from './model'
+import { desktop, type Machine, type Control } from './control'
+
+type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
+export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: () => void }) {
+  const [local, set] = useState(info)
+  const [update, setUpdate] = useState<{ tag: string; notes: string }>()
+  const [busy, lock] = useState(false)
+  const p = profile(s.studio)
+  const config = { ...s.studio.obs, actions: p.actions }
+  const actions = listActions(config)
+  const m = c.monitor
+  async function command(key: string, value?: unknown) {
+    lock(true)
+    try {
+      await c.flush()
+      const result = await desktop.command(key, value)
+      if (key === 'update') setUpdate(result as typeof update)
+      else if (key === 'showKey') {
+        await navigator.clipboard.writeText(String(result))
+        c.notify('控制密钥已复制，请勿分享')
+      } else if (typeof result === 'string' && result) c.notify(result)
+      reload()
+    } catch (e) {
+      c.notify(String(e))
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <div className="subpage settings">
+      <h2>设置与检查</h2>
+      <div className="inline">
+        <span>{m?.outputUrl}</span>
+        <button
+          onClick={() =>
+            navigator.clipboard.writeText(m?.outputUrl ?? '').then(() => c.notify('已复制 OBS 来源地址'))
+          }
+        >
+          <Copy />
+          复制地址
+        </button>
+        <small>浏览器来源　1920 × 1080　60 FPS　通过 OBS 控制音频</small>
+      </div>
+      <details open>
+        <summary>开播检查</summary>
+        <div className="checks">
+          <span>{c.online ? '服务正常' : '服务断线'}</span>
+          <span>{m?.connected ? '输出页已接入' : '请添加 OBS 浏览器来源'}</span>
+          <span>
+            {m?.receipt
+              ? '输出版本 ' +
+                m.receipt.revision +
+                ' · ' +
+                m.receipt.fps +
+                ' FPS · ' +
+                (m.receipt.delay ?? '—') +
+                ' ms'
+              : '尚无画面回执'}
+          </span>
+          <span>可用空间 {info.freeGB} GB</span>
+        </div>
+        {[
+          ...new Set([...(m?.errors ?? []), ...(m?.warnings ?? [])]),
+          info.warning,
+          m?.receipt?.error,
+          m?.media?.warning,
+          info.conflicts.length ? '快捷键未注册 ' + info.conflicts.join('、') : '',
+          info.freeGB < 2 ? '资料磁盘空间不足' : '',
+        ]
+          .filter(Boolean)
+          .map((item) => (
+            <p key={item}>{item}</p>
+          ))}
+      </details>
+      <details>
+        <summary>OBS 连接与自动动作</summary>
+        <BroadcastPanel
+          config={config}
+          status={m?.obs ?? null}
+          onChange={({ actions, ...obs }) => {
+            const e = activeEvent(s.studio.book)
+            c.change({
+              ...s.studio,
+              obs: { ...obs, actions: [] },
+              book: updateEvent(s.studio.book, { ...e, profile: { ...p, actions } }),
+            })
+          }}
+          savePassword={async (value) => {
+            await desktop.command('password', value)
+            reload()
+          }}
+          run={c.run}
+          outputUrl={m?.outputUrl || ''}
+          notify={c.notify}
+        />
+      </details>
+      <details>
+        <summary>常用操作与排列</summary>
+        <div className="inline">
+          {p.pins.map((key, i) => (
+            <div className="inline" key={key}>
+              <button
+                title="向前移"
+                disabled={!i}
+                onClick={() => {
+                  const a = [...p.pins]
+                  a.splice(i, 1)
+                  a.splice(i - 1, 0, key)
+                  patch({ pins: a })
+                }}
+              >
+                <ChevronUp />
+                {actions.find((a) => a.id === key)?.label}
+              </button>
+              <button onClick={() => patch({ pins: p.pins.filter((k) => k !== key) })}>移除</button>
+            </div>
+          ))}
+        </div>
+        <div className="inline">
+          {actions
+            .filter((a) => a.id !== 'emergency' && !p.pins.includes(a.id))
+            .map((a) => (
+              <button key={a.id} onClick={() => patch({ pins: [...p.pins, a.id] })}>
+                + {a.label}
+              </button>
+            ))}
+        </div>
+      </details>
+      <details>
+        <summary>全局快捷键、开机启动与本机控制</summary>
+        <div className="inline">
+          {(['enabled', 'startAtLogin', 'external'] as const).map((key, i) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                checked={local[key]}
+                onChange={(e) => set({ ...local, [key]: e.target.checked })}
+              />
+              {['全局快捷键', '登录时启动', 'Stream Deck / Companion'][i]}
+            </label>
+          ))}
+        </div>
+        {local.enabled && (
+          <div className="fields">
+            {actions.map((a) => (
+              <label key={a.id}>
+                {a.label}
+                <input
+                  value={local.keys[a.id] ?? ''}
+                  placeholder="例如 Ctrl+Alt+1"
+                  onChange={(e) => set({ ...local, keys: { ...local.keys, [a.id]: e.target.value } })}
+                />
+              </label>
+            ))}
+          </div>
+        )}
+        <button onClick={() => command('settings', local)} disabled={busy}>
+          保存本机设置
+        </button>
+        {info.external && (
+          <div className="inline">
+            <code>POST /api/trigger　Authorization Bearer　</code>
+            <button onClick={() => command('showKey')}>复制密钥</button>
+            <button
+              onClick={() => {
+                if (confirm('旧密钥将失效，继续？')) void command('rotateKey')
+              }}
+            >
+              更换密钥
+            </button>
+          </div>
+        )}
+      </details>
+      <details>
+        <summary>资料、备份与恢复</summary>
+        <p>{info.root}</p>
+        <fieldset className="inline" disabled={busy}>
+          {[
+            ['folder', '打开资料目录'],
+            ['backup', '完整备份'],
+            ['relocate', '复制到新位置'],
+            ['migrate', '从旧版或备份恢复'],
+            ['diagnostics', '导出脱敏日志'],
+          ].map(([id, label]) => (
+            <button key={id} onClick={() => command(id)}>
+              <FolderOpen />
+              {label}
+            </button>
+          ))}
+        </fieldset>
+        {info.nextRoot && info.root !== info.nextRoot && <p>重启后使用 {info.nextRoot}</p>}
+      </details>
+      <details>
+        <summary>版本 {info.version} 与更新</summary>
+        <button disabled={busy} onClick={() => command('update')}>
+          检查新版本
+        </button>
+        {update && (
+          <>
+            <h3>{update.tag}</h3>
+            <pre>{update.notes}</pre>
+            <p>结束导播后先完整备份，再退出软件进行更新。</p>
+            <button onClick={() => command('releases')}>在 GitHub 查看版本</button>
+          </>
+        )}
+      </details>
+      <button onClick={() => desktop.command('quit')}>退出导播台</button>
+    </div>
+  )
+}
