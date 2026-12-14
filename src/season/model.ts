@@ -190,6 +190,6 @@ export function createBook(draft: GraphicDraft, library: LibraryState): SeasonBo
 
 // Imported choices refer to these fixtures and aliases, even before the next desktop poll.
 export function importContext(event: SeasonEvent, library: LibraryState) {
-  const fixtures = event.matches.map(({ note: _note, customMedia: _media, customSponsors: _sponsors, ...match }) => match);
+  const fixtures = event.matches.map(({ customMedia: _media, customSponsors: _sponsors, ...match }) => match);
   return JSON.stringify([event.id, event.currentId, fixtures, event.defaultStage, event.defaultMode, event.teamIds, event.mapIds, library]);
 }

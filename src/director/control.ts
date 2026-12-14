@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeEvent, importContext, type SeasonBook } from '../season/model'
-import { actionContext, appendUploads, type Snapshot, type Studio } from './model'
+import { actionContext, appendUploads, immediateStop, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
@@ -328,6 +328,8 @@ export function useDirector(pendingBp: () => string) {
     if (!state || !latest) return
     const next = appendUploads(state.studio, latest, kind, items)
     change(next)
+    // A completed batch can outlive its panel and even the visible window.
+    void flush().catch(() => {})
     if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在素材库')
   }
   const reverse = () => {
@@ -385,7 +387,7 @@ export function useDirector(pendingBp: () => string) {
     notify('草稿已保存')
   }
   async function run(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
-    const fast = ['emergency', 'hide', 'stop', 'mute'].includes(action)
+    const fast = immediateStop(current.current?.studio, action)
     if (action === 'emergency' || action === 'hide') {
       cancel.current++
       answer(false)

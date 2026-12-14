@@ -131,7 +131,84 @@ async function rejectBrokenMigration(port) {
   }
 }
 
+async function reviewedChanges(port, exe) {
+  const root = await fixture()
+  await seed(root)
+  const file = path.join(root, 'data/state.json')
+  const old = JSON.parse(await readFile(file, 'utf8'))
+  old.previousLive = { ...old.live, template: 'today', revision: 1 }
+  delete old.previousLive.todayMatches
+  await writeFile(file, JSON.stringify(old))
+  const a = await launch(root, port, exe)
+  const { w, action, raw, call, monitor, log } = a
+  try {
+    const broken = await monitor()
+    assert(broken.restoreError && broken.previous === undefined)
+    assert.equal((await raw('action', { action: 'restore', payload: { expected: 1 } })).status, 422)
+    await action('matchup', { hidden: true })
+    const initial = await call('studio')
+    const update = (revision, studio) => call('studio', { revision, studio }, 'PUT')
+    const { studio } = initial
+    const event = studio.book.events[0]
+    const send = (action, { revision, epoch }) => raw('action', { action, payload: { revision, epoch } })
+    const stops = ['stop', 'mute', 'hide']
+    event.profile.actions = stops.map((id) => ({ id, label: id, steps: [{ kind: 'local', action: 'show', delayMs: 0 }] }))
+    const mapped = await update(initial.revision, studio)
+    for (const id of stops) {
+      const stale = await send(id, initial)
+      assert.equal(stale.status, 409)
+      assert(!stale.data.approved)
+      const current = await send(id, mapped)
+      assert.equal(current.status, 409)
+      assert(current.data.warnings.some((line) => line.includes('显示画面')))
+      assert(!(await monitor()).live.visible)
+    }
+    assert.equal((await send('emergency', initial)).status, 200)
+    event.profile.actions = []
+    const clean = await update(mapped.revision, studio)
+    event.matches[1].note = '另一窗口刚更新的备注'
+    const noted = await update(clean.revision, studio)
+    assert.equal((await send('pause', clean)).status, 200)
+    const staleImport = await raw('studio', {
+      revision: clean.revision, studio: clean.studio, importEvent: event.id,
+    }, 'PUT')
+    assert.equal(staleImport.status, 409)
+    assert(staleImport.data.recheck)
+    assert.equal((await call('studio')).studio.book.events[0].matches[1].note, event.matches[1].note)
+    event.matches[0].teamB.name = '替补队'
+    const changed = await update(noted.revision, studio)
+    assert.equal((await send('pause', noted)).status, 409)
+    await action('emergency')
+    assert.equal((await send('pause', changed)).status, 409)
+    const button = (name) => w.getByRole('button', { name, exact: true })
+    await button('赛事管理').click()
+    await button('重新导入 BP').click()
+    const input = w.locator('[data-entry=bp] textarea')
+    const text = '尚未导入的 BP'
+    await input.fill(text)
+    event.matches = []
+    event.currentId = ''
+    await update(changed.revision, studio)
+    await w.locator('.panic').click()
+    await w.getByText(/此场次已移除/).waitFor()
+    assert.equal(await input.inputValue(), text)
+    assert(await button('确认导入').isDisabled())
+    await button('返回').click()
+    const prompt = w.getByRole('alertdialog')
+    await prompt.getByRole('button', { name: '取消' }).click()
+    assert.equal(await input.inputValue(), text)
+    await button('返回').click()
+    await prompt.getByRole('button', { name: /放弃/ }).click()
+    await input.waitFor({ state: 'detached' })
+    assert(!(await monitor()).live.visible)
+    await log('reviewed-changes', { staleStops: stops, missingSchedule: true, staleImport: true, cue: true, orphanBp: true })
+  } finally {
+    await a.close()
+  }
+}
+
 export async function isolation(port, exe) {
+  await reviewedChanges(port, exe)
   await rejectBrokenMigration(port)
   const root = await fixture()
   await seed(root)

@@ -86,8 +86,25 @@ export function validateStudio(studio) {
   }
 }
 
+function validProgram(snapshot) {
+  if (snapshot.template === 'today')
+    return (
+      (snapshot.todayMatchCount === undefined || [1, 2, 3, 4].includes(snapshot.todayMatchCount)) &&
+      list(snapshot.todayMatches, match) &&
+      snapshot.todayMatches.length === 4
+    )
+  if (snapshot.template === 'bp')
+    return (
+      list(snapshot.bp?.maps, (map) => text(map?.name)) &&
+      snapshot.bp.maps.length === 7 &&
+      ['BO1', 'BO3', 'BO5'].includes(snapshot.bp.mode) &&
+      !!snapshot.bp.sideChoices
+    )
+  return snapshot.template === 'matchup' || snapshot.template === 'holding'
+}
+
 export function canRestore(snapshot) {
-  return !!snapshot?.revision && match(snapshot.match) && validHolding(snapshot.holding)
+  return !!snapshot?.revision && match(snapshot.match) && validHolding(snapshot.holding) && validProgram(snapshot)
 }
 
 export function readState(text) {
@@ -97,6 +114,7 @@ export function validateState(data) {
   if (!data?.draft?.match || !data.live?.match || !Array.isArray(data.draft.todayMatches))
     throw Error('资料结构异常，请从备份恢复')
   if (!match(data.live.match) || !match(data.draft.match)) throw Error('当前对阵资料损坏，请从备份恢复')
+  if (!validProgram(data.live)) throw Error('已同步画面资料损坏，请从备份恢复')
   if (data.schema !== undefined && data.schema !== 1) throw Error('资料版本不支持')
   if (!data.studio && data.schema === undefined) return data
   if (data.schema !== 1 || !Number.isSafeInteger(data.studioRevision) || !data.history)

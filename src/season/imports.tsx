@@ -216,7 +216,8 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const [id] = useState(() => crypto.randomUUID());
   const targetId = match?.id ?? (target.startsWith('match:') ? target.slice(6) : '');
   const selected = event.matches.find(m => m.id === targetId);
-  const result = source.trim() ? previewBp(source, event, library, {
+  const removed = !!match && !selected;
+  const result = !removed && source.trim() ? previewBp(source, event, library, {
     targetId, allowModeChange: override, newMatch: target === 'new' ? { id, date } : undefined,
   }) : undefined;
   const candidates = result?.candidates ?? [];
@@ -231,7 +232,9 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
     <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
     {result.conflict}，同时修改所选场次赛制
   </label>;
-  const warning = review.stale && <div className="ss-bar ss-warning" role="alert">
+  const warning = removed ? <p className="ss-warning" role="alert">
+    此场次已移除，无法导入。{source.trim() ? '请先复制下方文本，再返回选择其他场次。' : '请返回选择其他场次。'}
+  </p> : review.stale && <div className="ss-bar ss-warning" role="alert">
     场次或资料已变更。请按最新资料重新核对 BP。
     <button ref={focusRecheck} onClick={() => { setTarget(match ? 'match:' + match.id : ''); setOverride(false); review.refresh(); }}>重新核对</button>
   </div>;

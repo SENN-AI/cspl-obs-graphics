@@ -8,7 +8,7 @@ import { combine } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
 import { actionContext, appendUploads, matchProfile, migrate, scene } from '../src/director/model'
-import { readState } from '../server/state-format.mjs'
+import { canRestore, readState } from '../server/state-format.mjs'
 import { emptyPlayback, forMixer, forTemplate } from '../server/director/air.mjs'
 
 const scratch: string[] = []
@@ -96,6 +96,11 @@ it('提示曲只核对场次、实际曲目与动作，画面和跨场宏仍核�
   expect(same('pause')).toBe(true)
   expect(same('victory')).toBe(true)
   expect(same('matchup')).toBe(false)
+  const current = event.matches.find((m) => m.id === event.currentId)!
+  const priorName = current.teamA.name
+  current.teamA.name = '临时替补队'
+  expect(same('pause')).toBe(false)
+  current.teamA.name = priorName
   const actions = matchProfile(next).actions
   actions.push({ id: 'pause', label: '切场', steps: [{ kind: 'local', action: 'show', delayMs: 0 }] })
   expect(same('pause')).toBe(false)
@@ -105,6 +110,14 @@ it('提示曲只核对场次、实际曲目与动作，画面和跨场宏仍核�
   expect(same('victory')).toBe(false)
   event.currentId = event.matches[1].id
   expect(same('resume')).toBe(false)
+})
+it('恢复旧版本时检查实际模板的赛程和地图，损坏的上一版不影响可用的当前画面', () => {
+  const live = { ...createReadyState().live, revision: 2, template: 'today' }
+  expect(canRestore(live)).toBe(true)
+  expect(canRestore({ ...live, todayMatches: undefined })).toBe(false)
+  expect(canRestore({ ...live, todayMatches: [null, ...live.todayMatches.slice(1)] })).toBe(false)
+  expect(canRestore({ ...live, template: 'bp', bp: { ...live.bp, maps: [] } })).toBe(false)
+  expect(canRestore({ ...live, template: 'matchup', todayMatches: undefined })).toBe(true)
 })
 it('赛事与单场音乐可分开使用，切换画面不顶掉提示音', () => {
   const data = createReadyState()

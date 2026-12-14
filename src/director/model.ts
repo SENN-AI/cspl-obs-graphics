@@ -120,6 +120,14 @@ export function matchProfile(studio: Studio) {
     holding: { ...base.holding, sponsors: current.customSponsors ?? base.holding.sponsors },
   }
 }
+export function immediateStop(studio: Studio | undefined, action: string) {
+  if (action === 'emergency') return true
+  if (!studio || !['hide', 'stop', 'mute'].includes(action)) return false
+  const entry = matchProfile(studio).actions.find((item) => item.id === action)
+  if (!entry) return true
+  const [step] = entry.steps
+  return entry.steps.length === 1 && step.kind === 'local' && step.action === action && step.delayMs === 0
+}
 export function actionContext(studio: Studio, action: string) {
   const { actions, media } = matchProfile(studio)
   const steps = actions.find((item) => item.id === action)?.steps
@@ -130,7 +138,9 @@ export function actionContext(studio: Studio, action: string) {
   const cues = targets.flatMap((key) =>
     key === 'pause' || key === 'victory' ? [[media.playlists[key], media.channels[key]]] : [],
   )
-  return [event.id, event.currentId, steps, cues, media.fadeInMs, media.fadeOutMs]
+  const current = event.matches.find((item) => item.id === event.currentId)
+  const fixture = current && [current.teamA, current.teamB, current.bestOf, current.date, current.time, current.disposition]
+  return [event.id, event.currentId, fixture, steps, cues, media.fadeInMs, media.fadeOutMs]
 }
 export function appendUploads(atStart: Studio, latest: Studio, kind: Channel, items: Track[]) {
   const source = activeEvent(atStart.book)

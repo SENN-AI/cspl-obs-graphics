@@ -45,6 +45,7 @@ function searchable(m: SeasonMatch, library: LibraryState) {
 
 function Workspace({ book, library, onChange, notify, event, initialTabs, rememberTabs, popOut, history, leaveEditor }: SeasonPanelProps & { event: SeasonEvent }) {
   const [view, setView] = useState<View>('list');
+  const [bpTarget, setBpTarget] = useState<SeasonMatch>();
   const matches = ordered(event.matches).map(m => ({
     ...m, teamA: refreshTeam(m.teamA, library), teamB: refreshTeam(m.teamB, library),
   }));
@@ -171,8 +172,9 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     return <EventSettings action={view} event={event} library={library} accept={acceptSettings} cancel={cancel} />;
   }
   if (view === 'schedule') return <ScheduleImport {...importProps} />;
-  if (view === 'quick' || (view === 'bp' && selected)) {
-    return <BpImport {...importProps} match={view === 'bp' ? selected : undefined} />;
+  if (view === 'quick' || view === 'bp') {
+    const target = view === 'bp' && bpTarget ? byId.get(bpTarget.id) ?? bpTarget : undefined;
+    return <BpImport {...importProps} match={target} />;
   }
 
   return <div className="ss-stack ss-workspace">
@@ -243,7 +245,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
           text: paste[selected.id] || '',
           change: text => remember({ ...session, paste: { ...paste, [selected.id]: text } }),
         }} />}
-        openBp={() => setView('bp')} remove={() => remove(selected.id)}
+        openBp={() => { setBpTarget(selected); setView('bp'); }} remove={() => remove(selected.id)}
         choose={() => { onChange(chooseCurrent(book, selected.id)); focus(event, selected.id); notify('已设为本场，预告与挂机跟随本场所在页'); }} />
         : <div className="ss-empty ss-surface"><span>{matches.length ? '从赛程重新打开场次' : '导入赛程，或添加第一场比赛'}</span>
           <button className="ss-primary" onClick={() => add(false)}>添加新场次</button></div>}

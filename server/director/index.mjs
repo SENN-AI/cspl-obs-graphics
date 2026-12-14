@@ -1,14 +1,14 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createBroadcast } from '../broadcast/index.mjs'
+import { plan } from '../broadcast/plan.mjs'
 import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.ts'
-import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput } from '../../src/director/model.ts'
+import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput, immediateStop } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
 import { createDefaultBpPlayback } from '../../src/shared/state.ts'
 import { outputs, emptyPlayback, forTemplate, forMixer } from './air.mjs'
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 
-const bypass = new Set(['mute', 'emergency', 'hide', 'stop'])
 const hash = (value) => createHash('sha256').update(value).digest()
 const equal = (a, b) => timingSafeEqual(hash(a), hash(b))
 export function installDirector(ctx) {
@@ -91,10 +91,21 @@ export function installDirector(ctx) {
     return { same, live: { ...draft, revision: old.revision + 1, visible: !hidden } }
   }
   function requirements(action, payload) {
-    const steps = configuration().actions.find((a) => a.id === action)?.steps
+    if (action === 'emergency') return []
+    const config = configuration()
+    const steps = config.actions.find((a) => a.id === action)?.steps
     const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
     let state = get()
     const checks = []
+    if (['stop', 'hide', 'mute'].includes(action) && !immediateStop(state.studio, action)) {
+      const { receipt } = plan(action, payload, config)
+      checks.push({
+        errors: [],
+        warnings: ['“' + receipt.label + '”已重新编排，将执行：' + receipt.steps.map((step) => step.label).join(' → ')],
+        proof: hash(JSON.stringify([action, steps, state.studioRevision, epoch])).toString('hex'),
+        confirmation: { title: '执行重新编排的动作？', action: '执行这些步骤' },
+      })
+    }
     for (const target of targets) {
       if (target === 'next') {
         const id = nextMatchId(state.studio.book)
@@ -166,7 +177,7 @@ export function installDirector(ctx) {
   }
   async function local(action, payload) {
     const s = get()
-    if (!bypass.has(action) && (payload.epoch !== epoch || payload.revision !== s.studioRevision))
+    if (action !== 'emergency' && (payload.epoch !== epoch || payload.revision !== s.studioRevision))
       throw Error('比赛资料或输出已变化，已取消这次操作')
     if (Object.hasOwn(scenes, action)) return publish(action, payload)
     if (action === 'emergency' || action === 'hide') {
@@ -253,7 +264,7 @@ export function installDirector(ctx) {
       obs: broadcast.status(),
       errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
       warnings: readiness.warnings,
-      restoreError: s.previousLive?.revision && !canRestore(s.previousLive) ? '上一版对阵资料不完整，无法恢复。请重新同步画面。' : '',
+      restoreError: s.previousLive?.revision && !canRestore(s.previousLive) ? '上一版画面资料不完整，无法恢复。请重新同步画面。' : '',
       storageError,
     })
   })
@@ -283,11 +294,13 @@ export function installDirector(ctx) {
       return res.status(403).end()
     const payload = remote ? {} : { ...req.body.payload }
     if (
-      !bypass.has(action) &&
+      !immediateStop(get().studio, action) &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
         (payload.liveVisible !== undefined && payload.liveVisible !== get().live.visible) ||
         (payload.epoch !== undefined && payload.epoch !== epoch) ||
-        (payload.revision !== undefined && payload.revision !== get().studioRevision))
+        (payload.revision !== undefined &&
+          payload.revision !== get().studioRevision &&
+          !store.unchangedCue(payload.revision, action)))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
     const audit = (ok) =>
@@ -333,7 +346,7 @@ export function installDirector(ctx) {
             .json({
               warnings: [...new Set(warn.flatMap((c) => c.warnings))],
               liveRevision: get().live.revision,
-              confirmation: warn.length === 1 && ['show', 'replay'].includes(action) ? warn[0].confirmation : undefined,
+              confirmation: warn.length === 1 && ['show', 'replay', 'stop', 'hide', 'mute'].includes(action) ? warn[0].confirmation : undefined,
               approved: checks.map((c) => c.proof),
               error: '请确认上屏素材',
             })

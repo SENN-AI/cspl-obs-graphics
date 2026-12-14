@@ -32,7 +32,7 @@ import { available as availableTracks } from '../media/model'
 import { Mixer, type MediaPanelProps } from '../media'
 import { listActions } from '../broadcast'
 import { type Control, desktop, api } from './control'
-import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, type Snapshot } from './model'
+import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, immediateStop, type Snapshot } from './model'
 
 type Props = { s: Snapshot; c: Control }
 const pinIcons: Record<string, LucideIcon> = {
@@ -153,6 +153,7 @@ function Cues({ s, c }: Props) {
   const muted = media?.muted && !media.cold
   const config = matchProfile(s.studio)
   const paused = !!media?.channels.pause
+  const muteLabel = muted ? '取消静音' : immediateStop(s.studio, 'mute') ? '全部静音' : '核对静音动作'
   function cue(key: 'pause' | 'victory') {
     const program = config.actions.find((item) => item.id === key)
     const mapped = program?.steps.some((step) => step.kind !== 'local' || step.action !== key)
@@ -180,11 +181,11 @@ function Cues({ s, c }: Props) {
         </button>
         <button onClick={() => c.act('stop')}>
           <Square />
-          停提示音
+          {immediateStop(s.studio, 'stop') ? '停提示音' : '停止动作…'}
         </button>
         <button
-          aria-label={muted ? '取消静音' : '全部静音'}
-          title={muted ? '取消静音' : '全部静音'}
+          aria-label={muteLabel}
+          title={muteLabel}
           aria-pressed={!!muted}
           onClick={() => c.act(muted ? 'unmute' : 'mute')}
         >
@@ -202,7 +203,7 @@ export function Stop({ c }: Pick<Props, 'c'>) {
     <div className="inline rescue">
       <button onClick={() => c.act('hide')}>
         <EyeOff />
-        隐藏画面
+        {immediateStop(c.state?.studio, 'hide') ? '隐藏画面' : '隐藏动作…'}
       </button>
       <button
         className="panic"

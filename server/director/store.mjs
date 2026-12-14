@@ -3,7 +3,7 @@ import { isDeepStrictEqual as same } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import { activeEvent, importContext } from '../../src/season/model.ts'
-import { migrate, scene, profile, initProfile } from '../../src/director/model.ts'
+import { actionContext, migrate, scene, profile, initProfile } from '../../src/director/model.ts'
 
 import { combine, keyed } from '../../src/shared/reconcile.mjs'
 export function createStore({ get, commit, dataDir }) {
@@ -130,5 +130,11 @@ export function createStore({ get, commit, dataDir }) {
     const event = activeEvent(get().studio.book)
     return get().history[JSON.stringify([event.id, event.currentId])] ?? []
   }
-  return { change, versions }
+  function unchangedCue(revision, action) {
+    const before = revisions.get(revision)
+    if (!before) return false
+    const previous = actionContext(before, action)
+    return previous !== before && same(previous, actionContext(get().studio, action))
+  }
+  return { change, versions, unchangedCue }
 }
