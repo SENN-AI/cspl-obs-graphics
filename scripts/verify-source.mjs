@@ -171,26 +171,47 @@ async function verifyCues(page) {
   console.log('PASS 真实上传与两类快捷播放');
 }
 
-async function verifyReconnect(page, install) {
+async function verifyReconnect(page, install, manual) {
   const time = page.locator('[data-field="match.time"]');
   const closed = once(server, 'exit');
-  await time.fill('22:30');
+  const input = manual ? '22:35' : '22:30';
+  await time.fill(input);
   server.kill();
   await closed;
   await page.locator('.connection-banner').waitFor();
-  assert.equal(await time.inputValue(), '22:30');
+  assert.equal(await time.inputValue(), input);
   const stored = JSON.parse(await readFile(path.join(install, 'data/state.json'), 'utf8'));
   assert.equal(stored.draft.match.time, '21:45');
+  if (manual) {
+    const retry = page.getByRole('button', { name: '重试连接' });
+    await retry.click();
+    await retry.click();
+    assert.equal(await time.inputValue(), input);
+  }
   await start(install);
-  await page.getByRole('button', { name: '重试连接' }).click();
   const conflict = page.getByRole('dialog', { name: '重连后发现两份不同草稿' });
   await conflict.waitFor();
+  assert.equal(await page.locator('.connection-banner').count(), 0);
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  assert.equal(await time.inputValue(), input);
   await page.keyboard.press('Escape');
   assert.ok(await conflict.isVisible());
-  await conflict.getByRole('button', { name: '载入服务端内容' }).click();
+  const before = (await api('state')).live;
+  if (manual) {
+    const saved = page.waitForResponse(response => response.url() === base + '/api/state/draft' && response.request().method() === 'PUT');
+    await conflict.getByRole('button', { name: '重试本地内容' }).click();
+    const response = await saved;
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).match.time, input);
+    assert.equal(JSON.parse(await readFile(path.join(install, 'data/state.json'), 'utf8')).draft.match.time, input);
+  } else {
+    await conflict.getByRole('button', { name: '载入服务端内容' }).click();
+  }
   await conflict.waitFor({ state: 'hidden' });
-  assert.equal(await time.inputValue(), '21:45');
-  console.log('PASS 断线保留编辑、重连冲突与恢复');
+  assert.equal(await time.inputValue(), manual ? input : '21:45');
+  assert.equal((await api('state')).draft.match.time, manual ? input : '21:45');
+  assert.deepEqual((await api('state')).live, before);
+  console.log('PASS 断线保留编辑、重连冲突与恢复', manual ? '重复重试与保留本地' : '自动恢复与载入服务端');
 }
 
 try {
@@ -203,7 +224,8 @@ try {
   await verifyPreparation(page);
   await verifyLive(page);
   await verifyCues(page);
-  await verifyReconnect(page, install);
+  await verifyReconnect(page, install, false);
+  await verifyReconnect(page, install, true);
   await page.close();
   await stop();
   await start(path.join(root, 'editors'));

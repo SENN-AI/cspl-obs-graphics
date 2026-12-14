@@ -188,13 +188,16 @@
 .director[data-appearance=swiss] {
   .top { border-bottom-color: var(--ui-text); }
   .top nav button[aria-current] { box-shadow: none; }
-  .top nav button[aria-current]::before, .section-line b::before {
+  .top nav button::before, .section-line b::before {
     content: '';
     display: inline-block;
     width: 8px;
     height: 8px;
     background: var(--signal);
   }
+  .top nav button::before { opacity: 0; }
+  @media (max-width: 945px) { .top nav button::before { display: none; } .top nav button[aria-current] { box-shadow: inset 0 -2px var(--signal); } }
+  .top nav button[aria-current]::before { opacity: 1; }
   .section-line b::before { margin-right: 8px; vertical-align: .12em; }
   .status-dot.ok { background: #148659; }
   .screen { border-radius: 1px; }

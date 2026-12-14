@@ -49,7 +49,13 @@ export const desktop = window.director
 class Failure extends Error {
   constructor(
     message: string,
-    readonly info: { warnings?: string[]; approved?: string[]; conflict?: boolean; revision?: number },
+    readonly info: {
+      warnings?: string[]
+      approved?: string[]
+      liveRevision?: number
+      conflict?: boolean
+      revision?: number
+    },
   ) {
     super(message)
   }
@@ -83,7 +89,13 @@ export async function upload(file: File) {
 export function useDirector() {
   const [state, set] = useState<Snapshot>()
   const [monitor, update] = useState<Monitor>()
-  const [message, notify] = useState('')
+  const [notice, setNotice] = useState({ message: '', id: 0 })
+  function notify(message: string) {
+    setNotice((previous) => ({ message, id: previous.id + 1 }))
+  }
+  const [resolving, setResolving] = useState(false)
+  const resolvingNow = useRef(false)
+  const [loading, setLoading] = useState(true)
   const [error, fail] = useState('')
   const [online, connect] = useState(false)
   const [saving, mark] = useState(false)
@@ -101,6 +113,15 @@ export function useDirector() {
   const cancel = useRef(0)
   const requestSeq = useRef(0)
   const { question, ask, answer } = useQuestion()
+  async function leaveEditor() {
+    if (!document.querySelector('[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled')) return true
+    return confirmEdit({
+      title: '放弃还没保存的修改？',
+      message: '继续会丢失当前表单中的修改。要保留它们，请取消后先保存。',
+      action: '放弃修改',
+      danger: true,
+    })
+  }
   async function confirmEdit(prompt: Question) {
     if (!(await ask(prompt))) return false
     if (JSON.stringify(state?.studio) === JSON.stringify(current.current?.studio)) return true
@@ -112,8 +133,11 @@ export function useDirector() {
     current.current = next
     set(next)
   }
-  async function reload(force = false) {
+  async function reload(force = false, seq = requestSeq.current) {
+    const before = current.current
     const next = await api<Snapshot>('studio')
+    if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
+    if (!force && seq !== requestSeq.current) return
     if (!force && (dirty.current || version.current > next.revision)) return
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
     apply(next)
@@ -128,23 +152,31 @@ export function useDirector() {
     }
     setConflict(undefined)
   }
-  async function refresh() {
+  const polling = useRef(false)
+  async function refresh(automatic = false) {
+    if (automatic && polling.current) return
+    polling.current = true
     const seq = ++requestSeq.current
     try {
       const info = await api<Monitor>('monitor')
       if (seq !== requestSeq.current) return
-      actionEpoch.current = info.epoch
+      actionEpoch.current = Math.max(actionEpoch.current, info.epoch)
       update(info)
-      connect(true)
-      if (!current.current || (!dirty.current && version.current < info.revision)) await reload()
+      if (!current.current || (!dirty.current && version.current < info.revision)) await reload(false, seq)
+      if (seq === requestSeq.current) connect(true)
     } catch {
       if (seq === requestSeq.current) connect(false)
+    } finally {
+      if (seq === requestSeq.current) {
+        setLoading(false)
+        polling.current = false
+      }
     }
   }
   function flush(): Promise<void> {
     window.clearTimeout(scheduled.current)
     if (pending.current) return pending.current
-    if (block.current) return Promise.reject(Error('请先解决保存冲突'))
+    if (block.current) return Promise.reject(Error('草稿未保存，请先处理保存提示'))
     if (!dirty.current) return Promise.resolve()
     pending.current = (async () => {
       try {
@@ -168,7 +200,13 @@ export function useDirector() {
         resolveAt.current = undefined
         setConflict(e instanceof Failure && e.info.conflict ? e.info.revision : undefined)
         block.current = true
-        fail((e as Error).message)
+        fail(
+          e instanceof Failure && e.info.conflict
+            ? '另一个窗口也改了同一处。请核对后选择要保留的内容。'
+            : e instanceof TypeError
+              ? '无法连接本机服务，修改已留在本窗口。'
+              : (e as Error).message,
+        )
         throw e
       } finally {
         pending.current = null
@@ -201,6 +239,7 @@ export function useDirector() {
     try {
       const reverted = combine(prev.after, prev.before, current.current.studio)
       change(reverted, false)
+      notify('已撤销上次编辑，播出不变')
       undo.current.pop()
       setCount(undo.current.length)
     } catch {
@@ -208,6 +247,17 @@ export function useDirector() {
     }
   }
   async function resolve(keep: boolean) {
+    if (resolvingNow.current) return
+    resolvingNow.current = true
+    setResolving(true)
+    try {
+      await resolveDraft(keep)
+    } finally {
+      resolvingNow.current = false
+      setResolving(false)
+    }
+  }
+  async function resolveDraft(keep: boolean) {
     if (!keep) {
       if (
         !(await confirmEdit({
@@ -219,6 +269,7 @@ export function useDirector() {
       )
         return
       await reload(true)
+      notify('已载入最新草稿，播出不变')
       return
     }
     if (
@@ -232,8 +283,8 @@ export function useDirector() {
       return
     resolveAt.current = conflict
     block.current = false
-    fail('')
     await flush()
+    notify('草稿已保存')
   }
   async function run(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     const fast = ['emergency', 'hide', 'stop', 'mute'].includes(action)
@@ -254,9 +305,16 @@ export function useDirector() {
         if (!(e instanceof Failure) || !e.info.warnings || key !== cancel.current) throw e
         const accepted = await ask({ title: '上屏前确认', message: e.info.warnings, action: '确认继续' })
         if (!accepted || key !== cancel.current) return
-        result = await api('action', { action, payload: { ...request.payload, approved: e.info.approved } })
+        if (dirty.current || request.payload.revision !== version.current) {
+          notify('准备内容已改变，请核对预览后重新播出')
+          return
+        }
+        result = await api('action', {
+          action,
+          payload: { ...request.payload, approved: e.info.approved, liveRevision: e.info.liveRevision },
+        })
       }
-      if (action === 'emergency') notify('已停止 CSPL 画面和声音')
+      if (action === 'emergency') notify('已下达紧急停止，请核对 OBS 画面和声音')
       return result
     } catch (e) {
       notify((e as Error).message)
@@ -281,13 +339,22 @@ export function useDirector() {
       notify((e as Error).message)
     }
   }
+  async function copyOutput() {
+    if (!monitor?.outputUrl) return notify('等待本机服务提供输出地址')
+    try {
+      await navigator.clipboard.writeText(monitor.outputUrl)
+      notify('已复制 OBS 来源地址')
+    } catch {
+      notify('无法访问剪贴板，请选中地址手动复制')
+    }
+  }
   function act(action: string, params?: Record<string, unknown>) {
     void run(action, params).catch(() => {})
   }
   useEffect(() => {
     void refresh()
     const timer = window.setInterval(() => {
-      if (!document.hidden || !current.current) void refresh()
+      if (!document.hidden || !current.current) void refresh(true)
     }, 1200)
     const onVisible = () => {
       if (!document.hidden) void refresh()
@@ -301,13 +368,14 @@ export function useDirector() {
         if (
           undo.current.length ||
           document.querySelector(
-            '.shade,.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
+            '.shade[open],.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
           )
         )
           throw Error('保留当前编辑现场')
         await flush()
         return
       }
+      if (key === 'flush' && document.querySelector('[data-unsaved=true]:not([inert] *)')) throw Error('表单尚未保存')
       if (key === 'flush') await flush()
       else await run(key)
     })
@@ -318,17 +386,21 @@ export function useDirector() {
     }
   }, [])
   useEffect(() => {
-    if (message) {
+    if (notice.message) {
       const id = setTimeout(() => notify(''), 5200)
       return () => clearTimeout(id)
     }
-  }, [message])
+  }, [notice])
   return {
     state,
     monitor,
     mix,
     conflict,
-    message,
+    message: notice.message,
+    noticeId: notice.id,
+    resolving,
+    copyOutput,
+    loading,
     notify,
     online,
     error,
@@ -345,6 +417,7 @@ export function useDirector() {
     question,
     ask,
     confirmEdit,
+    leaveEditor,
     answer,
   }
 }

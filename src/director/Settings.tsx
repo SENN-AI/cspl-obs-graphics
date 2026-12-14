@@ -9,26 +9,35 @@ type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
 export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: () => void }) {
   const [local, set] = useState(info)
   const [update, setUpdate] = useState<{ tag: string; notes: string }>()
-  const [busy, lock] = useState(false)
+  const [pending, lock] = useState('')
+  const busy = !!pending
+  const modified =
+    local.enabled !== info.enabled ||
+    local.external !== info.external ||
+    local.startAtLogin !== info.startAtLogin ||
+    JSON.stringify(local.keys) !== JSON.stringify(info.keys)
   const p = profile(s.studio)
   const config = { ...s.studio.obs, actions: p.actions }
   const actions = listActions(config)
   const m = c.monitor
   async function command(key: string, value?: unknown) {
-    lock(true)
+    if (busy) return
+    lock(key)
+    if (key === 'update') setUpdate(undefined)
     try {
-      await c.flush()
+      if (['relocate', 'backup', 'migrate'].includes(key)) await c.flush()
       const result = await desktop.command(key, value)
       if (key === 'update') setUpdate(result as typeof update)
       else if (key === 'showKey') {
         await navigator.clipboard.writeText(String(result))
         c.notify('控制密钥已复制，请勿分享')
       } else if (typeof result === 'string' && result) c.notify(result)
+      if (key === 'settings') c.notify('本机设置已保存，请在开播检查核对快捷键')
       reload()
     } catch (e) {
-      c.notify(String(e))
+      c.notify(key === 'update' ? '无法检查正式版，请确认网络后重试。' : String(e))
     } finally {
-      lock(false)
+      lock('')
     }
   }
   return (
@@ -51,11 +60,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         <h2 id="setting-0">设置与检查</h2>
         <div className="inline">
           <span>{m?.outputUrl}</span>
-          <button
-            onClick={() =>
-              navigator.clipboard.writeText(m?.outputUrl ?? '').then(() => c.notify('已复制 OBS 来源地址'))
-            }
-          >
+          <button disabled={!m?.outputUrl} onClick={c.copyOutput}>
             <Copy />
             复制地址
           </button>
@@ -146,7 +151,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               ))}
           </div>
         </details>
-        <details id="setting-3" open>
+        <details id="setting-3" open data-unsaved={modified}>
           <summary>全局快捷键、开机启动与本机控制</summary>
           <div className="inline">
             {(['enabled', 'startAtLogin', 'external'] as const).map((key, i) => (
@@ -174,13 +179,24 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               ))}
             </div>
           )}
-          <button onClick={() => command('settings', local)} disabled={busy}>
-            保存本机设置
+          <button
+            onClick={() => command('settings', local)}
+            disabled={busy || !modified}
+            aria-busy={pending === 'settings'}
+          >
+            {pending === 'settings' ? '正在保存…' : '保存本机设置'}
           </button>
+          {modified && (
+            <button disabled={busy} onClick={() => set(info)}>
+              放弃更改
+            </button>
+          )}
           {info.external && (
             <div className="inline">
               <code>POST /api/trigger　Authorization Bearer　</code>
-              <button onClick={() => command('showKey')}>复制密钥</button>
+              <button disabled={busy} onClick={() => command('showKey')}>
+                复制密钥
+              </button>
               <button
                 disabled={busy}
                 onClick={async () => {
@@ -211,9 +227,9 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               ['migrate', '从旧版或备份恢复'],
               ['diagnostics', '导出脱敏日志'],
             ].map(([id, label]) => (
-              <button key={id} onClick={() => command(id)}>
+              <button key={id} aria-busy={pending === id} onClick={() => command(id)}>
                 <FolderOpen />
-                {label}
+                {pending === id ? '正在处理…' : label}
               </button>
             ))}
           </fieldset>
@@ -222,14 +238,27 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         <details id="setting-5" open>
           <summary>版本 {info.version} 与更新</summary>
           <button disabled={busy} onClick={() => command('update')}>
-            检查新版本
+            {pending === 'update' ? '正在检查…' : '检查新版本'}
           </button>
           {update && (
             <>
-              <h3>{update.tag}</h3>
-              <pre>{update.notes}</pre>
-              <p>结束导播后先完整备份，再退出软件进行更新。</p>
-              <button onClick={() => command('releases')}>在 GitHub 查看版本</button>
+              <h3 role="status">最新正式版 {update.tag}</h3>
+              <p>
+                {info.version.includes('-')
+                  ? '你正在使用候选版。这里只检查正式版，请在 GitHub 查看其他候选版。'
+                  : update.tag === 'v' + info.version
+                    ? '当前已是最新正式版。'
+                    : '安装前请结束导播，完整备份并退出软件。'}
+              </p>
+              {update.notes && (
+                <details>
+                  <summary>正式版说明</summary>
+                  <pre>{update.notes}</pre>
+                </details>
+              )}
+              <button disabled={busy} onClick={() => command('releases')}>
+                在 GitHub 查看版本
+              </button>
             </>
           )}
         </details>

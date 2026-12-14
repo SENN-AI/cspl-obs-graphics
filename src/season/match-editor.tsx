@@ -59,7 +59,12 @@ type Props = {
 };
 
 export function MatchEditor({ match, event, library, save, choose, openBp, bpEntry, remove }: Props) {
-  const [confirm, setConfirm] = useState<'remove' | 'clear'>();
+  const [request, setRequest] = useState<{ action: 'remove' | 'clear'; snapshot: string }>();
+  const confirm = request?.action;
+  if (request && request.snapshot !== JSON.stringify(match)) setRequest(undefined);
+  function setConfirm(action?: 'remove' | 'clear') {
+    setRequest(action && { action, snapshot: JSON.stringify(match) });
+  }
   const patch = (changes: Partial<SeasonMatch>) => save({ ...match, ...changes });
   const current = match.id === event.currentId;
   const missing = missingFields(match);
@@ -120,7 +125,7 @@ export function MatchEditor({ match, event, library, save, choose, openBp, bpEnt
       <label>内部备注<input value={match.note ?? ''} placeholder="选填" onChange={e => patch({ note: e.target.value })} /></label>
     </div>
     {confirm ? <div className="ss-bar" role="alert">
-      <span>{confirm === 'remove' ? '移除这场比赛及其 BP？' : '清除这一场的 BP？'}</span>
+      <span>{confirm === 'remove' ? '移除本场及其 BP？可撤销，播出不变。' : '清除本场 BP？可撤销，播出不变。'}</span>
       <button onClick={() => setConfirm(undefined)}>取消</button>
       <button onClick={confirm === 'remove' ? remove : clearBp}>确认{confirm === 'remove' ? '移除' : '清除'}</button>
     </div> : <div className="ss-bar">

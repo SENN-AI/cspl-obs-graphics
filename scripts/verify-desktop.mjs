@@ -171,8 +171,52 @@ async function pasteSchedule(a) {
   const { w, monitor, call, ack, openOutput, log } = a
   assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
   await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
-  await snapshot(a.app, w, 'start')
   const button = (name) => w.getByRole('button', { name, exact: true })
+  await snapshot(a.app, w, 'start')
+  await button('导入赛程').click()
+  const schedule = w.getByRole('dialog', { name: '导入赛程' })
+  const lines = Array.from({ length: 17 }, (_, i) => '18:30 主队' + i + ' vs 客队' + i + ' BO3')
+  await schedule.locator('textarea').fill([...lines, lines[16]].join('\n'))
+  await schedule.getByText('查看待确认').click()
+  assert.equal(await schedule.locator('.ss-diffs li').count(), 2)
+  assert(await schedule.getByRole('button', { name: '合并 16 场' }).isDisabled())
+  await schedule.locator('select').first().selectOption('new')
+  await schedule.locator('select').last().selectOption('skip')
+  assert(await schedule.getByRole('button', { name: '合并 17 场' }).isEnabled())
+  await schedule.getByRole('button', { name: '上一页' }).click()
+  assert.equal(await schedule.locator('.ss-diffs li').count(), 8)
+  const closing = await schedule.evaluateHandle((dialog) => {
+    const panel = dialog.querySelector('.dialog')
+    const initial = panel.getBoundingClientRect().width
+    const result = {}
+    const observe = new MutationObserver(() => {
+      if (dialog.open) return
+      observe.disconnect()
+      result.inert = dialog.inert
+      result.delta = Math.abs(initial - panel.getBoundingClientRect().width)
+    })
+    observe.observe(dialog, { attributes: true, attributeFilter: ['open'] })
+    return result
+  })
+  await w.keyboard.press('Escape')
+  await schedule.waitFor({ state: 'hidden' })
+  const exit = await closing.jsonValue()
+  await closing.dispose()
+  assert(exit.inert && exit.delta < 1, '关闭时应立即归还焦点并保持弹窗宽度')
+  assert(await button('导入赛程').evaluate((el) => document.activeElement === el))
+  assert.equal((await call('studio')).studio.book.events[0].matches.length, 0)
+  await log('schedule-review', { crossPage: true, cancelled: true })
+  await button('素材库').click()
+  await button('添加战队').click()
+  const name = w.locator('.editor input').first()
+  await name.fill('未保存的战队')
+  await button('直播台').click()
+  await w.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
+  assert.equal(await name.inputValue(), '未保存的战队')
+  await button('地图').click()
+  await w.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click()
+  assert.equal((await call('studio')).studio.library.teams.length, 0)
+  await button('直播台').click()
   const decision = w.getByRole('alertdialog')
   const importSchedule = async () => {
     await button('导入赛程').click()

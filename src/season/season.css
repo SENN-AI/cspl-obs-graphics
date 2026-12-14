@@ -47,7 +47,6 @@
   cursor: pointer;
   background: var(--field, #1a1a1a);
   font-weight: 550;
-  transition: color .12s, background-color .12s, border-color .12s;
 }
 .ss-panel button.ss-subtle { background: transparent; color: var(--ss-dim); border-color: transparent; }
 .ss-panel button.ss-primary { background: var(--ss-text); color: var(--ss-bg); font-weight: 700; border-color: transparent; }
@@ -150,7 +149,8 @@
   .ss-editor .ss-fields { gap: 9px; }
 }
 .ss-empty { display: grid; gap: 12px; padding: 42px 12px; justify-items: center; color: var(--ss-dim); }
-.ss-diffs { padding: 0; list-style: none; }
+.ss-split textarea { contain: layout paint; }
+.ss-diffs { contain: layout style; padding: 0; list-style: none; }
 .ss-diffs li { border-top: 1px solid var(--ss-line); padding: 10px 0; }
 @container season (max-width: 840px) {
   .ss-split { grid-template-columns: minmax(0, 1fr); }

@@ -30,13 +30,14 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
   const mapItems = library.maps.filter(map => mapIds.includes(map.id));
   const teams = library.teams.filter((item: { name: string; aliases?: string[] }) =>
     [item.name, ...item.aliases ?? []].some(s => keyOf(s).includes(keyOf(query))));
-  const required = new Set(initial.matches.flatMap(m => [m.teamA.libraryId, m.teamB.libraryId]));
+  const matches = action === 'settings' ? event.matches : initial.matches;
+  const required = new Set(matches.flatMap(m => [m.teamA.libraryId, m.teamB.libraryId]));
   const stale = action === 'settings' && ['name', 'season', 'defaultStage', 'defaultMode', 'teamIds', 'mapIds']
     .some(k => JSON.stringify(initial[k]) !== JSON.stringify(event[k]));
   const invalid = stale ? '配置已在别处变更，请返回重新打开'
     : !name.trim() ? '请填写赛事名称'
     : !validPool(settings, library) || new Set(mapItems.map(m => keyOf(m.name))).size !== 7 ? '请选择七张名称不同的地图' : '';
-  const incompatible = initial.matches.filter(m => m.bp && bpProblem(m, settings, library)).length;
+  const incompatible = matches.filter(m => m.bp && bpProblem(m, settings, library)).length;
   function save() {
     if (invalid) return;
     accept({
@@ -45,7 +46,7 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
     });
   }
 
-  return <section className="ss-surface ss-stack">
+  return <section className="ss-surface ss-stack" data-unsaved={JSON.stringify(settings) !== JSON.stringify(initial)}>
     <div className="ss-bar"><h3>{labels[action]}</h3>
       {action === 'copy' && <small>沿用赛事配置，新赛季不带入场次和 BP。</small>}
       <button className="ss-end" onClick={cancel}>返回</button>

@@ -152,7 +152,7 @@ function Rows({ panel, kind, query }: { panel: MediaPanelProps; kind: Channel; q
     const live = status?.channels[kind]?.id === item.id;
     const blocked = kind === 'holding' && config.holdingSource !== 'music';
     const excluded = item.visible === false;
-    return <li key={item.id} className="cspl-media-row" aria-current={live}
+    return <li key={item.id} className="cspl-media-row" data-dragging={dragging === item.id} aria-current={live}
       onDragOver={event => { if (dragging) event.preventDefault(); }}
       onDrop={event => {
         event.preventDefault();
@@ -206,7 +206,7 @@ export function MediaPanel(panel: MediaPanelProps) {
         onClick={() => { setKind(key); setQuery(''); }}>{names[key]} <span>{tracks(config, key).length}</span></button>)}
     </div>
     <PlaylistSettings panel={panel} kind={kind} />
-    <FilePicker panel={panel} kind={kind} />
+    <FilePicker key={kind} panel={panel} kind={kind} />
     <div className="cspl-media-line">
       <input className="cspl-media-search" type="search" aria-label="搜索素材" placeholder="搜索名称或分组"
         value={query} onChange={event => setQuery(event.currentTarget.value)} />

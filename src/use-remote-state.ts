@@ -26,10 +26,13 @@ export function useRemoteState() {
   useEffect(() => {
     let disposed = false;
     let generation = 0;
+    let loading = false;
     const query = new URLSearchParams(location.search);
     const output = location.pathname.startsWith('/render') && query.get('capture') !== '1' && query.get('mode') !== 'draft';
     const socket = io({ transports: ['websocket'], auth: { role: output ? 'output' : 'control' } });
     const load = async () => {
+      if (loading || !socket.connected) return;
+      loading = true;
       const request = ++generation;
       setConnected(false);
       try {
@@ -53,12 +56,14 @@ export function useRemoteState() {
         setConnected(true);
       } catch (error) {
         if (!disposed && request === generation) setLoadError(error instanceof Error ? error.message : '读取失败，请重试。');
+      } finally {
+        if (request === generation) loading = false;
       }
     };
     retryRef.current = () => { if (socket.connected) void load(); else socket.connect(); };
     socket.on('connect', () => { setServiceConnected(true); void load(); });
     socket.on('connect_error', () => { setServiceConnected(false); setConnected(false); setLoadError('无法连接本地服务，请运行 npm start，确认端口未被占用后重试。'); });
-    socket.on('disconnect', () => { generation += 1; setServiceConnected(false); setConnected(false); });
+    socket.on('disconnect', () => { generation += 1; loading = false; setConflict(null); setServiceConnected(false); setConnected(false); });
     socket.on('state:runtime', setRuntime);
     socket.on('state:live', (live) => setState((old) => old ? { ...old, live } : old));
     socket.on('state:holding-countdown', (holdingCountdown) => setState((old) => old ? { ...old, holdingCountdown } : old));
@@ -71,8 +76,11 @@ export function useRemoteState() {
     markDraftDirty: () => { dirty.current = true; },
     acknowledgeDraft: (snapshot: GraphicDraft) => { if (current.current && savedDraftFingerprint(current.current.draft) === savedDraftFingerprint(snapshot)) dirty.current = false; },
     resolveConflict: (useLocal: boolean) => {
-      if (!conflict) return;
-      if (!useLocal) { dirty.current = false; setState(conflict); }
+      if (!conflict || !serviceConnected) return;
+      if (!useLocal) {
+        dirty.current = false;
+        setState(old => old && { ...old, draft: conflict.draft });
+      }
       setConflict(null); setConnected(true);
     },
   };

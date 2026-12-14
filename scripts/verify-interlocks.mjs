@@ -41,6 +41,12 @@ export async function interlocks(a, library, page) {
   await action('restore', { expected: m.previous })
   assert(!(await monitor()).live.visible)
   assert((await monitor()).live.revision > m.live.revision)
+  const hidden = (await monitor()).live
+  for (const key of ['show', 'replay', 'matchup']) {
+    const staleRequest = await raw('action', { action: key, payload: { liveRevision: m.live.revision } })
+    assert.equal(staleRequest.status, 409)
+    assert.deepEqual((await monitor()).live, hidden)
+  }
   await action('break', { hidden: true })
   await action('show')
   await until(async () => (await monitor()).media?.inBreak, '显示已同步中场')

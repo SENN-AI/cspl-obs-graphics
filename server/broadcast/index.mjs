@@ -6,6 +6,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
   let closed = false;
   let active;
   let recovery;
+  let recoveryId = 0;
   let last;
   const state = { connected: false, busy: '', obsError: '', canRetry: false, canLocal: false };
   const obs = createObs(getConfig, getPassword, publish);
@@ -64,6 +65,8 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     }
 
     const resume = action === 'retry' || action === 'local-only';
+    if (resume && payload.recoveryId !== undefined && payload.recoveryId !== recoveryId)
+      throw new Error('动作回执已变化，请重新核对失败步骤');
     const job = resume ? recovery : plan(action, payload, config);
     if (!job) throw new Error('没有待恢复的动作');
     const indices = selectSteps(job, action);
@@ -82,8 +85,11 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
       if (!signal.aborted) {
         const canRetry = selectSteps(job, 'retry').length > 0;
         const canLocal = selectSteps(job, 'local-only').length > 0;
-        if (canRetry || canLocal) recovery = job;
-        publish({ canRetry, canLocal });
+        if (canRetry || canLocal) {
+          recovery = job;
+          recoveryId++;
+        }
+        publish({ canRetry, canLocal, recoveryId });
       }
     }
   }

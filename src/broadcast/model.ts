@@ -59,6 +59,7 @@ export type BroadcastStatus = {
   source?: Inspection;
   canRetry: boolean;
   canLocal: boolean;
+  recoveryId?: number;
   receipt?: {
     action: string;
     label: string;

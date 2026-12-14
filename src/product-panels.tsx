@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { GraphicState } from './shared/state.js';
 import type { RuntimeStatus } from './use-remote-state.js';
@@ -6,9 +6,10 @@ import { validateDraftForTemplate } from './shared/draft-validation.mjs';
 
 export type ProductView = 'prepare' | 'templates' | 'library' | 'help';
 export function ProductDialog({ title, children, onClose, onHide, hidden, dismissible = true }: { title: string; children: ReactNode; onClose: () => void; onHide?: () => void; hidden?: boolean; dismissible?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const modal = ref.current!;
+    modal.showModal();
     ref.current?.querySelector<HTMLElement>('button:not([data-emergency]), input, a')?.focus();
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && dismissible) { event.preventDefault(); onClose(); }
@@ -19,9 +20,9 @@ export function ProductDialog({ title, children, onClose, onHide, hidden, dismis
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     };
     document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('keydown', key); previous?.focus(); };
+    return () => { document.removeEventListener('keydown', key); modal.close(); };
   }, []);
-  return <div className="dialog-backdrop"><div className="product-dialog" role="dialog" aria-modal="true" aria-label={title} ref={ref}><div className="dialog-heading"><h2>{title}</h2>{dismissible && <button className="quiet-button dialog-close" aria-label="关闭对话框" onClick={onClose}>×</button>}</div>{children}{onHide && <div className="dialog-safety"><span>需要立即下屏？</span><button data-emergency className="dialog-emergency" onClick={onHide}>{hidden ? '画面已隐藏' : '隐藏画面'}</button></div>}</div></div>;
+  return <dialog className="dialog-backdrop" aria-label={title} ref={ref} onCancel={event => { event.preventDefault(); if (dismissible) onClose(); }}><div className="product-dialog"><div className="dialog-heading"><h2>{title}</h2>{dismissible && <button className="quiet-button dialog-close" aria-label="关闭对话框" onClick={onClose}>×</button>}</div>{children}{onHide && <div className="dialog-safety"><span>需要立即下屏？</span><button data-emergency className="dialog-emergency" onClick={onHide}>{hidden ? '画面已隐藏' : '隐藏画面'}</button></div>}</div></dialog>;
 }
 
 export function PreparationPanel({ state, connected, outputUrl, navigate, saveGuide, addTeam, children, initialStep, prepareMatch }: {

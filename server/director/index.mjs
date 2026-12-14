@@ -249,7 +249,8 @@ export function installDirector(ctx) {
     const payload = remote ? {} : { ...req.body.payload }
     if (
       !bypass.has(action) &&
-      ((payload.epoch !== undefined && payload.epoch !== epoch) ||
+      ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
+        (payload.epoch !== undefined && payload.epoch !== epoch) ||
         (payload.revision !== undefined && payload.revision !== get().studioRevision))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
@@ -295,6 +296,7 @@ export function installDirector(ctx) {
             .status(409)
             .json({
               warnings: [...new Set(warn.flatMap((c) => c.warnings))],
+              liveRevision: get().live.revision,
               approved: checks.map((c) => c.proof),
               error: '请确认上屏素材',
             })

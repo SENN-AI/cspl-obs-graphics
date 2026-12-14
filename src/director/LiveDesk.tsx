@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { activeEvent, chooseCurrent, nextMatchId, schedulePage } from '../season/model'
 import { identity } from '../season/match-editor'
+import { useHoldingSeconds } from '../shared/use-holding-seconds'
 import { getHoldingRemainingSeconds } from '../shared/state'
 import { isDraftSynced } from '../shared/control-workflow'
 import { PreviewFrame } from '../main'
@@ -41,16 +42,9 @@ const pinIcons: Record<string, LucideIcon> = {
   break: Timer,
 }
 function ClockValue({ s, c, dial }: Props & { dial?: boolean }) {
-  const [, tick] = useState(0)
   const clock = c.monitor?.clock ?? s.clock
-  const left = getHoldingRemainingSeconds(clock)
+  const left = useHoldingSeconds(clock)
   const running = clock.status === 'running'
-  useEffect(() => {
-    if (running) {
-      const t = setInterval(() => tick((n) => n + 1), 500)
-      return () => clearInterval(t)
-    }
-  }, [running])
   const value =
     clock.status === 'complete'
       ? '已归零'
@@ -62,7 +56,15 @@ function ClockValue({ s, c, dial }: Props & { dial?: boolean }) {
   return (
     <span className="clock-readout" style={{ '--remaining': fraction + 'turn' } as CSSProperties}>
       <span>{running ? '中场剩余' : clock.status === 'paused' ? '计时暂停' : '中场计时'}</span>
-      <strong>{value}</strong>
+      <strong>
+        {value.includes(':') ? (
+          <>
+            {value.split(':')[0]}:<span key={left}>{value.slice(-2)}</span>
+          </>
+        ) : (
+          value
+        )}
+      </strong>
       <i aria-hidden="true" />
     </span>
   )
@@ -75,6 +77,8 @@ export function TimeControls({ s, c }: Props) {
   const running = clock.status === 'running'
   const nextId = nextMatchId(s.studio.book)
   const next = activeEvent(s.studio.book).matches.find((m) => m.id === nextId)
+  const startAt = next?.date && next.time ? +new Date(next.date + 'T' + next.time) : 0
+  const untilNext = startAt - Date.now()
   async function setClock(action: string, seconds?: number) {
     try {
       await api('clock', { action, seconds })
@@ -84,8 +88,7 @@ export function TimeControls({ s, c }: Props) {
     }
   }
   function until() {
-    if (!next?.date || !next.time) return c.notify('下一场尚未填写完整日期和时间')
-    const seconds = Math.ceil((+new Date(next.date + 'T' + next.time) - Date.now()) / 1000)
+    const seconds = Math.ceil((startAt - Date.now()) / 1000)
     if (!(seconds > 0)) return c.notify('下一场时间已过，请检查赛程')
     void setClock('start', seconds)
   }
@@ -138,7 +141,7 @@ export function TimeControls({ s, c }: Props) {
         </button>
       </div>
       <div className="inline">
-        <button onClick={until}>到下一场</button>
+        {untilNext > 0 && untilNext <= 604800000 && <button onClick={until}>到下一场 · {next?.time}</button>}
         <button onClick={() => setClock('infinite')}>不限时</button>
       </div>
     </section>
@@ -166,7 +169,8 @@ export function Cues({ c }: Pick<Props, 'c'>) {
       </button>
       <button
         aria-label={muted ? '取消静音' : '全部静音'}
-        title="全部静音"
+        title={muted ? '取消静音' : '全部静音'}
+        aria-pressed={!!muted}
         onClick={() => c.act(muted ? 'unmute' : 'mute')}
       >
         {muted ? <VolumeX /> : <Volume2 />}
@@ -199,12 +203,14 @@ export function OutputLine({ s, c }: Props) {
   const arrived = ack && ack.signal === m?.signal && Date.now() - ack.at < 5000
   return (
     <div className="air-info">
-      <span className={air.visible ? 'lit' : ''}>
+      <span key={String(air.visible) + c.online} className={air.visible && c.online ? 'lit' : ''}>
         <Radio />
         {!c.online ? '最后状态' : air.visible ? '输出显示中' : '输出已隐藏'}
       </span>
       {air.revision > 0 && <b>{captions[air.card || air.template]}</b>}
-      {!!m?.connected && <small>{arrived ? '输出已确认' : '等待回执'}</small>}
+      {c.online && !!m?.connected && (
+        <small>{ack?.error ? '输出异常' : arrived ? '输出已确认' : '等待回执'}</small>
+      )}
     </div>
   )
 }
@@ -222,6 +228,7 @@ export function LiveDesk({
 }) {
   const [selected, select] = useState('matchup')
   const [tool, setTool] = useState('现场')
+  const [exporting, setExporting] = useState('')
   const [compare, toggle] = useState(false)
   const [visible, setVisible] = useState(!document.hidden)
   useEffect(() => {
@@ -273,7 +280,8 @@ export function LiveDesk({
   const playing = audio && Object.values(audio.channels).find((v) => v?.state === 'playing')
   const sync = isDraftSynced(draft, onair)
   const outputMatches =
-    onair.visible && (selected === outputScene ? sync : isDraftSynced(scene(studio, s.draft, outputScene), onair))
+    onair.visible &&
+    (selected === outputScene ? sync : isDraftSynced(scene(studio, s.draft, outputScene), onair))
   const previewLabels: Record<string, string> = {
     today: '赛程',
     matchup: '对阵',
@@ -302,12 +310,7 @@ export function LiveDesk({
             </div>
             <div className="first-source">
               <span>{c.monitor?.connected ? '输出已接入' : 'OBS 浏览器来源'}</span>
-              <button
-                onClick={async () => {
-                  await navigator.clipboard.writeText(c.monitor?.outputUrl ?? '')
-                  c.notify('已复制 OBS 来源地址')
-                }}
-              >
+              <button disabled={!c.monitor?.outputUrl} onClick={c.copyOutput}>
                 复制地址
               </button>
               <code>{c.monitor?.outputUrl}</code>
@@ -316,7 +319,7 @@ export function LiveDesk({
         ) : (
           <>
             <header className="match-strip">
-              <div className="match-identity">
+              <div className="match-identity" key={active?.id}>
                 <h1 title={active && [active.teamA.name || '待定', active.teamB.name || '待定'].join(' VS ')}>
                   {active ? (
                     <>
@@ -379,7 +382,11 @@ export function LiveDesk({
                       </span>
                       <Icon />
                       {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
-                      <span className="pin-status" aria-hidden="true">
+                      <span
+                        className="pin-status"
+                        key={live ? 'live' : preview ? 'preview' : 'idle'}
+                        aria-hidden="true"
+                      >
                         {live ? '播出中' : preview ? '预览中' : ''}
                         {live ? <Radio /> : <ChevronRight />}
                       </span>
@@ -479,7 +486,7 @@ export function LiveDesk({
             {prereq ? (
               <div className="no-bp">本场还没有 BP，请先导入</div>
             ) : (
-              visible && <PreviewFrame data={draft} />
+              visible && <PreviewFrame data={{ ...draft, holdingCountdown: clock }} />
             )}
           </div>
           {comparing && (
@@ -499,9 +506,11 @@ export function LiveDesk({
                 <button
                   key={mode}
                   className={mode === 'draft' ? 'export-draft' : undefined}
-                  disabled={mode === 'draft' && prereq}
+                  disabled={!!exporting || (mode === 'draft' && prereq)}
+                  aria-busy={exporting === mode}
                   onClick={async () => {
                     try {
+                      setExporting(mode)
                       await c.flush()
                       const result = await desktop.command(
                         'export',
@@ -510,17 +519,26 @@ export function LiveDesk({
                       c.notify('已导出 ' + result)
                     } catch (e) {
                       c.notify(String(e))
+                    } finally {
+                      setExporting('')
                     }
                   }}
                 >
                   <Download />
-                  导出{mode === 'draft' ? '预览' : '播出'} PNG
+                  {exporting === mode ? '正在导出…' : mode === 'draft' ? '导出预览 PNG' : '导出播出 PNG'}
                 </button>
               ))}
               <button
                 aria-label="打开导出目录"
                 title="打开导出目录"
-                onClick={() => desktop.command('exports')}
+                onClick={async () => {
+                  try {
+                    const error = await desktop.command('exports')
+                    if (error) c.notify('未能打开导出目录，请先导出一张 PNG')
+                  } catch {
+                    c.notify('无法打开导出目录，请检查本机资料目录')
+                  }
+                }}
               >
                 <FolderOpen />
               </button>
@@ -531,10 +549,12 @@ export function LiveDesk({
                 同步并隐藏
               </button>
               {onair.revision > 0 && !onair.visible && (
-                <button onClick={() => c.act('show')}>显示已同步画面</button>
+                <button onClick={() => c.act('show', { liveRevision: onair.revision })}>
+                  显示已同步画面
+                </button>
               )}
               {onair.template === 'bp' && onair.revision > 0 && (
-                <button onClick={() => c.act('replay')}>重播 BP</button>
+                <button onClick={() => c.act('replay', { liveRevision: onair.revision })}>重播 BP</button>
               )}
               {c.monitor?.previous != null && (
                 <button
@@ -547,7 +567,7 @@ export function LiveDesk({
                         action: '确认恢复',
                       })
                     )
-                      c.act('restore', { expected })
+                      c.act('restore', { expected, liveRevision: onair.revision })
                   }}
                 >
                   <RotateCcw />
@@ -578,9 +598,14 @@ export function Mini({ s, c }: Props) {
           {item?.teamA.name || 'SENN'}　{item ? 'vs' : 'Studio'}　{item?.teamB.name}
         </b>
         <button
-          onClick={() => {
-            void desktop.command('pin', !pin)
-            setPin(!pin)
+          aria-pressed={pin}
+          onClick={async () => {
+            try {
+              await desktop.command('pin', !pin)
+              setPin(!pin)
+            } catch {
+              c.notify('置顶未更改，请重试')
+            }
           }}
         >
           {pin ? '已置顶' : '置顶'}

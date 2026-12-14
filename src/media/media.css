@@ -145,3 +145,6 @@
   .cspl-media .cspl-media-field { flex: 1 1 100%; }
   .cspl-media-strips { grid-template-columns: minmax(0, 1fr); }
 }
+
+.cspl-media-row[data-dragging=true] { opacity: .58; }
+.cspl-media-progress span, .cspl-media-level output { font-variant-numeric: tabular-nums; }

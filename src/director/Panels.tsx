@@ -20,29 +20,41 @@ function ImageField({
   onChange: (url: string) => void
   c: Control
 }) {
+  const [busy, setBusy] = useState(false)
   const current = useRef<typeof onChange | null>(onChange)
+  const latestValue = useRef(value)
   useLayoutEffect(() => {
+    latestValue.current = value
     current.current = onChange
     return () => {
       current.current = null
     }
-  }, [onChange])
+  }, [onChange, value])
   return (
     <label className="asset-pick">
       {value ? <img alt="" src={value} /> : <Upload />}
-      {label}
+      {busy ? '正在上传' + label + '…' : label}
       <input
+        disabled={busy}
         type="file"
         accept="image/jpeg,image/png,image/webp"
         onChange={async (e) => {
           const file = e.target.files?.[0]
-          if (file)
-            try {
-              const url = await upload(file)
-              current.current?.(url)
-            } catch (error) {
-              c.notify(String(error))
+          if (!file) return
+          e.currentTarget.value = ''
+          setBusy(true)
+          try {
+            const url = await upload(file)
+            if (!current.current || value !== latestValue.current) {
+              c.notify(label + '已上传，但目标已变更，未替换图片')
+              return
             }
+            current.current(url)
+          } catch (error) {
+            c.notify(String(error))
+          } finally {
+            setBusy(false)
+          }
         }}
       />
     </label>
@@ -58,12 +70,23 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
   const [type, choose] = useState<'teams' | 'maps' | 'tracks'>('teams')
   const [q, filter] = useState('')
   const [draft, edit] = useState<Asset>()
+  const [creating, setCreating] = useState(false)
   const opened = useRef<Asset | undefined>(undefined)
+  const unsaved = !!draft && JSON.stringify(draft) !== JSON.stringify(opened.current)
   const { studio } = s
   const list: Asset[] = type === 'tracks' ? [] : studio.library[type]
+  const query = q.trim().toLocaleLowerCase()
+  const matches = list.filter((item) =>
+    [item.name, ...(item.aliases ?? []), item.shortName, item.displayName].some((v) =>
+      v?.toLocaleLowerCase().includes(query),
+    ),
+  )
   const save = async (item: Asset, remove = false) => {
+    if (remove && draft) return c.notify('请先保存或取消正在编辑的资料')
+    if (document.querySelector('.editor input[type=file]:disabled'))
+      return c.notify('图片仍在上传，完成后再保存')
     const original = opened.current
-    if (!remove && original?.id === item.id) {
+    if (!remove && !creating && original?.id === item.id) {
       const latest = list.find((t) => t.id === item.id)
       if (!latest) return c.notify('这项资料已被移除，请重新选择')
       try {
@@ -94,6 +117,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
     if (!remove) next.push({ ...item, name })
     c.change({ ...studio, library: { ...studio.library, [type]: next } })
     edit(undefined)
+    c.notify(remove ? '已移出资料库，可撤销' : '已更新资料库草稿')
   }
   return (
     <section className="subpage">
@@ -101,8 +125,10 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
         {(['teams', 'maps', 'tracks'] as const).map((t, i) => (
           <button
             key={t}
+            aria-pressed={type === t}
             className={type === t ? 'selected' : ''}
-            onClick={() => {
+            onClick={async () => {
+              if (type === t || !(await c.leaveEditor())) return
               choose(t)
               edit(undefined)
               filter('')
@@ -113,16 +139,26 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
         ))}
         {type !== 'tracks' && (
           <>
-            <input value={q} onChange={(e) => filter(e.target.value)} placeholder="搜索名称或别名" />
+            <input
+              type="search"
+              aria-label="搜索名称或别名"
+              value={q}
+              onChange={(e) => filter(e.target.value)}
+              placeholder="搜索名称或别名"
+            />
             <button
               className="primary"
-              onClick={() =>
-                edit({
+              onClick={async () => {
+                if (!(await c.leaveEditor())) return
+                const fresh = {
                   id: crypto.randomUUID(),
                   name: '',
                   ...(type === 'teams' ? { logo: '' } : { image: '' }),
-                })
-              }
+                }
+                setCreating(true)
+                opened.current = fresh
+                edit(fresh)
+              }}
             >
               添加{type === 'teams' ? '战队' : '地图'}
             </button>
@@ -134,10 +170,14 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
       ) : (
         <>
           {draft && (
-            <div key={draft.id} className="fields editor">
+            <div key={draft.id} className="fields editor" data-unsaved={unsaved}>
               <label>
                 名称
-                <input value={draft.name} onChange={(e) => edit({ ...draft, name: e.target.value })} />
+                <input
+                  autoFocus
+                  value={draft.name}
+                  onChange={(e) => edit({ ...draft, name: e.target.value })}
+                />
               </label>
               <label>
                 别名（逗号分隔）
@@ -190,32 +230,42 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
             </div>
           )}
           <div className="asset-list">
-            {list
-              .filter((t) =>
-                [t.name, ...(t.aliases ?? [])].some((v) => v.toLowerCase().includes(q.toLowerCase())),
+            {matches.map((item) => {
+              const src = 'logo' in item ? item.logo : item.image
+              return (
+                <div key={item.id}>
+                  <button
+                    onClick={async () => {
+                      if (draft?.id === item.id || !(await c.leaveEditor())) return
+                      setCreating(false)
+                      opened.current = item
+                      edit(item)
+                    }}
+                  >
+                    {src ? <img src={src} loading="lazy" alt="" /> : <Upload />}
+                    <b>{item.name}</b>
+                    <small>{item.aliases?.join(' / ')}</small>
+                  </button>
+                  <button aria-label={'移出' + item.name} onClick={() => save(item, true)}>
+                    <Trash2 />
+                  </button>
+                </div>
               )
-              .map((item) => {
-                const src = 'logo' in item ? item.logo : item.image
-                return (
-                  <div key={item.id}>
-                    <button
-                      onClick={() => {
-                        opened.current = item
-                        edit(item)
-                      }}
-                    >
-                      {src ? <img src={src} loading="lazy" alt="" /> : <Upload />}
-                      <b>{item.name}</b>
-                      <small>{item.aliases?.join(' / ')}</small>
-                    </button>
-                    <button aria-label={'移出' + item.name} onClick={() => save(item, true)}>
-                      <Trash2 />
-                    </button>
-                  </div>
-                )
-              })}
+            })}
           </div>
-          {!list.length && <p>还没有战队。可先粘贴赛程，未入库队伍也能参赛。</p>}
+          {!list.length && (
+            <p>
+              {type === 'teams'
+                ? '还没有战队。可先粘贴赛程，未入库队伍也能参赛。'
+                : '还没有地图。先添加地图，再到赛事设置中选择七图池。'}
+            </p>
+          )}
+          {!!list.length && !matches.length && (
+            <p role="status">
+              没有匹配的{type === 'teams' ? '战队' : '地图'}。
+              <button onClick={() => filter('')}>清除搜索</button>
+            </p>
+          )}
         </>
       )}
     </section>
@@ -249,16 +299,29 @@ export function BrandPanel({ s, c, patch }: Props) {
       <h2>赛事包装</h2>
       <div className="inline">
         <button
+          aria-pressed={!brand.custom}
           className={!brand.custom ? 'selected' : ''}
-          onClick={() =>
+          onClick={async () => {
+            if (!brand.custom) return
+            if (
+              (brand.background || brand.logo || brand.accent !== '#ff5a00') &&
+              !(await c.confirmEdit({
+                title: '切回 CSPL S15 包装？',
+                message: '草稿会移除自定义标识、背景和主题色。已上传文件保留，播出不变，可撤销。',
+                action: '切回 CSPL S15',
+              }))
+            )
+              return
             patch({ brand: { ...brand, custom: false, accent: '#ff5a00', background: '', logo: '' } })
-          }
+          }}
         >
           CSPL S15
         </button>
         <button
+          aria-pressed={brand.custom}
           className={brand.custom ? 'selected' : ''}
           onClick={() => {
+            if (brand.custom) return
             patch({
               brand: { ...brand, custom: true },
               holding: {

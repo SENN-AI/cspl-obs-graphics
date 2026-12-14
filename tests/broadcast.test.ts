@@ -185,6 +185,24 @@ describe('本机导播动作', () => {
     expect(d.status().canLocal).toBe(false);
   });
 
+  it('替换失败回执后，旧窗口不得重试新回执或补跑剩余步骤', async () => {
+    const d = desk();
+    const id = d.set([localStep('pause'), localStep('show')]);
+    await expect(d.run(id)).rejects.toThrow('第 1 步');
+    const recoveryId = d.status().recoveryId;
+    expect(recoveryId).toBeDefined();
+    await expect(d.run(id)).rejects.toThrow('第 1 步');
+    const latest = d.status().recoveryId;
+    expect(latest).not.toBe(recoveryId);
+    d.localState.hasMusic = true;
+    for (const action of ['retry', 'local-only']) {
+      await expect(d.run(action, { recoveryId })).rejects.toThrow('回执已变化');
+    }
+    expect(d.actions()).toEqual([]);
+    await d.run('retry', { recoveryId: latest });
+    expect(d.actions()).toEqual(['pause']);
+  });
+
   it('急停忽略覆盖并立即取消延时，关闭后也不会补跑', async () => {
     const d = desk();
     const id = d.set([localStep('show'), localStep('hide', 100)]);

@@ -1,0 +1,84 @@
+:root {
+  --motion-press: 75ms;
+  --motion-quick: 120ms;
+  --motion-panel: 180ms;
+  --motion-out: cubic-bezier(.22, 1, .36, 1);
+  --motion-in: cubic-bezier(.4, 0, 1, 1);
+  --motion-feedback: var(--motion-quick) var(--motion-out);
+}
+
+:is(.director, .product-console, .waiting) button,
+.product-console .file-button {
+  transition: background-color var(--motion-feedback), border-color var(--motion-feedback),
+    color var(--motion-feedback), opacity var(--motion-feedback), scale var(--motion-feedback);
+  touch-action: manipulation;
+}
+:is(.director, .product-console) :is(input:not([type=range]), textarea, select, summary),
+.director :is(.status-dot, .save-label, .ss-tab, .cspl-media-row),
+.director .top nav button::before {
+  transition: border-color var(--motion-feedback), background-color var(--motion-feedback),
+    color var(--motion-feedback), opacity var(--motion-feedback);
+}
+:is(.director, .product-console, .waiting) button:not(:disabled):active {
+  opacity: .81;
+  transition-duration: var(--motion-press);
+}
+.director .save-label[data-saving=true] { color: var(--accent); }
+.director button[aria-busy=true] { cursor: progress; }
+
+@keyframes settle {
+  from { opacity: .64; translate: 0 4px; }
+}
+@keyframes clarify {
+  from { opacity: .72; }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}
+@keyframes tick {
+  from { opacity: .68; translate: 0 -2px; }
+}
+
+.director :is(.canvas:not(:has(.live-grid)), .desk-content:not([hidden]), .ss-editor, .editor, .ss-split),
+.product-console :is(.product-page, .editor-subpanel, .product-dialog) {
+  animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle);
+}
+.director :is(.live-grid, .match-identity, .pin-status, .air-info span, .issue, .ss-diffs, .cspl-media-message,
+  .cspl-media-strip .cspl-media-live, .bcast-result > span:first-child, [role=alert],
+  .cue-buttons svg, .asset-pick img, .no-bp, .screen .graphic, .settings h3, .notification),
+.director details[open] > :not(summary),
+.product-console :is(.dialog-backdrop, .connection-banner, .preparation-layout .setup-card:not([hidden]), [role=alert]) {
+  animation: clarify var(--motion-feedback);
+}
+.director .inline-message { animation: appear var(--motion-feedback); }
+.director .clock-readout strong span { display: inline-block; animation: var(--motion-quick) var(--motion-out) var(--clock-entry, tick); }
+.director .clock-readout i::after { transition: transform var(--motion-feedback); }
+.director .cspl-media-row[data-dragging=true] { transition: none; }
+
+body:has(dialog[open]) { overflow: hidden; }
+.director .shade {
+  opacity: 0;
+  transition: opacity var(--motion-quick) var(--motion-in),
+    overlay var(--motion-quick) allow-discrete, display var(--motion-quick) allow-discrete;
+}
+.director .shade[open] { opacity: 1; transition: opacity var(--motion-panel) var(--motion-out); }
+.director .shade:not([open]), .director .shade:not([open])::backdrop { pointer-events: none; }
+.director .shade::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-quick) var(--motion-in),
+    overlay var(--motion-quick) allow-discrete, display var(--motion-quick) allow-discrete;
+}
+.director .shade[open]::backdrop { opacity: 1; transition: opacity var(--motion-panel) var(--motion-out); }
+.director .shade[open] .dialog { animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle); }
+@starting-style {
+  .director .shade[open], .director .shade[open]::backdrop { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.director, .product-console, .waiting) button:not(:disabled,.panic,.dialog-emergency,.clock-shortcut):active {
+    scale: .982;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --panel-entry: clarify; --clock-entry: clarify; --motion-panel: 140ms; }
+  .director .clock-readout i::after { transition: none; }
+}

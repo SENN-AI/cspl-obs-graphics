@@ -15,15 +15,15 @@ function Receipt({ status, execute }: { status: BroadcastStatus | null; execute:
     </div>
     <div aria-live="polite">
       {receipt?.steps.map((step, index) => <div key={index} className="bcast-result">
-        <span className={step.state === 'failed' || step.state === 'running' ? 'bcast-alert' : ''}>{states[step.state]}</span>
+        <span key={step.state} className={step.state === 'failed' || step.state === 'running' ? 'bcast-alert' : ''}>{states[step.state]}</span>
         <span>{index + 1}　{step.label}{step.error && <p className="bcast-alert">{step.error}</p>}</span>
       </div>)}
     </div>
     {(status?.canRetry || status?.canLocal) && <>
       <small>仅恢复此回执中的步骤。重试不会补跑未执行的步骤，执行新动作将替换回执。</small>
       <div className="bcast-row">
-        {status.canRetry && <button type="button" disabled={!!status.busy} onClick={() => void execute('retry')}>仅重试失败步骤</button>}
-        {status.canLocal && <button type="button" disabled={!!status.busy} onClick={() => void execute('local-only')}>仅执行剩余本地步骤</button>}
+        {status.canRetry && <button type="button" disabled={!!status.busy} onClick={() => void execute('retry', { recoveryId: status.recoveryId })}>仅重试失败步骤</button>}
+        {status.canLocal && <button type="button" disabled={!!status.busy} onClick={() => void execute('local-only', { recoveryId: status.recoveryId })}>仅执行剩余本地步骤</button>}
       </div>
     </>}
   </div>;

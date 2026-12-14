@@ -1,7 +1,16 @@
 import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Settings2, PanelsTopLeft, Undo2, AlertTriangle, Tv, CalendarDays, Layers, Images } from 'lucide-react'
+import {
+  Settings2,
+  PanelsTopLeft,
+  Undo2,
+  AlertTriangle,
+  Tv,
+  CalendarDays,
+  Layers,
+  Images,
+} from 'lucide-react'
 import { appearances, type Appearance } from '../shared/desktop'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
@@ -13,7 +22,7 @@ import { api, desktop, useDirector, upload, type Machine } from './control'
 import { addProfiles, matchProfile, scene, type Snapshot, type Profile } from './model'
 import { Mini, LiveDesk, Stop, OutputLine } from './LiveDesk'
 import { Settings } from './Settings'
-import { Decision, StudioDialog } from './Dialogs'
+import { Decision, DialogLayer, StudioDialog } from './Dialogs'
 import { History, Library, BrandPanel } from './Panels'
 import './output.css'
 import './studio.css'
@@ -53,13 +62,20 @@ function App() {
   const tabSession = useRef<TabSession | undefined>(undefined)
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
+  const [infoError, setInfoError] = useState(false)
   const [selection, setSelection] = useState<Appearance>()
   const c = useDirector()
   const reload = () => {
     void desktop
       .command('info')
-      .then((v) => set(v as Machine))
-      .catch((e) => c.notify(String(e)))
+      .then((v) => {
+        set(v as Machine)
+        setInfoError(false)
+      })
+      .catch(() => {
+        setInfoError(true)
+        c.notify('无法读取本机设置，请重新连接')
+      })
   }
   useEffect(() => desktop.onAppearance(setSelection), [])
   useEffect(reload, [])
@@ -73,8 +89,27 @@ function App() {
     return (
       <main className="waiting">
         <h2>SENN Studio</h2>
-        <span>{c.message || '正在读取本机资料…'}</span>
-        <button onClick={() => location.reload()}>重新连接</button>
+        <span role="status">
+          {c.message ||
+            (infoError
+              ? '无法读取本机设置，请重新连接'
+              : c.loading || s
+                ? '正在读取本机资料…'
+                : '暂时读不到本机资料，正在重连…')}
+        </span>
+        {((!c.loading && !s) || infoError) && (
+          <button
+            onClick={() => {
+              reload()
+              void c.refresh()
+            }}
+          >
+            重新连接
+          </button>
+        )}
+        <button className="panic" onClick={stop}>
+          紧急停止
+        </button>
         {decision && <div className="director">{decision}</div>}
       </main>
     )
@@ -125,7 +160,8 @@ function App() {
   const m = c.monitor
   const warning =
     m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
-  const goTo = (v: string) => {
+  const goTo = async (v: string) => {
+    if (page === v || !(await c.leaveEditor())) return
     go(v)
     setImport(undefined)
   }
@@ -165,9 +201,9 @@ function App() {
               ))}
             </div>
             <div className="inline utilities">
-              <button title="开播检查" onClick={() => goTo('设置')}>
+              <button title="开播检查" aria-label="开播检查" onClick={() => goTo('设置')}>
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
-                {!c.online ? '断线' : m?.connected ? '输出已接入' : '连接 OBS'}
+                {!c.online ? '断线' : m?.connected ? '输出已接入' : '接入 OBS'}
               </button>
               <button title="撤销编辑" aria-label="撤销编辑" disabled={!c.undoCount} onClick={c.reverse}>
                 <Undo2 />
@@ -176,7 +212,11 @@ function App() {
                 <PanelsTopLeft />
                 迷你台
               </button>
-              <button aria-label="设置" onClick={() => goTo('设置')}>
+              <button
+                aria-label="设置"
+                aria-current={page === '设置' ? 'page' : undefined}
+                onClick={() => goTo('设置')}
+              >
                 <Settings2 />
               </button>
             </div>
@@ -230,70 +270,94 @@ function App() {
               />
             )}
             {page === '赛事包装' && <BrandPanel key={event.id + current?.id} {...props} />}
-            {page === '素材库' && <Library key={current?.id ?? event.id} {...props} mixer={mixer} />}
+            {page === '素材库' && <Library {...props} mixer={mixer} />}
             {page === '设置' && <Settings {...props} info={info} reload={reload} />}
           </section>
           <footer className="transport">
             <OutputLine {...props} />
             {c.message && (
-              <span className="inline-message" role="status" title={c.message} onClick={() => c.notify('')}>
+              <span
+                key={c.noticeId}
+                className="inline-message"
+                role="status"
+                title={c.message}
+                onClick={() => c.notify('')}
+              >
                 {c.message}
               </span>
             )}
-            <span className="save-label">
+            <span className="save-label" role="status" data-saving={c.saving}>
               {m?.obs.busy ? '正在执行动作　' : ''}
-              {c.error ? '未保存' : c.saving ? '正在保存' : '已保存'}
+              {c.error ? (
+                '未保存'
+              ) : c.saving ? (
+                '正在保存'
+              ) : (
+                <>
+                  <span className="saved">已保存</span>
+                  <span className="unsaved">表单未保存</span>
+                </>
+              )}
             </span>
             <Stop c={c} />
           </footer>
         </>
       )}
       {!c.online && (
-        <aside className="offline">
+        <aside className="offline" role="alert">
           <AlertTriangle />
           服务已断开，请在 OBS 中隐藏来源。正在重连…
+          <button onClick={() => void c.refresh()}>立即重试</button>
         </aside>
       )}
-      {importMode && (
-        <StudioDialog
-          mode="import"
-          title={importMode === 'schedule' ? '导入赛程' : '导入 BP'}
-          cancel={closeImport}
-          stop={stop}
-        >
-          <ImportPanel
-            event={event}
-            library={studio.library}
-            date={
-              current?.date ??
-              new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-            }
-            match={current}
+      <DialogLayer>
+        {importMode && (
+          <StudioDialog
+            mode="import"
+            title={importMode === 'schedule' ? '导入赛程' : '导入 BP'}
             cancel={closeImport}
-            apply={(changed, focus, message) => {
-              let book = updateEvent(studio.book, changed)
-              if (!event.currentId && focus) book = chooseCurrent(book, focus)
-              c.change({ ...studio, book })
-              closeImport()
-              c.notify(message)
-            }}
-          />
-        </StudioDialog>
-      )}
-      {decision}
-      {c.error && (
-        <aside className="conflict">
+            stop={stop}
+          >
+            <ImportPanel
+              event={event}
+              library={studio.library}
+              date={
+                current?.date ??
+                new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+              }
+              match={current}
+              cancel={closeImport}
+              apply={(changed, focus, message) => {
+                let book = updateEvent(studio.book, changed)
+                if (!event.currentId && focus) book = chooseCurrent(book, focus)
+                c.change({ ...studio, book })
+                closeImport()
+                c.notify(message)
+              }}
+            />
+          </StudioDialog>
+        )}
+      </DialogLayer>
+      <DialogLayer>{decision}</DialogLayer>
+      {c.error && c.online && (
+        <aside className="conflict" role="alert" aria-busy={c.resolving}>
           <span>{c.error}</span>
-          <button onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}>
-            {c.conflict ? '保留本窗口的冲突字段' : '重试保存'}
+          <button
+            disabled={c.resolving}
+            onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}
+          >
+            {c.resolving ? '正在处理…' : c.conflict ? '保留本窗口的冲突字段' : '重试保存'}
           </button>
-          <button onClick={() => void c.resolve(false).catch((e) => c.notify(String(e)))}>
+          <button
+            disabled={c.resolving}
+            onClick={() => void c.resolve(false).catch((e) => c.notify(String(e)))}
+          >
             载入最新草稿
           </button>
         </aside>
       )}
       {mini && c.message && (
-        <div className="notification" role="status" onClick={() => c.notify('')}>
+        <div key={c.noticeId} className="notification" role="status" onClick={() => c.notify('')}>
           {c.message}
         </div>
       )}

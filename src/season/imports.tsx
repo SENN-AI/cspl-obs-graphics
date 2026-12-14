@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createBpImportExample } from '../shared/bp-import.js';
 import type { LibraryState } from '../shared/state.js';
 import { direction, eventMaps, modes, ordered, type SeasonEvent, type SeasonMatch } from './model.js';
@@ -48,23 +48,30 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   const [seed] = useState(() => crypto.randomUUID());
   const [fileError, setFileError] = useState('');
   const [reading, setReading] = useState(false);
-  const preview = source.trim() ? previewSchedule(source, fallback, event, library, decisions, seed) : undefined;
+  const [page, setPage] = useState(0);
+  const preview = useMemo(() => source.trim() ? previewSchedule(source, fallback, event, library, decisions, seed) : undefined,
+    [source, fallback, event, library, decisions, seed]);
+  const pageSize = 8;
+  const start = page * pageSize;
+  const rows = preview?.rows ?? [];
+  const unresolved = rows.findIndex(row => row.action === '待确认');
   const additions = preview?.rows.filter(row => row.action === '新增').length ?? 0;
   const updates = preview?.rows.filter(row => row.action === '更新').length ?? 0;
   const pending = preview?.rows.filter(row => row.action === '待确认').length ?? 0;
   const message = `新增 ${additions} 场，更新 ${updates} 场`;
   function load(value: string) {
+    setPage(0);
     setSource(value);
     setDecisions({});
     setFileError('');
   }
   async function read(file: File) {
-    load('');
+    setFileError('');
     setReading(true);
     try {
       load(await file.text());
     } catch {
-      setFileError('文件读取失败，可直接粘贴内容');
+      setFileError('未能读取文件，原输入已保留。请重新选择或粘贴赛程。');
     } finally {
       setReading(false);
     }
@@ -75,7 +82,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
     apply(preview.next, focus?.id, message);
   }
 
-  return <section className="ss-surface ss-stack">
+  return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()}>
     <div className="ss-bar"><h3>导入赛程</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
       <button className="ss-primary" disabled={reading || !preview?.next || !(additions + updates)} onClick={commit}>合并 {additions + updates} 场</button>
@@ -83,7 +90,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
     <div className="ss-split">
       <div className="ss-stack">
         <div className="ss-fields">
-          <label>缺省日期<input type="date" value={fallback} onChange={e => { setFallback(e.target.value); setDecisions({}); }} /></label>
+          <label>未写日期时使用<input type="date" value={fallback} onChange={e => { setFallback(e.target.value); setDecisions({}); }} /></label>
           <label>本地 CSV / JSON<input type="file" accept=".csv,.json,.tsv,.txt" disabled={reading} onChange={e => {
             const file = e.target.files?.[0];
             e.target.value = '';
@@ -95,19 +102,25 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
             placeholder={'12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 待定 BO1'} />
         </label>
         <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
-        <details open><summary>JSON 示例</summary>
+        <details><summary>JSON 示例</summary>
           <pre>{'[{"date":"2026-12-12", "time":"18:30",\n  "teamA":"星火", "teamB":"北辰", "bestOf":"BO3"}]'}</pre>
         </details>
       </div>
       <div className="ss-stack">
-        <h4>差异预览</h4>
+        <h4>合并前核对</h4>
         {fileError && <p className="ss-warning" role="alert">{fileError}</p>}
         {!preview && <small>{reading ? '正在读取…' : '粘贴后自动预检。合并仅更新选中的场次。'}</small>}
         {preview && <>
-          <div role="status">{message} · 待确认 {pending} · 未匹配保留 {preview.untouched}</div>
+          <div role="status">{message}{pending > 0 && ' · 待确认 ' + pending}{preview.untouched > 0 && ' · 其余 ' + preview.untouched + ' 场保留'}</div>
+          {rows.length > pageSize && <div className="ss-bar">
+            <button disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
+            <span>{start + 1}–{Math.min(start + pageSize, rows.length)} / {rows.length}</span>
+            <button disabled={start + pageSize >= rows.length} onClick={() => setPage(page + 1)}>下一页</button>
+            {unresolved >= 0 && <button onClick={() => setPage(Math.floor(unresolved / pageSize))}>查看待确认</button>}
+          </div>}
           {preview.errors.map(error => <p className="ss-warning" role="alert" key={error}>{error}</p>)}
-          <ul className="ss-diffs">
-            {preview.rows.map(row => <DiffRow key={row.line} row={row} change={value => setDecisions({ ...decisions, [row.line]: value })} />)}
+          <ul className="ss-diffs" key={page}>
+            {rows.slice(start, start + pageSize).map(row => <DiffRow key={row.line} row={row} change={value => setDecisions({ ...decisions, [row.line]: value })} />)}
           </ul>
         </>}
       </div>
@@ -135,7 +148,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const example = createBpImportExample(mode, eventMaps(event, library), selected?.teamA.name || 'Team1', selected?.teamB.name || 'Team2');
   function commit() {
     if (!result?.next || !result.target) return;
-    apply(result.next, result.target.id, '已写入 ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
+    apply(result.next, result.target.id, '已写入草稿 · ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
   }
   const conflict = result?.conflict && <label className="ss-check ss-warning">
     <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
@@ -154,7 +167,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
     {result?.target && result.bp && !result.error &&
       <ol>{cardLabels(result.target, result.bp, !!result.reversed).map((label, i) => <li key={i}>{label}</li>)}</ol>}
   </div>;
-  return <section className="ss-surface ss-stack">
+  return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()}>
     <div className="ss-bar">
       <h3>{match ? '按场导入 BP' : '快速导入 BP'}</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
