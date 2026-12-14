@@ -43,7 +43,37 @@ export async function cueDuringSave({ w, call, monitor, action, log }) {
   await log('merged-cue', { savedBoth: true, playingOnOutput: true, liveUnchanged: true })
 }
 
+async function confirmSequence({ call, raw, monitor, action, log }) {
+  const first = await call('studio')
+  const event = first.studio.book.events[0]
+  const steps = ['matchup', 'next', 'hide', 'show'].map((action) => ({ kind: 'local', action, delayMs: 0 }))
+  const id = 'custom:confirm'
+  event.profile.actions.push({ id, label: '换场后恢复', steps })
+  let saved = await call('studio', { revision: first.revision, studio: first.studio }, 'PUT')
+  for (const alreadyVisible of [false, true]) {
+    const before = await monitor()
+    assert.equal(before.live.visible, alreadyVisible)
+    const prompt = await raw('action', { action: id })
+    assert.equal(prompt.status, 409)
+    assert(prompt.data.warnings.some((line) => line.includes('即将播出')))
+    assert.deepEqual((await monitor()).live, before.live)
+    await call('action', { action: id, payload: {
+      approved: prompt.data.approved, liveRevision: prompt.data.liveRevision, revision: saved.revision, epoch: before.epoch,
+    } })
+    const after = await monitor()
+    assert.equal(after.live.match.id, event.matches[0].id)
+    assert(after.live.visible)
+    assert.equal(after.live.revision, before.live.revision + (alreadyVisible ? 0 : 1))
+    const prepared = await call('studio')
+    assert.equal(prepared.studio.book.events[0].currentId, event.matches[1].id)
+    saved = await call('studio', { revision: prepared.revision, studio: first.studio }, 'PUT')
+  }
+  await action('emergency')
+  await log('macro-confirmation', { firstPublish: true, unchangedRevision: true, display: true })
+}
+
 export async function interlocks(a, library, page) {
+  await confirmSequence(a)
   const { action, monitor, ack, call, raw, origin, w, log } = a
   const first = await call('studio')
   const event = first.studio.book.events[0]

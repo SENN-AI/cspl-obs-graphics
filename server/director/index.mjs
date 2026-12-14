@@ -85,7 +85,12 @@ export function installDirector(ctx) {
         : { title: '重播另一场 BP？', action: '重播已同步 BP' },
     }
   }
-  function requirements(action) {
+  function publication(old, draft, hidden) {
+    const same = contentFingerprint(old) === contentFingerprint(draft) && old.eventId === draft.eventId
+    if (same && old.visible && !hidden) return { same, live: old }
+    return { same, live: { ...draft, revision: old.revision + 1, visible: !hidden } }
+  }
+  function requirements(action, payload) {
     const steps = configuration().actions.find((a) => a.id === action)?.steps
     const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
     let state = get()
@@ -105,7 +110,7 @@ export function installDirector(ctx) {
       if (!Object.hasOwn(scenes, target)) continue
       const item = check(target, state)
       checks.push(item)
-      state = { ...state, live: { ...item.draft, visible: true } }
+      state = { ...state, live: publication(state.live, item.draft, payload.hidden).live }
     }
     return checks
   }
@@ -114,13 +119,11 @@ export function installDirector(ctx) {
     if (errors.length) throw Error(errors.join('，'))
     if (warnings.length && !payload.approved?.includes(proof)) throw Error('内容已变化，请重新核对素材和场次')
     const old = get().live
-    const same = contentFingerprint(old) === contentFingerprint(draft) && old.eventId === draft.eventId
-    if (same && old.visible && !payload.hidden) return
+    const { same, live: planned } = publication(old, draft, payload.hidden)
+    if (planned === old) return
     const media = profile(get().studio).media
     const live = {
-      ...structuredClone(draft),
-      revision: old.revision + 1,
-      visible: !payload.hidden,
+      ...structuredClone(planned),
       bpPlayback: { ...createDefaultBpPlayback(), runId: old.bpPlayback?.runId || 0 },
     }
     if (same && action === 'bp' && old.bpPlayback?.phase !== 'hidden') live.bpPlayback = old.bpPlayback
@@ -320,7 +323,7 @@ export function installDirector(ctx) {
         changed()
         if (visible && old.template === 'holding') command('break', revision + 1)
       } else {
-        const checks = requirements(action)
+        const checks = requirements(action === 'custom' ? payload.id : action, payload)
         const errors = checks.flatMap((c) => c.errors)
         if (errors.length) throw Error([...new Set(errors)].join('，'))
         const warn = checks.filter((c) => c.warnings.length && !payload.approved?.includes(c.proof))
