@@ -272,7 +272,7 @@ export function LiveDesk({
   const outputTitle = outputLabel(onair)
   const differs = differentOutput(onair, draft)
   function displayOutput(action: 'show' | 'replay') {
-    c.act(action, { liveRevision: onair.revision, epoch: c.monitor?.epoch ?? s.epoch })
+    c.act(action, { synced: true, liveRevision: onair.revision, epoch: c.monitor?.epoch ?? s.epoch })
   }
   const actions = listActions({ ...studio.obs, actions: profileData.actions })
   const pins = profileData.pins

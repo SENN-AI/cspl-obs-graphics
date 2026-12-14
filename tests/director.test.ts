@@ -119,6 +119,22 @@ it('恢复旧版本时检查实际模板的赛程和地图，损坏的上一版�
   expect(canRestore({ ...live, template: 'bp', bp: { ...live.bp, maps: [] } })).toBe(false)
   expect(canRestore({ ...live, template: 'matchup', todayMatches: undefined })).toBe(true)
 })
+it('本场对阵和 BP 结束画面只恢复可渲染且赛制有效的对阵', () => {
+  const data = createReadyState()
+  for (const template of ['matchup', 'bp'] as const) {
+    const live = { ...data.live, revision: 2, template }
+    expect(canRestore(live)).toBe(true)
+    for (const bestOf of [undefined, null, {}, 'BO2']) {
+      const damaged = { ...live, match: { ...live.match, bestOf } }
+      expect(canRestore(damaged)).toBe(false)
+      expect(() => readState(JSON.stringify({ ...data, live: damaged }))).toThrow(/已同步画面/)
+    }
+    expect(canRestore({ ...live, temporary: true, match: { ...live.match, time: '' } })).toBe(true)
+  }
+  const bp = { ...data.live, revision: 3, template: 'bp' }
+  expect(canRestore({ ...bp, bp: { ...bp.bp, mode: 'BO5' } })).toBe(false)
+  expect(canRestore({ ...bp, bp: { ...bp.bp, sideChoices: {} } })).toBe(false)
+})
 it('撤销清除 BP 不会把原 BP 挂到新对手、赛制或图池，无关备注仍保留', () => {
   const original = migrate(createReadyState())
   const cleared = structuredClone(original)

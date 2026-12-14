@@ -1,3 +1,5 @@
+import { validateDraftForTemplate } from '../src/shared/draft-validation.mjs'
+
 const list = (values, check) => Array.isArray(values) && values.every(check)
 const text = (value) => typeof value === 'string'
 const optionalText = (v) => v === undefined || text(v)
@@ -87,6 +89,7 @@ export function validateStudio(studio) {
 }
 
 function validProgram(snapshot) {
+  if (!optionalText(snapshot.season) || !optionalText(snapshot.dayLabel)) return false
   if (snapshot.card !== undefined && snapshot.card !== null)
     return (
       snapshot.template === 'matchup' &&
@@ -98,21 +101,29 @@ function validProgram(snapshot) {
   if (snapshot.template === 'today')
     return (
       (snapshot.todayMatchCount === undefined || [1, 2, 3, 4].includes(snapshot.todayMatchCount)) &&
-      list(snapshot.todayMatches, match) &&
+      list(snapshot.todayMatches, (m) => match(m) && text(m.time)) &&
       snapshot.todayMatches.length === 4
     )
+  if (snapshot.template === 'holding') return true
+  if (!text(snapshot.match?.time) || !['BO1', 'BO3', 'BO5'].includes(snapshot.match.bestOf)) return false
   if (snapshot.template === 'bp')
     return (
-      list(snapshot.bp?.maps, (map) => text(map?.name)) &&
+      list(snapshot.bp?.maps, (map) => text(map?.name) && optionalText(map.image)) &&
       snapshot.bp.maps.length === 7 &&
-      ['BO1', 'BO3', 'BO5'].includes(snapshot.bp.mode) &&
-      !!snapshot.bp.sideChoices
+      snapshot.bp.mode === snapshot.match.bestOf &&
+      !!snapshot.bp.sideChoices && Object.values(snapshot.bp.sideChoices).every(text)
     )
-  return snapshot.template === 'matchup' || snapshot.template === 'holding'
+  return snapshot.template === 'matchup'
 }
 
 export function canRestore(snapshot) {
-  return !!snapshot?.revision && match(snapshot.match) && validHolding(snapshot.holding) && validProgram(snapshot)
+  if (!snapshot?.revision || !match(snapshot.match) || !validHolding(snapshot.holding) || !validProgram(snapshot))
+    return false
+  if (snapshot.card) return true
+  const draft = snapshot.temporary && !snapshot.match.time
+    ? { ...snapshot, match: { ...snapshot.match, time: '00:00' } }
+    : snapshot
+  return validateDraftForTemplate(draft).valid
 }
 
 export function readState(text) {

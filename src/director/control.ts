@@ -182,23 +182,21 @@ export function useDirector(pendingBp: () => string) {
     current.current = next
     set(next)
   }
+  function holdEditor(next: Snapshot) {
+    const active = current.current?.studio.book.activeId
+    if (!active || active === next.studio.book.activeId || !document.querySelector('[data-unsaved=true]')) return false
+    if (heldRevision.current !== next.revision)
+      notify('另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
+    heldRevision.current = next.revision
+    return true
+  }
   async function reload(force = false, seq = requestSeq.current) {
     const before = current.current
     const next = await api<Snapshot>('studio')
     if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
     if (!force && seq !== requestSeq.current) return
     if (!force && (committing.current || dirty.current || version.current > next.revision)) return
-    if (
-      !force &&
-      before &&
-      before.studio.book.activeId !== next.studio.book.activeId &&
-      document.querySelector('[data-unsaved=true]:not([inert] *)')
-    ) {
-      if (heldRevision.current !== next.revision)
-        notify('另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
-      heldRevision.current = next.revision
-      return
-    }
+    if (!force && holdEditor(next)) return
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
     apply(next)
     connect(true)
@@ -249,11 +247,13 @@ export function useDirector(pendingBp: () => string) {
           )
           resolveAt.current = undefined
           setConflict(undefined)
+          // Keep the original revision with a held editor. A newer revision would target the other event.
+          const held = holdEditor(next)
           if (current.current === saved) {
             dirty.current = false
-            apply(next)
+            if (!held) apply(next)
             mark(false)
-          } else apply({ ...next, studio: combineStudio(saved.studio, current.current.studio, next.studio) })
+          } else if (!held) apply({ ...next, studio: combineStudio(saved.studio, current.current.studio, next.studio) })
           fail('')
         }
       } catch (e) {

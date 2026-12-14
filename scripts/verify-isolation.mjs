@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { verifyStaging } from './verify-staging.mjs'
+import { verifyStaging, verifySyncedOutput } from './verify-staging.mjs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { fixture, seed, launch, until } from './desktop-harness.mjs'
@@ -209,6 +209,7 @@ async function reviewedChanges(port, exe) {
 }
 
 export async function isolation(port, exe) {
+  await verifySyncedOutput(port, exe)
   await verifyStaging(port, exe)
   await reviewedChanges(port, exe)
   await rejectBrokenMigration(port)

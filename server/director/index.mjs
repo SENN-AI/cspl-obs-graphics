@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createBroadcast } from '../broadcast/index.mjs'
 import { plan } from '../broadcast/plan.mjs'
+import { actionLabels } from '../broadcast/catalog.mjs'
 import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.ts'
 import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput, immediateStop } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
@@ -90,14 +91,18 @@ export function installDirector(ctx) {
     if (same && old.visible && !hidden) return { same, live: old }
     return { same, live: { ...draft, revision: old.revision + 1, visible: !hidden } }
   }
-  function requirements(action, payload) {
+  function requirements(action, payload, nativeDisplay) {
     if (action === 'emergency') return []
     const config = configuration()
-    const steps = config.actions.find((a) => a.id === action)?.steps
+    const steps = nativeDisplay ? undefined : config.actions.find((a) => a.id === action)?.steps
     const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
     let state = get()
     const checks = []
-    if (['stop', 'hide', 'mute'].includes(action) && !immediateStop(state.studio, action)) {
+    const remapped = steps && Object.hasOwn(actionLabels, action) &&
+      (steps.length !== 1 || steps[0].kind !== 'local' || steps[0].action !== action || steps[0].delayMs)
+    if (remapped && (['stop', 'hide', 'mute', 'show', 'replay'].includes(action) ||
+      steps.some((step) => step.kind !== 'local' || Object.hasOwn(scenes, step.action) ||
+        ['show', 'replay', 'next', 'game', 'hide'].includes(step.action)))) {
       const { receipt } = plan(action, payload, config)
       checks.push({
         errors: [],
@@ -300,7 +305,7 @@ export function installDirector(ctx) {
         (payload.epoch !== undefined && payload.epoch !== epoch) ||
         (payload.revision !== undefined &&
           payload.revision !== get().studioRevision &&
-          (payload.hidden || !store.unchangedCue(payload.revision, action))))
+          (payload.hidden || payload.synced || !store.unchangedCue(payload.revision, action))))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
     const audit = (ok) =>
@@ -338,7 +343,8 @@ export function installDirector(ctx) {
         // Synchronizing a preview must never execute mapped show, replay or OBS steps.
         const syncOnly = action !== 'emergency' && !!payload.hidden
         if (syncOnly && !Object.hasOwn(scenes, action)) throw Error('请选择要同步的画面')
-        const checks = syncOnly ? [check(action)] : requirements(action === 'custom' ? payload.id : action, payload)
+        const nativeDisplay = payload.synced === true && (action === 'show' || action === 'replay')
+        const checks = syncOnly ? [check(action)] : requirements(action === 'custom' ? payload.id : action, payload, nativeDisplay)
         const errors = checks.flatMap((c) => c.errors)
         if (errors.length) throw Error([...new Set(errors)].join('，'))
         const warn = checks.filter((c) => c.warnings.length && !payload.approved?.includes(c.proof))
@@ -354,7 +360,7 @@ export function installDirector(ctx) {
             })
         Object.assign(payload, { epoch, revision: get().studioRevision })
         if (action.startsWith('obs:')) payload.outputUrl = outputUrl
-        const result = await broadcast.run(action, payload, res, syncOnly)
+        const result = await broadcast.run(action, payload, res, syncOnly || nativeDisplay)
         audit(true)
         return res.json(result ?? { ok: true })
       }
