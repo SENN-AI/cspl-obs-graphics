@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeEvent, importContext, type SeasonBook } from '../season/model'
-import { appendUploads, type Snapshot, type Studio } from './model'
+import { actionContext, appendUploads, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
@@ -397,7 +397,12 @@ export function useDirector(pendingBp: () => string) {
         if (committing.current) throw Error('正在写入导入内容，请稍后再试')
         const prepared = current.current?.studio
         await flush()
-        if (prepared !== current.current?.studio && JSON.stringify(prepared) !== JSON.stringify(current.current?.studio))
+        const latest = current.current?.studio
+        if (
+          prepared !== latest &&
+          (!prepared || !latest ||
+            JSON.stringify(actionContext(prepared, action)) !== JSON.stringify(actionContext(latest, action)))
+        )
           throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
       }
       const request = {

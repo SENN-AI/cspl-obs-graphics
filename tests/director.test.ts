@@ -7,7 +7,7 @@ import { createReadyState } from './fixtures'
 import { combine } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
-import { appendUploads, matchProfile, migrate, scene } from '../src/director/model'
+import { actionContext, appendUploads, matchProfile, migrate, scene } from '../src/director/model'
 import { readState } from '../server/state-format.mjs'
 import { emptyPlayback, forMixer, forTemplate } from '../server/director/air.mjs'
 
@@ -85,6 +85,26 @@ it('撤销只反向应用自己的字段，保留另一窗口的变更，同字�
   c[0].stage = '4'
   expect(() => combine(a, b, c)).toThrow()
   expect(combine(a, b, c, '', true)).toEqual(current)
+})
+it('提示曲只核对场次、实际曲目与动作，画面和跨场宏仍核对准备内容', () => {
+  const original = migrate(createReadyState())
+  const next = structuredClone(original)
+  const event = activeEvent(next.book)
+  event.matches[1].note = '另一场修改'
+  const same = (action: string) =>
+    JSON.stringify(actionContext(original, action)) === JSON.stringify(actionContext(next, action))
+  expect(same('pause')).toBe(true)
+  expect(same('victory')).toBe(true)
+  expect(same('matchup')).toBe(false)
+  const actions = matchProfile(next).actions
+  actions.push({ id: 'pause', label: '切场', steps: [{ kind: 'local', action: 'show', delayMs: 0 }] })
+  expect(same('pause')).toBe(false)
+  matchProfile(original).actions.push(structuredClone(actions[0]))
+  expect(same('pause')).toBe(false)
+  matchProfile(next).media.channels.victory.muted = !matchProfile(original).media.channels.victory.muted
+  expect(same('victory')).toBe(false)
+  event.currentId = event.matches[1].id
+  expect(same('resume')).toBe(false)
 })
 it('赛事与单场音乐可分开使用，切换画面不顶掉提示音', () => {
   const data = createReadyState()

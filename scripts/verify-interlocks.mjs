@@ -6,6 +6,43 @@ import { io } from 'socket.io-client'
 import { once } from 'node:events'
 import { until } from './desktop-harness.mjs'
 
+export async function cueDuringSave({ w, call, monitor, action, log }) {
+  const button = (name) => w.getByRole('button', { name, exact: true })
+  await button('赛事管理').click()
+  let release
+  const saveAllowed = new Promise((resolve) => { release = resolve })
+  let held
+  const holdSave = async (route) => {
+    if (!held && route.request().method() === 'PUT') {
+      held = saveAllowed.then(() => route.continue())
+      return held
+    }
+    await route.continue()
+  }
+  const before = (await monitor()).live
+  await w.route('**/api/studio', holdSave)
+  try {
+    await w.getByLabel('内部备注', { exact: true }).fill('本次暂停')
+    await button('直播台').click()
+    await button('播放暂停曲').click()
+    await until(() => !!held, '暂停曲等待保存')
+    const { revision, studio } = await call('studio')
+    studio.book.events[0].matches[1].note = '另一场的备注'
+    await call('studio', { revision, studio }, 'PUT')
+  } finally {
+    release()
+    await held
+    await w.unroute('**/api/studio', holdSave)
+  }
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '合并无关修改后播放暂停曲')
+  const saved = await call('studio')
+  assert.deepEqual(saved.studio.book.events[0].matches.slice(0, 2).map((m) => m.note), ['本次暂停', '另一场的备注'])
+  assert.deepEqual((await monitor()).live, before)
+  await action('resume')
+  await until(async () => !(await monitor()).media?.channels.pause, '结束暂停曲')
+  await log('merged-cue', { savedBoth: true, playingOnOutput: true, liveUnchanged: true })
+}
+
 export async function interlocks(a, library, page) {
   const { action, monitor, ack, call, raw, origin, w, log } = a
   const first = await call('studio')

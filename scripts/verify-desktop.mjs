@@ -2,7 +2,7 @@ import { createBpImportExample } from '../src/shared/bp-import.ts'
 import { eventMaps } from '../src/season/model.ts'
 import { isolation } from './verify-isolation.mjs'
 import { windows, shortcuts, tray } from './verify-windows.mjs'
-import { interlocks, damagedSecret } from './verify-interlocks.mjs'
+import { interlocks, damagedSecret, cueDuringSave } from './verify-interlocks.mjs'
 import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -434,6 +434,7 @@ async function integration(a) {
   const migrated = JSON.parse(await readFile(path.join(library, 'data/state.json'), 'utf8'))
   assert.equal(migrated.liveMedia.playlists.bp[0]?.id, 'victory')
   assert.equal(migrated.studio.book.events[0].profile.media.playlists.bp[0]?.id, 'pause')
+  await cueDuringSave(a)
   await action('matchup')
   const m = await ack('matchup')
   assert(m.live.visible)
