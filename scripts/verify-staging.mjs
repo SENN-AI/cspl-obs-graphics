@@ -41,6 +41,7 @@ export async function verifySyncedOutput(port, exe) {
       await click(label)
       await prompt.getByText(/只恢复已同步/).waitFor()
       await prompt.getByRole('button', { name: '取消' }).click()
+      await prompt.waitFor({ state: 'hidden' })
       assert(!(await monitor()).live.visible)
     }
     next.studio.book.events[0].currentId = event.matches[0].id
@@ -49,7 +50,8 @@ export async function verifySyncedOutput(port, exe) {
     await until(async () => (await monitor()).live.visible, '仅显示已同步的 BP')
     assert.equal((await monitor()).live.revision, synced.revision)
     assert.equal((await monitor()).live.template, 'bp')
-    await w.locator('.panic').click()
+    await w.locator('.transport').getByRole('button', { name: '紧急停止', exact: true }).click()
+    await until(async () => !(await monitor()).live.visible, '恢复后底栏急停隐藏 BP')
     await click('赛事管理')
     const first = async () => (await call('studio')).studio.book.events[0].matches[0]
     await w.getByLabel('内部备注', { exact: true }).fill('刚保存的备注')
