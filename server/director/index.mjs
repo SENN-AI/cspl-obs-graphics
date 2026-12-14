@@ -5,7 +5,7 @@ import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.
 import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput, immediateStop } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
 import { createDefaultBpPlayback } from '../../src/shared/state.ts'
-import { outputs, emptyPlayback, forTemplate, forMixer } from './air.mjs'
+import { outputs, emptyPlayback, forTemplate, forMixer, program } from './air.mjs'
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 
@@ -300,7 +300,7 @@ export function installDirector(ctx) {
         (payload.epoch !== undefined && payload.epoch !== epoch) ||
         (payload.revision !== undefined &&
           payload.revision !== get().studioRevision &&
-          !store.unchangedCue(payload.revision, action)))
+          (payload.hidden || !store.unchangedCue(payload.revision, action))))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
     const audit = (ok) =>
@@ -315,28 +315,30 @@ export function installDirector(ctx) {
         if (broadcast.status().busy) throw Error('请等待当前动作完成或执行紧急停止')
         const old = get().previousLive
         if (!canRestore(old) || old.revision !== payload.expected) throw Error('上一版已经变化')
-        cancelBp()
         const media = get().previousMedia ?? emptyPlayback()
         const { visible, revision } = get().live
-        commit({
-          previousLive: null,
-          previousMedia: null,
-          liveMedia: media,
-          live: {
-            ...old,
-            visible,
-            revision: revision + 1,
-            bpPlayback: { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined },
-          },
-        })
-        playback = forTemplate(playback, media, old.template)
+        const live = {
+          ...old,
+          visible,
+          revision: revision + 1,
+          bpPlayback: { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined },
+        }
+        // A hidden restore must be safe to show later, before replacing the current output.
+        program({ ...live, visible: true })
+        const restored = forTemplate(playback, media, old.template)
+        cancelBp()
+        commit({ previousLive: null, previousMedia: null, liveMedia: media, live })
+        playback = restored
         command('stop:bp')
         command('stop:holding')
         command('stop:video')
         changed()
         if (visible && old.template === 'holding') command('break', revision + 1)
       } else {
-        const checks = requirements(action === 'custom' ? payload.id : action, payload)
+        // Synchronizing a preview must never execute mapped show, replay or OBS steps.
+        const syncOnly = action !== 'emergency' && !!payload.hidden
+        if (syncOnly && !Object.hasOwn(scenes, action)) throw Error('请选择要同步的画面')
+        const checks = syncOnly ? [check(action)] : requirements(action === 'custom' ? payload.id : action, payload)
         const errors = checks.flatMap((c) => c.errors)
         if (errors.length) throw Error([...new Set(errors)].join('，'))
         const warn = checks.filter((c) => c.warnings.length && !payload.approved?.includes(c.proof))
@@ -352,7 +354,7 @@ export function installDirector(ctx) {
             })
         Object.assign(payload, { epoch, revision: get().studioRevision })
         if (action.startsWith('obs:')) payload.outputUrl = outputUrl
-        const result = await broadcast.run(action, payload, res)
+        const result = await broadcast.run(action, payload, res, syncOnly)
         audit(true)
         return res.json(result ?? { ok: true })
       }

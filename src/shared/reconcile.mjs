@@ -32,3 +32,26 @@ export function combine(base, edit, latest, field = '', preferEdit = false) {
   if (preferEdit) return edit
   throw conflict(field)
 }
+
+// An imported BP belongs to one lineup, series format and map pool. Never assemble it field by field.
+export function combineStudio(base, edit, latest, preferEdit = false) {
+  const merged = combine(base, edit, latest, '', preferEdit)
+  if (merged === latest || merged === edit) return merged
+  for (const event of merged.book.events) {
+    const candidates = [edit, latest].map((studio) => {
+      const source = studio.book.events.find((item) => item.id === event.id)
+      if (!source || !same(source.mapIds, event.mapIds)) return new Map()
+      return new Map(source.matches.map((item) => [item.id, item]))
+    })
+    for (const item of event.matches) {
+      if (!item.bp) continue
+      const compatible = candidates.some((matches) => {
+        const source = matches.get(item.id)
+        return source?.bp && ['teamA', 'teamB', 'bestOf', 'bp', 'bpFirst'].every((key) => same(source[key], item[key]))
+      })
+      if (!compatible)
+        throw Object.assign(Error('对阵、图池或 BP 已变更，请核对最新草稿后重新导入。'), { code: 'EXPIRED' })
+    }
+  }
+  return merged
+}

@@ -87,6 +87,14 @@ export function validateStudio(studio) {
 }
 
 function validProgram(snapshot) {
+  if (snapshot.card !== undefined && snapshot.card !== null)
+    return (
+      snapshot.template === 'matchup' &&
+      ['opening', 'ending', 'announcement'].includes(snapshot.card) &&
+      validBrand(snapshot.brand) &&
+      !!snapshot.brand[snapshot.card].trim() &&
+      text(snapshot.season) && !!snapshot.season.trim()
+    )
   if (snapshot.template === 'today')
     return (
       (snapshot.todayMatchCount === undefined || [1, 2, 3, 4].includes(snapshot.todayMatchCount)) &&

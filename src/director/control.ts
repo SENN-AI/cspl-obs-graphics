@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeEvent, importContext, type SeasonBook } from '../season/model'
-import { actionContext, appendUploads, immediateStop, type Snapshot, type Studio } from './model'
+import { actionContext, appendUploads, immediateStop, mixerContext, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
-import { combine } from '../shared/reconcile.mjs'
+import { combineStudio } from '../shared/reconcile.mjs'
 import type { Appearance, DesktopBridge, Question } from '../shared/desktop'
 import { useQuestion } from './Dialogs'
 
@@ -253,7 +253,7 @@ export function useDirector(pendingBp: () => string) {
             dirty.current = false
             apply(next)
             mark(false)
-          } else apply({ ...next, studio: combine(saved.studio, current.current.studio, next.studio) })
+          } else apply({ ...next, studio: combineStudio(saved.studio, current.current.studio, next.studio) })
           fail('')
         }
       } catch (e) {
@@ -299,7 +299,7 @@ export function useDirector(pendingBp: () => string) {
       const latest = activeEvent(saved.studio.book)
       if (importContext(event, origin.library) !== importContext(latest, saved.studio.library))
         throw Error('比赛资料已变更，输入已保留。请重新核对。')
-      const studio = combine(origin, { ...origin, book }, saved.studio)
+      const studio = combineStudio(origin, { ...origin, book }, saved.studio)
       const next = await api<Snapshot>(
         'studio',
         { revision: saved.revision, studio, importEvent: event.id },
@@ -307,7 +307,7 @@ export function useDirector(pendingBp: () => string) {
       )
       undo.current = [...undo.current.slice(-49), { before: saved.studio, after: studio }]
       setCount(undo.current.length)
-      if (current.current !== saved) next.studio = combine(saved.studio, current.current!.studio, next.studio)
+      if (current.current !== saved) next.studio = combineStudio(saved.studio, current.current!.studio, next.studio)
       apply(next)
       return true
     } catch (e) {
@@ -336,13 +336,15 @@ export function useDirector(pendingBp: () => string) {
     const prev = undo.current.at(-1)
     if (!prev || !current.current) return
     try {
-      const reverted = combine(prev.after, prev.before, current.current.studio)
+      const reverted = combineStudio(prev.after, prev.before, current.current.studio)
       change(reverted, false)
       notify('已撤销上次编辑，播出不变')
       undo.current.pop()
       setCount(undo.current.length)
-    } catch {
-      notify('其他窗口已修改同一内容，已保留最新草稿')
+    } catch (error) {
+      notify(error instanceof Error && 'code' in error && error.code === 'EXPIRED'
+        ? '对阵、图池或 BP 已变更，无法撤销。请重新核对 BP。'
+        : '其他窗口已修改同一内容，已保留最新草稿')
     }
   }
   async function resolve(keep: boolean) {
@@ -386,6 +388,17 @@ export function useDirector(pendingBp: () => string) {
     await flush()
     notify('草稿已保存')
   }
+  async function prepare(context: (studio: Studio) => unknown) {
+    if (committing.current) throw Error('正在写入导入内容，请稍后再试')
+    const prepared = current.current?.studio
+    await flush()
+    const latest = current.current?.studio
+    if (
+      prepared !== latest &&
+      (!prepared || !latest || JSON.stringify(context(prepared)) !== JSON.stringify(context(latest)))
+    )
+      throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
+  }
   async function run(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     const fast = immediateStop(current.current?.studio, action)
     if (action === 'emergency' || action === 'hide') {
@@ -395,18 +408,7 @@ export function useDirector(pendingBp: () => string) {
     const key = cancel.current
     const epoch = actionEpoch.current
     try {
-      if (!fast) {
-        if (committing.current) throw Error('正在写入导入内容，请稍后再试')
-        const prepared = current.current?.studio
-        await flush()
-        const latest = current.current?.studio
-        if (
-          prepared !== latest &&
-          (!prepared || !latest ||
-            JSON.stringify(actionContext(prepared, action)) !== JSON.stringify(actionContext(latest, action)))
-        )
-          throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
-      }
+      if (!fast) await prepare((studio) => payload.hidden ? studio : actionContext(studio, action))
       const request = {
         action,
         payload: { ...payload, epoch: payload.epoch ?? epoch, revision: version.current },
@@ -449,7 +451,7 @@ export function useDirector(pendingBp: () => string) {
     const key = cancel.current
     const epoch = actionEpoch.current
     try {
-      await flush()
+      await prepare(mixerContext)
       if (key !== cancel.current) return
       await api('mixer', { action, value, revision: version.current, epoch })
       await refresh()

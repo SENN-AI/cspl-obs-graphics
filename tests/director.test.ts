@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { copyLibrary, separate } from '../desktop/storage'
 import { createReadyState } from './fixtures'
-import { combine } from '../src/shared/reconcile.mjs'
+import { combine, combineStudio } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
 import { actionContext, appendUploads, matchProfile, migrate, scene } from '../src/director/model'
@@ -118,6 +118,25 @@ it('恢复旧版本时检查实际模板的赛程和地图，损坏的上一版�
   expect(canRestore({ ...live, todayMatches: [null, ...live.todayMatches.slice(1)] })).toBe(false)
   expect(canRestore({ ...live, template: 'bp', bp: { ...live.bp, maps: [] } })).toBe(false)
   expect(canRestore({ ...live, template: 'matchup', todayMatches: undefined })).toBe(true)
+})
+it('撤销清除 BP 不会把原 BP 挂到新对手、赛制或图池，无关备注仍保留', () => {
+  const original = migrate(createReadyState())
+  const cleared = structuredClone(original)
+  delete activeEvent(cleared.book).matches[0].bp
+  const latest = structuredClone(cleared)
+  const event = activeEvent(latest.book)
+  event.matches[0].note = '另一窗口修改'
+  const undo = () => combineStudio(cleared, original, latest)
+  expect(activeEvent(undo().book).matches[0]).toMatchObject({ note: '另一窗口修改', bp: activeEvent(original.book).matches[0].bp })
+  event.matches[0].bestOf = 'BO5'
+  expect(undo).toThrow(/重新导入/)
+  event.matches[0].bestOf = activeEvent(original.book).matches[0].bestOf
+  event.mapIds.reverse()
+  expect(undo).toThrow(/重新导入/)
+  event.mapIds.reverse()
+  event.matches[0].teamB.name = '替补队'
+  expect(undo).toThrow(/重新导入/)
+  expect(() => combineStudio(cleared, latest, original)).toThrow(/重新导入/)
 })
 it('赛事与单场音乐可分开使用，切换画面不顶掉提示音', () => {
   const data = createReadyState()

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { activeEvent, importContext } from '../../src/season/model.ts'
 import { actionContext, migrate, scene, profile, initProfile } from '../../src/director/model.ts'
 
-import { combine, keyed } from '../../src/shared/reconcile.mjs'
+import { combineStudio, keyed } from '../../src/shared/reconcile.mjs'
 export function createStore({ get, commit, dataDir }) {
   let state = get()
   const folder = path.join(dataDir, 'daily')
@@ -36,7 +36,7 @@ export function createStore({ get, commit, dataDir }) {
   if (!state.studio) {
     const studio = migrate(state)
     const { brand } = profile(studio)
-    const adapt = (live) => ({ ...live, brand: live.brand ?? brand, eventId: studio.book.activeId })
+    const adapt = (live) => ({ ...live, brand: live.card ? live.brand : live.brand ?? brand, eventId: studio.book.activeId })
     const previous = state.previousLive?.revision ? state.previousLive : null
     const migration = {
       studio,
@@ -73,29 +73,9 @@ export function createStore({ get, commit, dataDir }) {
       if (!origin || !current || importContext(origin, base.library) !== importContext(current, state.studio.library))
         throw Object.assign(Error('赛程或资料已变更，本次没有导入。请重新核对。'), { code: 'RECHECK' })
     }
-    const studio = combine(base, next, state.studio, '', resolveAt === state.studioRevision)
+    const studio = combineStudio(base, next, state.studio, resolveAt === state.studioRevision)
     if (same(studio, state.studio)) return
     validateStudio(studio)
-    if (base !== state.studio) {
-      for (const event of studio.book.events) {
-        const initial = base.book.events.find((item) => item.id === event.id)
-        const current = state.studio.book.events.find((item) => item.id === event.id)
-        if (!initial || !current) continue
-        const before = new Map(initial.matches.map((m) => [m.id, m]))
-        const after = new Map(current.matches.map((m) => [m.id, m]))
-        for (const item of event.matches) {
-          const prior = before.get(item.id)
-          const latest = after.get(item.id)
-          if (!prior || !latest || !item.bp) continue
-          const pairing = (m) => [m.teamA, m.teamB, m.bestOf]
-          if (
-            (!same(prior.bp, latest.bp) && !same(pairing(latest), pairing(item))) ||
-            (!same(prior.bp, item.bp) && !same(pairing(prior), pairing(latest)) && !same(item.bp, latest.bp))
-          )
-            throw Object.assign(Error('对阵或 BP 已变更，请载入最新草稿并重新核对。'), { code: 'EXPIRED' })
-        }
-      }
-    }
     if (
       !keyed(studio.book.events) ||
       !studio.book.events.some((e) => e.id === studio.book.activeId) ||

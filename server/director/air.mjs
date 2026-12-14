@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createDefaultState } from '../../src/shared/state.ts'
 import { createMediaConfig } from '../../src/media/model.ts'
 
-function program(live) {
+export function program(live) {
   const { visible, template, revision, card, brand, season, dayLabel } = live
   if (!visible) return { visible, template, revision }
   const style = brand && {

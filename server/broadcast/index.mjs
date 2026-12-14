@@ -94,7 +94,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     }
   }
 
-  async function run(action, payload = {}, response) {
+  async function run(action, payload = {}, response, nativeOnly = false) {
     if (closed) throw new Error('导播服务已关闭');
     if (action === 'emergency') return emergency();
     if (action === 'obs:disconnect') {
@@ -121,6 +121,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     }
     obs.reconcile();
     const config = structuredClone(getConfig());
+    if (nativeOnly) config.actions = [];
     if (last?.action === action && performance.now() - last.time < 300 &&
         isDeepStrictEqual(last.payload, payload) && isDeepStrictEqual(last.config, config)) {
       return last.result;

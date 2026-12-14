@@ -128,19 +128,25 @@ export function immediateStop(studio: Studio | undefined, action: string) {
   const [step] = entry.steps
   return entry.steps.length === 1 && step.kind === 'local' && step.action === action && step.delayMs === 0
 }
+function fixtureContext(studio: Studio) {
+  const event = activeEvent(studio.book)
+  const current = event.matches.find((item) => item.id === event.currentId)
+  const fixture = current && [current.teamA, current.teamB, current.bestOf, current.date, current.time, current.disposition]
+  return [event.id, event.currentId, fixture]
+}
+export function mixerContext(studio: Studio) {
+  return [fixtureContext(studio), matchProfile(studio).media]
+}
 export function actionContext(studio: Studio, action: string) {
   const { actions, media } = matchProfile(studio)
   const steps = actions.find((item) => item.id === action)?.steps
   const targets = steps ? steps.map((step) => (step.kind === 'local' ? step.action : '')) : [action]
   if (!targets.every((key) => ['pause', 'victory', 'resume', 'stop', 'mute', 'unmute'].includes(key)))
     return studio
-  const event = activeEvent(studio.book)
   const cues = targets.flatMap((key) =>
     key === 'pause' || key === 'victory' ? [[media.playlists[key], media.channels[key]]] : [],
   )
-  const current = event.matches.find((item) => item.id === event.currentId)
-  const fixture = current && [current.teamA, current.teamB, current.bestOf, current.date, current.time, current.disposition]
-  return [event.id, event.currentId, fixture, steps, cues, media.fadeInMs, media.fadeOutMs]
+  return [fixtureContext(studio), steps, cues, media.fadeInMs, media.fadeOutMs]
 }
 export function appendUploads(atStart: Studio, latest: Studio, kind: Channel, items: Track[]) {
   const source = activeEvent(atStart.book)
