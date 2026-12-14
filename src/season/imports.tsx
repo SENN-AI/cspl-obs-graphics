@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createBpImportExample } from '../shared/bp-import.js';
 import type { LibraryState } from '../shared/state.js';
-import { direction, eventMaps, modes, ordered, type SeasonEvent, type SeasonMatch } from './model.js';
+import { direction, eventMaps, importContext, modes, ordered, type SeasonEvent, type SeasonMatch } from './model.js';
 import { cardLabels, previewBp } from './bp.js';
 import { previewSchedule, type Decisions, type ScheduleChange } from './merge.js';
 import { fixture, identity } from './match-editor.js';
@@ -41,15 +41,18 @@ function DiffRow({ row, change }: { row: ScheduleChange; change: (value: string)
   </li>;
 }
 
+function focusRecheck(button: HTMLButtonElement | null) {
+  const active = document.activeElement;
+  if (button && (active === document.body || active?.matches(':disabled, [inert] *'))) button.focus({ preventScroll: true });
+}
+
 function useImportReview(event: SeasonEvent, library: LibraryState, active: boolean, match?: SeasonMatch) {
-  const stamp = useMemo(() => JSON.stringify([
-    event.id, event.matches, event.defaultStage, event.defaultMode, event.teamIds, event.mapIds, library, match?.id,
-  ]), [event, library, match?.id]);
+  const stamp = useMemo(() => importContext(event, library) + (match?.id ?? ''), [event, library, match?.id]);
   const [reviewed, confirm] = useState(stamp);
   useLayoutEffect(() => {
     if (!active) confirm(stamp);
   }, [stamp, active]);
-  return { stale: active && stamp !== reviewed, refresh: () => confirm(stamp) };
+  return { stamp, stale: active && stamp !== reviewed, refresh: () => confirm(stamp) };
 }
 
 export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
@@ -63,7 +66,8 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   const [page, setPage] = useState(0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   type Edit = { source: string; decisions: Decisions; page: number; start: number; end: number };
-  const bulk = useRef<{ before: Edit; after: Edit } | null>(null);
+  type Replacement = { before: Edit; after: Edit; stamp: string; date: string };
+  const bulk = useRef<{ undo: Replacement[]; redo: Replacement[] }>({ undo: [], redo: [] });
   const preview = useMemo(() => source.trim() ? previewSchedule(source, fallback, event, library, decisions, seed) : undefined,
     [source, fallback, event, library, decisions, seed]);
   const pageSize = 8;
@@ -83,13 +87,17 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   useLayoutEffect(() => {
     const field = textarea.current!;
     function restore(redo: boolean) {
-      const record = bulk.current;
+      const sourceStack = redo ? bulk.current.redo : bulk.current.undo;
+      const record = sourceStack.at(-1);
       if (!record || field.value !== (redo ? record.before : record.after).source) return false;
+      sourceStack.pop();
+      (redo ? bulk.current.undo : bulk.current.redo).push(record);
+      const same = record.stamp === review.stamp && record.date === fallback && !review.stale;
       const value = redo ? record.after : record.before;
       field.setRangeText(value.source, 0, field.value.length, 'end');
       field.setSelectionRange(value.start, value.end);
       setSource(value.source);
-      setDecisions(value.decisions);
+      setDecisions(same ? value.decisions : {});
       setPage(value.page);
       setFileError('');
       return true;
@@ -114,7 +122,10 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
       const before = { source: field.value, decisions, page, start, end };
       field.setRangeText(text, start, end, 'end');
       const after = { source: field.value, decisions: {}, page: 0, start: field.selectionStart, end: field.selectionEnd };
-      bulk.current = { before, after };
+      bulk.current = {
+        undo: [...bulk.current.undo.slice(-19), { before, after, stamp: review.stamp, date: fallback }],
+        redo: [],
+      };
       load(after.source);
     }
     field.addEventListener('beforeinput', replace);
@@ -123,13 +134,13 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
       field.removeEventListener('beforeinput', replace);
       field.removeEventListener('keydown', keydown);
     };
-  }, [decisions, page]);
+  }, [decisions, page, review.stamp, review.stale, fallback]);
   async function read(file: File) {
     setFileError('');
     setReading(true);
     try {
       const text = await file.text();
-      bulk.current = null;
+      bulk.current = { undo: [], redo: [] };
       load(text);
     } catch {
       setFileError('未能读取文件，原输入已保留。请重新选择或粘贴赛程。');
@@ -150,7 +161,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
     </div>
     {review.stale && <div className="ss-bar ss-warning" role="alert">
       赛程或资料已变更。请保留输入，按最新资料重新核对各场次。
-      <button onClick={() => { bulk.current = null; setDecisions({}); setPage(0); review.refresh(); }}>重新核对</button>
+      <button ref={focusRecheck} onClick={() => { bulk.current = { undo: [], redo: [] }; setDecisions({}); setPage(0); review.refresh(); }}>重新核对</button>
     </div>}
     <div className="ss-split">
       <div className="ss-stack">
@@ -203,7 +214,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const [target, setTarget] = useState(match ? 'match:' + match.id : '');
   const [override, setOverride] = useState(false);
   const [id] = useState(() => crypto.randomUUID());
-  const targetId = target.startsWith('match:') ? target.slice(6) : '';
+  const targetId = match?.id ?? (target.startsWith('match:') ? target.slice(6) : '');
   const selected = event.matches.find(m => m.id === targetId);
   const result = source.trim() ? previewBp(source, event, library, {
     targetId, allowModeChange: override, newMatch: target === 'new' ? { id, date } : undefined,
@@ -213,7 +224,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const mode = modes.find(item => item === selected?.bestOf) ?? event.defaultMode;
   const example = createBpImportExample(mode, eventMaps(event, library), selected?.teamA.name || 'Team1', selected?.teamB.name || 'Team2');
   function commit() {
-    if (review.stale || !result?.next || !result.target) return;
+    if (review.stale || !result?.next || !result.target || (match && result.target.id !== match.id)) return;
     apply(result.next, result.target.id, '已写入草稿 · ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
   }
   const conflict = result?.conflict && <label className="ss-check ss-warning">
@@ -222,9 +233,9 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   </label>;
   const warning = review.stale && <div className="ss-bar ss-warning" role="alert">
     场次或资料已变更。请按最新资料重新核对 BP。
-    <button onClick={() => { setTarget(match ? 'match:' + match.id : ''); setOverride(false); review.refresh(); }}>重新核对</button>
+    <button ref={focusRecheck} onClick={() => { setTarget(match ? 'match:' + match.id : ''); setOverride(false); review.refresh(); }}>重新核对</button>
   </div>;
-  if (entry) return <div className="ss-stack ss-tight">
+  if (entry) return <div className="ss-stack ss-tight" data-pending-bp={!!source.trim()}>
     <div className="ss-bar">
       <h3>地图 BP</h3>
       {source && <button className="ss-end ss-primary" disabled={review.stale || !result?.next} onClick={commit}>确认导入</button>}

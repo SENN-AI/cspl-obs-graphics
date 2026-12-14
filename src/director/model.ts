@@ -63,14 +63,35 @@ export const captions: Record<string, string> = {
   ending: '赛事结束',
   announcement: '临时公告',
 }
-export function outputLabel(live: Live): string {
+export function outputLabel(live: Scene): string {
   const title = captions[live.card || live.template] ?? '播出画面'
   if (live.card) return [title, live.season].filter(Boolean).join(' · ')
   if (live.template === 'today')
     return [title, live.dateLabel, live.todayMatchCount + ' 场'].filter(Boolean).join(' · ')
-  if (live.template === 'holding') return [title, live.holding.stageLabel].filter(Boolean).join(' · ')
-  const { teamA, teamB, time } = live.match
-  return [title, time, teamA.name + ' vs ' + teamB.name].filter(Boolean).join(' · ')
+  if (live.template === 'holding') {
+    const first = live.holding.matches[0]
+    const pair = first && first.teamA.name + ' vs ' + first.teamB.name
+    return [title, pair, first?.timeLabel, live.holding.stageLabel].filter(Boolean).join(' · ')
+  }
+  const { teamA, teamB, date, time, bestOf } = live.match
+  return [title, teamA.name + ' vs ' + teamB.name, date, time, bestOf].filter(Boolean).join(' · ')
+}
+
+export function differentOutput(live: Scene, prepared: Scene): boolean {
+  if (live.eventId !== prepared.eventId) return true
+  if (live.card) return false
+  if (live.template === 'holding') {
+    const list = (value: Scene) =>
+      value.holding.matches.slice(0, value.holding.matchCount).map((m) => [m.id, m.timeLabel, m.teamA.name, m.teamB.name])
+    return JSON.stringify(list(live)) !== JSON.stringify(list(prepared))
+  }
+  const identity = (m: Scene['match']) =>
+    [m.id, m.date, m.time, m.bestOf, [m.teamA.name, m.teamB.name].sort()]
+  if (live.template === 'today') {
+    const list = (value: Scene) => value.todayMatches.slice(0, value.todayMatchCount).map(identity)
+    return JSON.stringify(list(live)) !== JSON.stringify(list(prepared))
+  }
+  return JSON.stringify(identity(live.match)) !== JSON.stringify(identity(prepared.match))
 }
 
 export const scenes: Record<string, GraphicDraft['template']> = {

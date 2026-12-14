@@ -142,17 +142,25 @@ async function quit(owner?: BrowserWindow, interactive = true) {
   if (stopping || quitting) return
   stopping = true
   try {
+    let discardBp = false
     if (interactive) {
+      const pending = await Promise.all(
+        [main, editor].map((win) => win && !win.isDestroyed() && request(win, 'prepare-exit')),
+      )
+      discardBp = pending.includes(true)
+      const notice = '将先保存草稿，再隐藏画面、停止声音并关闭本地服务。'
       const accepted = await request(owner ?? openWindow(false), {
-        title: '退出导播台？',
-        message: '将先保存草稿，再隐藏画面、停止声音并关闭本地服务。',
-        action: '退出导播台',
+        title: discardBp ? '放弃未导入的 BP 并退出？' : '退出导播台？',
+        message: discardBp
+          ? ['场次编辑框中还有未导入的 BP，退出会清空这些输入。取消后可回到赛事管理继续核对。', notice]
+          : notice,
+        action: discardBp ? '放弃输入并退出' : '退出导播台',
         danger: true,
       })
       if (!accepted) return
     }
     for (const win of [main, editor]) {
-      if (!win || win.isDestroyed() || (await request(win, 'flush'))) continue
+      if (!win || win.isDestroyed() || (await request(win, discardBp ? 'flush-exit' : 'flush'))) continue
       if (interactive)
         await request(openWindow(false, win === editor), {
           title: '暂未退出',

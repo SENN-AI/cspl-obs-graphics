@@ -121,8 +121,22 @@ async function editDuringBroadcast(a) {
   editor.setDefaultTimeout(6000)
   await second(editor).click()
   assert.equal(await first(w).getAttribute('aria-selected'), 'true')
-  await note(editor).fill('第二场备注')
   const bp = editor.getByLabel('本场 BP 文本')
+  await bp.fill('尚未导入')
+  await editor.getByText('BP 未导入', { exact: true }).waitFor()
+  await button(editor, '直播台').click()
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('editor=1')).close(),
+  )
+  await sleep(2200)
+  assert(!editor.isClosed())
+  await w.evaluate(() => window.director.command('quit'))
+  await w.getByRole('alertdialog').getByText('放弃未导入的 BP 并退出？').waitFor()
+  await button(w, '取消').click()
+  await button(w, '独立编辑窗口').click()
+  await button(editor, '赛事管理').click()
+  assert.equal(await bp.inputValue(), '尚未导入')
+  await note(editor).fill('第二场备注')
   await bp.fill('输入错误')
   await selectAppearance(w, 'jade')
   await editor.locator('[data-appearance=jade]').waitFor()
@@ -168,7 +182,7 @@ async function switchTools({ w, monitor }) {
 }
 
 async function pasteSchedule(a) {
-  const { w, monitor, call, ack, openOutput, log } = a
+  const { w, monitor, call, raw, ack, openOutput, log } = a
   assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
   await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
   const button = (name) => w.getByRole('button', { name, exact: true })
@@ -339,7 +353,7 @@ async function pasteSchedule(a) {
   await button('赛事管理').click()
   await button('导入赛程').click()
   const text = w.locator('.ss-split textarea')
-  const batch = [...lines.slice(0, 8), '19:00 星火 vs 北辰 BO3'].join('\n')
+  const batch = [...lines.slice(0, 10), '19:00 星火 vs 北辰 BO3'].join('\n')
   await text.fill('原始输入')
   await text.fill(batch)
   await text.press('Control+z')
@@ -349,18 +363,37 @@ async function pasteSchedule(a) {
   await button('查看待确认').click()
   const data = await call('studio')
   const match = data.studio.book.events[0].matches[0]
-  await w.locator('.ss-diffs select').selectOption('match:' + match.id)
+  await w.locator('.ss-diffs li').filter({ hasText: '星火 vs 北辰' }).locator('select').selectOption('match:' + match.id)
   await button('上一页').click()
   await button('返回').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal(await text.inputValue(), batch)
-  assert(await button('合并 9 场').isEnabled())
+  assert(await button('合并 11 场').isEnabled())
+  const replacement = lines.join('\n')
+  await text.fill(replacement)
+  await text.fill(replacement.replace('主队0', '新队'))
+  await text.press('Control+z')
+  assert.equal(await text.inputValue(), replacement)
+  await w.getByLabel('未写日期时使用').fill('2026-12-13')
+  await text.press('Control+z')
+  assert.equal(await text.inputValue(), batch)
+  assert(await button('合并 10 场').isDisabled())
+  await button('查看待确认').click()
+  await w.locator('.ss-diffs li').filter({ hasText: '星火 vs 北辰' }).locator('select').selectOption('match:' + match.id)
+  assert(await button('合并 11 场').isEnabled())
+  const stale = structuredClone(data)
+  stale.studio.book.events[0].matches[0].time = '19:00'
   match.time = '21:00'
   await call('studio', { revision: data.revision, studio: data.studio }, 'PUT')
+  const rejected = await raw('studio', {
+    revision: stale.revision, studio: stale.studio, importEvent: data.studio.book.activeId,
+  }, 'PUT')
+  assert.equal(rejected.status, 409)
+  assert.match(rejected.data.error, /重新核对/)
   await button('重新核对').waitFor()
-  assert(await button('合并 9 场').isDisabled())
+  assert(await button('合并 11 场').isDisabled())
   await button('重新核对').click()
-  assert(await button('合并 8 场').isDisabled())
+  assert(await button('合并 10 场').isDisabled())
   await w.keyboard.press('Escape')
   await decision.getByRole('button', { name: '放弃输入' }).click()
   assert.equal((await call('studio')).studio.book.events[0].matches[0].time, '21:00')
@@ -510,6 +543,7 @@ async function run(test) {
   try {
     await test(a)
   } catch (e) {
+    console.error(e)
     console.error(
       (
         await a.w

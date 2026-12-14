@@ -56,6 +56,11 @@ export type MediaPanelProps = {
   append?: (kind: Channel, items: Track[]) => void;
   send: (command: MediaCommand) => void;
   status: MediaStatus | null;
+  uploads?: {
+    scope: string;
+    status: Record<string, string>;
+    report: (id: string, message: string) => void;
+  };
   upload: (file: File) => Promise<string>;
   notify: (msg: string) => void;
 };

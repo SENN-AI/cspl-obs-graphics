@@ -61,11 +61,19 @@ function App() {
   const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
   const tabSessions = useRef(new Map<string, TabSession>())
   const importSession = useRef(0)
+  const [transfers, setTransfers] = useState<Record<string, string>>({})
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
   const [infoError, setInfoError] = useState(false)
   const [selection, setSelection] = useState<Appearance>()
-  const c = useDirector()
+  const c = useDirector(() => {
+    const entries = [...tabSessions.current.values()].flatMap(({ eventId, paste }) =>
+      Object.entries(paste ?? {})
+        .filter(([, text]) => text.trim())
+        .map(([id, text]) => [eventId, id, text]),
+    )
+    return entries.length ? JSON.stringify(entries) : ''
+  })
   const reload = () => {
     void desktop
       .command('info')
@@ -145,6 +153,16 @@ function App() {
     catalog: studio.catalog,
     status: c.monitor?.media ?? null,
     upload,
+    uploads: {
+      scope: JSON.stringify([event.id, current?.customMedia ? current.id : null]),
+      status: transfers,
+      report: (id, message) => setTransfers((before) => {
+        const next = { ...before }
+        if (message) next[id] = message
+        else delete next[id]
+        return next
+      }),
+    },
     append: c.append,
     notify: c.notify,
     onChange: (media, field) => {
@@ -172,7 +190,7 @@ function App() {
   }
   const m = c.monitor
   const warning =
-    m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
+    m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
   const goTo = async (v: string) => {
     if (page === v || !(await c.leaveEditor())) return
     go(v)
@@ -221,8 +239,9 @@ function App() {
               <button
                 title="撤销编辑"
                 aria-label="撤销编辑"
-                disabled={!c.undoCount}
-                onClick={() => {
+                disabled={!c.undoCount || c.importing}
+                onClick={async () => {
+                  if (c.undoChangesEvent && !(await c.leaveEditor())) return
                   flushSync(c.reverse)
                   focusAfterEdit()
                 }}
@@ -242,7 +261,7 @@ function App() {
               </button>
             </div>
           </header>
-          <section className="canvas" key={page}>
+          <section className="canvas" key={page} inert={c.importing}>
             {page === '直播台' && (
               <LiveDesk
                 {...props}
@@ -259,6 +278,7 @@ function App() {
                 manage={(mode) => {
                   if (mode === 'manage') goTo('赛事管理')
                   else {
+                    c.clearImportError()
                     importSession.current++
                     setImport(mode)
                   }
@@ -277,7 +297,8 @@ function App() {
                 library={studio.library}
                 book={studio.book}
                 notify={c.notify}
-                onChange={async (book) => {
+                onChange={async (book, reviewedImport) => {
+                  if (reviewedImport) return c.submitImport(book)
                   const target = activeEvent(book)
                   if (
                     m?.live.visible &&
@@ -315,12 +336,16 @@ function App() {
               {m?.obs.busy ? '正在执行动作　' : ''}
               {c.error ? (
                 '未保存'
+              ) : c.importing ? (
+                '正在导入'
               ) : c.saving ? (
                 '正在保存'
               ) : (
                 <>
                   <span className="saved">已保存</span>
                   <span className="unsaved">表单未保存</span>
+                  <span className="bp-pending">BP 未导入</span>
+                  <span className="schedule-pending">赛程未合并</span>
                 </>
               )}
             </span>
@@ -343,27 +368,28 @@ function App() {
             cancel={closeImport}
             stop={stop}
           >
-            <ImportPanel
-              key={importSession.current}
-              event={event}
-              library={studio.library}
-              date={
-                current?.date ??
-                new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-              }
-              match={current}
-              cancel={closeImport}
-              apply={(changed, focus, message) => {
-                let book = updateEvent(studio.book, changed)
-                if (!event.currentId && focus) book = chooseCurrent(book, focus)
-                flushSync(() => {
-                  c.change({ ...studio, book })
-                  setImport(undefined)
-                })
-                focusAfterEdit()
-                c.notify(message)
-              }}
-            />
+            {c.importError && <small role="alert">{c.importError}</small>}
+            <div style={{ display: 'contents' }} inert={c.importing}>
+              <ImportPanel
+                key={importSession.current}
+                event={event}
+                library={studio.library}
+                date={
+                  current?.date ??
+                  new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+                }
+                match={current}
+                cancel={closeImport}
+                apply={async (changed, focus, message) => {
+                  let book = updateEvent(studio.book, changed)
+                  if (!event.currentId && focus) book = chooseCurrent(book, focus)
+                  if (!(await c.submitImport(book))) return
+                  flushSync(() => setImport(undefined))
+                  focusAfterEdit()
+                  c.notify(message)
+                }}
+              />
+            </div>
           </StudioDialog>
         )}
       </DialogLayer>

@@ -257,9 +257,12 @@ body{background:#080808}
 .director .editor:has(input[type=file]:disabled) button.primary { cursor: progress; }
 .director .utilities button[aria-current] { color: var(--accent); background: var(--pressed); }
 .director .save-label { min-width: 5em; text-align: right; }
-.director .save-label .unsaved,
-.director:has([data-unsaved=true]:not([inert] *)) .save-label .saved { display: none; }
-.director:has([data-unsaved=true]:not([inert] *)) .save-label .unsaved { display: inline; color: var(--warning); }
+.director .save-label :is(.bp-pending, .schedule-pending, .unsaved) { display:none; color:var(--warning); }
+.director:has(:is([data-unsaved=true], [data-pending-bp=true]):not([inert] *)) .save-label .saved { display:none; }
+.director:has([data-pending-bp=true]):not(:has([data-unsaved=true])) .save-label .bp-pending,
+.director:has([data-entry=bp][data-unsaved=true]:not([inert] *)) .save-label .bp-pending,
+.director:has([data-entry=schedule][data-unsaved=true]:not([inert] *)) .save-label .schedule-pending,
+.director:has([data-unsaved=true]:not([data-entry=bp],[data-entry=schedule],[inert] *)) .save-label .unsaved { display:inline; }
 .director .clock-readout strong { white-space: nowrap; }
 .director .match-strip .match-identity { flex: 1; }
 @media (max-width: 860px) {

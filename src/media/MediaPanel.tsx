@@ -10,7 +10,10 @@ import './media.css';
 
 function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) {
   const [message, setMessage] = useState('');
-  const [progress, setProgress] = useState('');
+  const [localProgress, update] = useState('');
+  const transfer = JSON.stringify([panel.uploads?.scope, kind]);
+  const progress = panel.uploads?.status[transfer] ?? localProgress;
+  const setProgress = (value: string) => panel.uploads ? panel.uploads.report(transfer, value) : update(value);
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef<MediaPanelProps | null>(panel);
   useLayoutEffect(() => {
@@ -59,7 +62,7 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
     setProgress('');
   };
   return <div className="cspl-media-line">
-    <input hidden multiple type="file" ref={input} aria-label={'上传' + names[kind]}
+    <input hidden multiple disabled={!!progress} type="file" ref={input} aria-label={'上传' + names[kind]}
       accept={video ? '.mp4,.webm' : '.mp3,.wav,.ogg'}
       onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
@@ -206,7 +209,7 @@ export function MediaPanel(panel: MediaPanelProps) {
         onClick={() => { setKind(key); setQuery(''); }}>{names[key]} <span>{tracks(config, key).length}</span></button>)}
     </div>
     <PlaylistSettings panel={panel} kind={kind} />
-    <FilePicker key={'upload-' + kind} panel={panel} kind={kind} />
+    <FilePicker key={'upload-' + kind + panel.uploads?.scope} panel={panel} kind={kind} />
     <div className="cspl-media-line">
       <input className="cspl-media-search" type="search" aria-label="搜索素材" placeholder="搜索名称或分组"
         value={query} onChange={event => setQuery(event.currentTarget.value)} />

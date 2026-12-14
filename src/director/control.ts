@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { activeEvent, importContext, type SeasonBook } from '../season/model'
 import { appendUploads, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
@@ -46,6 +47,7 @@ export type Monitor = Pick<
   obs: BroadcastStatus
   errors: string[]
   warnings: string[]
+  restoreError?: string
   storageError: string
 }
 export const desktop = window.director
@@ -54,9 +56,11 @@ class Failure extends Error {
     message: string,
     readonly info: {
       warnings?: string[]
+      confirmation?: { title: string; action: string }
       approved?: string[]
       liveRevision?: number
       conflict?: boolean
+      recheck?: boolean
       revision?: number
     },
   ) {
@@ -89,7 +93,7 @@ export async function upload(file: File) {
   }
 }
 
-export function useDirector() {
+export function useDirector(pendingBp: () => string) {
   const [state, set] = useState<Snapshot>()
   const [monitor, update] = useState<Monitor>()
   const [notice, setNotice] = useState({ message: '', id: 0 })
@@ -102,6 +106,19 @@ export function useDirector() {
   const [error, fail] = useState('')
   const [online, connect] = useState(false)
   const [saving, mark] = useState(false)
+  const [importError, setImportError] = useState('')
+  const [importing, setImporting] = useState(false)
+  const committing = useRef(false)
+  const returnToInput = useRef(false)
+  useLayoutEffect(() => {
+    if (importing || !returnToInput.current) return
+    returnToInput.current = false
+    const active = document.activeElement
+    if (active !== document.body && !active?.matches(':disabled, [inert] *')) return
+    document
+      .querySelector<HTMLElement>('dialog[open] textarea, .ss-panel textarea[aria-label="本场 BP 文本"], .ss-split textarea')
+      ?.focus({ preventScroll: true })
+  })
   const [undoCount, setCount] = useState(0)
   const current = useRef<Snapshot | undefined>(undefined)
   const version = useRef(0)
@@ -118,6 +135,7 @@ export function useDirector() {
   const heldRevision = useRef(-1)
   const { question, ask, answer } = useQuestion()
   async function leaveEditor() {
+    if (committing.current) return false
     const field = document.querySelector<HTMLElement>(
       '[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled',
     )
@@ -132,6 +150,13 @@ export function useDirector() {
         danger: true,
       })
     }
+    if (kind === 'action')
+      return confirmEdit({
+        title: '放弃未应用的动作？',
+        message: '当前动作还没有应用。取消后可继续编排，已配置的动作保持不变。',
+        action: '放弃修改',
+        danger: true,
+      })
     if (kind === 'event')
       return confirmEdit({
         title: '放弃赛事设置？',
@@ -162,12 +187,12 @@ export function useDirector() {
     const next = await api<Snapshot>('studio')
     if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
     if (!force && seq !== requestSeq.current) return
-    if (!force && (dirty.current || version.current > next.revision)) return
+    if (!force && (committing.current || dirty.current || version.current > next.revision)) return
     if (
       !force &&
       before &&
       before.studio.book.activeId !== next.studio.book.activeId &&
-      document.querySelector('.ss-panel [data-unsaved=true]:not([inert] *)')
+      document.querySelector('[data-unsaved=true]:not([inert] *)')
     ) {
       if (heldRevision.current !== next.revision)
         notify('另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
@@ -261,6 +286,43 @@ export function useDirector() {
     window.clearTimeout(scheduled.current)
     scheduled.current = window.setTimeout(() => void flush().catch(() => {}), 350)
   }
+  async function submitImport(book: SeasonBook) {
+    if (!state || committing.current) return false
+    committing.current = true
+    setImporting(true)
+    setImportError('')
+    const origin = state.studio
+    const event = activeEvent(origin.book)
+    try {
+      await flush()
+      const saved = current.current!
+      const latest = activeEvent(saved.studio.book)
+      if (importContext(event, origin.library) !== importContext(latest, saved.studio.library))
+        throw Error('比赛资料已变更，输入已保留。请重新核对。')
+      const studio = combine(origin, { ...origin, book }, saved.studio)
+      const next = await api<Snapshot>(
+        'studio',
+        { revision: saved.revision, studio, importEvent: event.id },
+        'PUT',
+      )
+      undo.current = [...undo.current.slice(-49), { before: saved.studio, after: studio }]
+      setCount(undo.current.length)
+      if (current.current !== saved) next.studio = combine(saved.studio, current.current!.studio, next.studio)
+      apply(next)
+      return true
+    } catch (e) {
+      if (!(e instanceof Failure && e.info.recheck)) {
+        if (document.querySelector('dialog[open]')) setImportError((e as Error).message)
+        else notify((e as Error).message)
+      }
+      returnToInput.current = true
+      return false
+    } finally {
+      committing.current = false
+      setImporting(false)
+      void refresh()
+    }
+  }
   function append(kind: Channel, items: Track[]) {
     const latest = current.current?.studio
     if (!state || !latest) return
@@ -294,6 +356,7 @@ export function useDirector() {
   }
   async function resolveDraft(keep: boolean) {
     if (!keep) {
+      if (!(await leaveEditor())) return
       if (
         !(await confirmEdit({
           title: '载入最新草稿？',
@@ -330,7 +393,13 @@ export function useDirector() {
     const key = cancel.current
     const epoch = actionEpoch.current
     try {
-      if (!fast) await flush()
+      if (!fast) {
+        if (committing.current) throw Error('正在写入导入内容，请稍后再试')
+        const prepared = current.current?.studio
+        await flush()
+        if (prepared !== current.current?.studio && JSON.stringify(prepared) !== JSON.stringify(current.current?.studio))
+          throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
+      }
       const request = {
         action,
         payload: { ...payload, epoch: payload.epoch ?? epoch, revision: version.current },
@@ -341,7 +410,11 @@ export function useDirector() {
         result = await api('action', request)
       } catch (e) {
         if (!(e instanceof Failure) || !e.info.warnings || key !== cancel.current) throw e
-        const accepted = await ask({ title: '上屏前确认', message: e.info.warnings, action: '确认继续' })
+        const accepted = await ask({
+          title: e.info.confirmation?.title ?? '上屏前确认',
+          message: e.info.warnings,
+          action: e.info.confirmation?.action ?? '确认继续',
+        })
         if (!accepted || key !== cancel.current) return
         if (dirty.current || request.payload.revision !== version.current) {
           notify('准备内容已改变，请核对预览后重新播出')
@@ -398,12 +471,21 @@ export function useDirector() {
       if (!document.hidden) void refresh()
     }
     document.addEventListener('visibilitychange', onVisible)
+    let reviewedBp: string | undefined
     const unsubscribe = desktop.onRequest(async (key) => {
       if (typeof key !== 'string') return ask(key)
       if (key === 'dismiss') return answer(false)
-      if ((key === 'sleep' || key === 'flush') && activeUploads) throw Error('请等待素材上传完成')
+      if (key === 'prepare-exit') {
+        reviewedBp = pendingBp()
+        return !!reviewedBp
+      }
+      const closing = key === 'flush' || key === 'flush-exit'
+      if ((key === 'sleep' || closing) && committing.current) return false
+      if ((key === 'sleep' || closing) && activeUploads) throw Error('请等待素材上传完成')
       if (key === 'sleep') {
         if (
+          pendingBp() ||
+          document.querySelector('[data-unsaved=true]:not([inert] *)') ||
           undo.current.length ||
           document.querySelector(
             '.shade[open],.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
@@ -413,10 +495,14 @@ export function useDirector() {
         await flush()
         return
       }
-      if (key === 'flush' && document.querySelector('[data-unsaved=true]:not([inert] *)'))
-        throw Error('表单尚未保存')
-      if (key === 'flush') await flush()
-      else await run(key)
+      if (!closing) {
+        await run(key)
+        return
+      }
+      if (document.querySelector('[data-unsaved=true]:not([inert] *)')) return false
+      await flush()
+      const pending = pendingBp()
+      return !pending || (key === 'flush-exit' && pending === reviewedBp)
     })
     return () => {
       window.clearInterval(timer)
@@ -453,6 +539,11 @@ export function useDirector() {
     flush,
     reverse,
     undoCount,
+    undoChangesEvent: undo.current.at(-1)?.before.book.activeId !== state?.studio.book.activeId,
+    importing,
+    submitImport,
+    importError,
+    clearImportError: () => setImportError(''),
     question,
     ask,
     confirmEdit,

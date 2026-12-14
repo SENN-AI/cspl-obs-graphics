@@ -14,6 +14,7 @@ export async function interlocks(a, library, page) {
   event.profile.actions = [
     { id: 'custom:go', label: '连播切换', steps: [step('game', 0), step('next', 1), step('matchup', 0)] },
     { id: 'custom:wait', label: '延迟播放', steps: [step('pause', 800)] },
+    { id: 'custom:display', label: '显示同步版', steps: [step('show', 0)] },
     { id: 'custom:cancel', label: '中断切换', steps: [step('opening', 1200)] },
   ]
   await call('studio', { revision: first.revision, studio: first.studio }, 'PUT')
@@ -38,6 +39,14 @@ export async function interlocks(a, library, page) {
   await action('opening')
   await action('emergency')
   const m = await monitor()
+  await action('show')
+  const oldRestore = await raw('action', {
+    action: 'restore',
+    payload: { expected: m.previous, liveVisible: false, liveRevision: m.live.revision, epoch: m.epoch },
+  })
+  assert.equal(oldRestore.status, 409)
+  assert.equal((await monitor()).live.template, m.live.template)
+  await action('emergency')
   await action('restore', { expected: m.previous })
   assert(!(await monitor()).live.visible)
   assert((await monitor()).live.revision > m.live.revision)
@@ -47,6 +56,17 @@ export async function interlocks(a, library, page) {
     assert.equal(staleRequest.status, 409)
     assert.deepEqual((await monitor()).live, hidden)
   }
+  const current = await call('studio')
+  const changed = structuredClone(current.studio)
+  changed.book.events[0].currentId = event.matches[0].id
+  const switched = await call('studio', { revision: current.revision, studio: changed }, 'PUT')
+  for (const key of ['show', 'custom:display']) {
+    const prompt = await raw('action', { action: key })
+    assert.equal(prompt.status, 409)
+    assert(prompt.data.warnings.some((line) => line.includes(go.live.match.teamA.name)))
+    assert(!(await monitor()).live.visible)
+  }
+  await call('studio', { revision: switched.revision, studio: current.studio }, 'PUT')
   await action('break', { hidden: true })
   await action('show')
   await until(async () => (await monitor()).media?.inBreak, '显示已同步中场')

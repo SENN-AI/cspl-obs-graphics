@@ -19,7 +19,7 @@ export type SeasonPanelProps = {
   leaveEditor?: () => Promise<boolean>;
   history?: React.ReactNode;
   library: LibraryState;
-  onChange: (next: SeasonBook) => Promise<boolean>;
+  onChange: (next: SeasonBook, reviewedImport?: boolean) => Promise<boolean>;
   notify: (msg: string) => void;
 };
 
@@ -128,8 +128,8 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     openTab(match.id, clearPaste);
     setFilter(locate(ordered(value.matches), match));
   }
-  function apply(value: SeasonEvent, matchId: string | undefined, message: string) {
-    save(value);
+  async function apply(value: SeasonEvent, matchId: string | undefined, message: string) {
+    if (!await onChange(updateEvent(book, value), true)) return;
     focus(value, matchId, view === 'bp' || view === 'quick' || view === 'list');
     if (!tabs.length && matchId) {
       const targetDate = value.matches.find(m => m.id === matchId)?.date;

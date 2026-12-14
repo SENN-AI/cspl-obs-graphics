@@ -122,7 +122,7 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
     onChange({ ...config, actions: [...presets, ...move(customItems, position, delta)] });
   }
 
-  return <details open className="bcast-section">
+  return <details open className="bcast-section" data-unsaved={!!draft} data-entry="action">
     <summary>动作编排与场景映射 <small>{customItems.length} 个自定义动作</small></summary>
     <div className="bcast-stack">
       <div className="bcast-row">

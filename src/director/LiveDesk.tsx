@@ -32,7 +32,7 @@ import { available as availableTracks } from '../media/model'
 import { Mixer, type MediaPanelProps } from '../media'
 import { listActions } from '../broadcast'
 import { type Control, desktop, api } from './control'
-import { captions, profile, scene, scenes, matchProfile, outputLabel, type Snapshot } from './model'
+import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, type Snapshot } from './model'
 
 type Props = { s: Snapshot; c: Control }
 const pinIcons: Record<string, LucideIcon> = {
@@ -269,29 +269,8 @@ export function LiveDesk({
   const comparing = !empty && compare && onair.revision > 0
   const draft = scene(studio, s.draft, empty ? 'opening' : selected)
   const outputTitle = outputLabel(onair)
-  const differs =
-    onair.eventId !== event.id ||
-    (!onair.card &&
-      ['bp', 'matchup'].includes(onair.template) &&
-      (onair.match.id !== draft.match.id ||
-        onair.match.date !== draft.match.date ||
-        onair.match.time !== draft.match.time ||
-        [onair.match.teamA.name, onair.match.teamB.name].sort().join(' / ') !==
-          [draft.match.teamA.name, draft.match.teamB.name].sort().join(' / ')))
-  async function displayOutput(action: 'show' | 'replay') {
-    if (
-      differs &&
-      !(await c.confirmEdit({
-        title: action === 'show' ? '显示另一场已同步画面？' : '重播另一场 BP？',
-        message: [
-          '即将播出：' + outputTitle,
-          '当前准备：' + (active ? identity(active) : event.name),
-          '只恢复已同步的内容，不会播出当前预览。',
-        ],
-        action: action === 'show' ? '显示已同步版' : '重播已同步 BP',
-      }))
-    )
-      return
+  const differs = differentOutput(onair, draft)
+  function displayOutput(action: 'show' | 'replay') {
     c.act(action, { liveRevision: onair.revision, epoch: c.monitor?.epoch ?? s.epoch })
   }
   const actions = listActions({ ...studio.obs, actions: profileData.actions })
@@ -621,6 +600,7 @@ export function LiveDesk({
                     )
                       c.act('restore', {
                         expected,
+                        liveVisible: onair.visible,
                         liveRevision: onair.revision,
                         epoch: c.monitor?.epoch ?? s.epoch,
                       })

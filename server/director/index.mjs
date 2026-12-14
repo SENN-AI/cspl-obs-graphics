@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createBroadcast } from '../broadcast/index.mjs'
 import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.ts'
-import { scene, matchProfile as profile, scenes, validateScene, outputLabel } from '../../src/director/model.ts'
+import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
 import { createDefaultBpPlayback } from '../../src/shared/state.ts'
 import { outputs, emptyPlayback, forTemplate, forMixer } from './air.mjs'
+import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 
 const bypass = new Set(['mute', 'emergency', 'hide', 'stop'])
@@ -40,8 +41,8 @@ export function installDirector(ctx) {
       studio: s.studio,
       draft: s.draft,
       live: s.live,
-      previous: s.previousLive?.revision,
-      previousLabel: s.previousLive?.revision ? outputLabel(s.previousLive) : undefined,
+      previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
+      previousLabel: canRestore(s.previousLive) ? outputLabel(s.previousLive) : undefined,
       clock: s.holdingCountdown,
       epoch,
       versions: store.versions(),
@@ -64,6 +65,26 @@ export function installDirector(ctx) {
     const proof = hash(JSON.stringify([action, contentFingerprint(draft), warnings])).toString('hex')
     return { draft, errors: result.errors, warnings, proof }
   }
+  function checkDisplay(action, state) {
+    const live = state.live
+    if (action === 'show' && live.visible) return
+    const prepared = scene(state.studio, state.draft, live.template === 'holding' ? 'break' : live.template)
+    if (!differentOutput(live, prepared)) return
+    const warnings = [
+      '即将播出：' + outputLabel(live),
+      '当前准备：' + outputLabel(prepared),
+      '只恢复已同步的内容，不会播出当前预览。',
+    ]
+    const proof = hash(JSON.stringify([action, live.revision, contentFingerprint(live), warnings])).toString('hex')
+    return {
+      errors: [],
+      warnings,
+      proof,
+      confirmation: action === 'show'
+        ? { title: '显示另一场已同步画面？', action: '显示已同步版' }
+        : { title: '重播另一场 BP？', action: '重播已同步 BP' },
+    }
+  }
   function requirements(action) {
     const steps = configuration().actions.find((a) => a.id === action)?.steps
     const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
@@ -76,6 +97,11 @@ export function installDirector(ctx) {
         state = { ...state, studio: { ...state.studio, book: chooseCurrent(state.studio.book, id) } }
       }
       if (['hide', 'game'].includes(target)) state = { ...state, live: { ...state.live, visible: false } }
+      if (target === 'show' || target === 'replay') {
+        const item = checkDisplay(target, state)
+        if (item) checks.push(item)
+        state = { ...state, live: { ...state.live, visible: true } }
+      }
       if (!Object.hasOwn(scenes, target)) continue
       const item = check(target, state)
       checks.push(item)
@@ -162,6 +188,8 @@ export function installDirector(ctx) {
       if (action === 'replay' && s.live.template !== 'bp') throw Error('当前播出版本不是 BP')
       if (!s.live.revision) throw Error('还没有已同步版本')
       if (s.live.visible && action === 'show') return
+      const check = checkDisplay(action, s)
+      if (check && !payload.approved?.includes(check.proof)) throw Error('播出目标已变化，请重新核对场次')
       commit({ live: { ...s.live, visible: true } })
       playback = forTemplate(playback, s.liveMedia ?? emptyPlayback(), s.live.template)
       if (action === 'replay' || (s.live.template === 'bp' && s.live.bpPlayback.phase === 'hidden')) {
@@ -191,17 +219,18 @@ export function installDirector(ctx) {
   app.get('/api/studio', (_req, res) => res.json(snapshot()))
   app.put('/api/studio', (req, res) => {
     try {
-      store.change(req.body.revision, req.body.studio, req.body.resolveAt)
+      store.change(req.body.revision, req.body.studio, req.body.resolveAt, req.body.importEvent)
       storageError = ''
       res.json(snapshot())
     } catch (error) {
       const disk = !!error.syscall
       const conflict = error.code === 'CONFLICT'
       res
-        .status(disk ? 507 : conflict || error.code === 'EXPIRED' ? 409 : 422)
+        .status(disk ? 507 : conflict || error.code === 'EXPIRED' || error.code === 'RECHECK' ? 409 : 422)
         .json({
           error: disk ? '资料保存失败，请检查磁盘空间和写入权限' : error.message,
           conflict,
+          recheck: error.code === 'RECHECK',
           revision: get().studioRevision,
         })
     }
@@ -216,11 +245,12 @@ export function installDirector(ctx) {
       clock: s.holdingCountdown,
       revision: s.studioRevision,
       live: s.live,
-      previous: s.previousLive?.revision,
-      previousLabel: s.previousLive?.revision ? outputLabel(s.previousLive) : undefined,
+      previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
+      previousLabel: canRestore(s.previousLive) ? outputLabel(s.previousLive) : undefined,
       obs: broadcast.status(),
       errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
       warnings: readiness.warnings,
+      restoreError: s.previousLive?.revision && !canRestore(s.previousLive) ? '上一版对阵资料不完整，无法恢复。请重新同步画面。' : '',
       storageError,
     })
   })
@@ -252,6 +282,7 @@ export function installDirector(ctx) {
     if (
       !bypass.has(action) &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
+        (payload.liveVisible !== undefined && payload.liveVisible !== get().live.visible) ||
         (payload.epoch !== undefined && payload.epoch !== epoch) ||
         (payload.revision !== undefined && payload.revision !== get().studioRevision))
     )
@@ -267,7 +298,7 @@ export function installDirector(ctx) {
       if (action === 'restore') {
         if (broadcast.status().busy) throw Error('请等待当前动作完成或执行紧急停止')
         const old = get().previousLive
-        if (!old?.revision || old.revision !== payload.expected) throw Error('上一版已经变化')
+        if (!canRestore(old) || old.revision !== payload.expected) throw Error('上一版已经变化')
         cancelBp()
         const media = get().previousMedia ?? emptyPlayback()
         const { visible, revision } = get().live
@@ -299,6 +330,7 @@ export function installDirector(ctx) {
             .json({
               warnings: [...new Set(warn.flatMap((c) => c.warnings))],
               liveRevision: get().live.revision,
+              confirmation: warn.length === 1 && ['show', 'replay'].includes(action) ? warn[0].confirmation : undefined,
               approved: checks.map((c) => c.proof),
               error: '请确认上屏素材',
             })

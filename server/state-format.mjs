@@ -86,12 +86,17 @@ export function validateStudio(studio) {
   }
 }
 
+export function canRestore(snapshot) {
+  return !!snapshot?.revision && match(snapshot.match) && validHolding(snapshot.holding)
+}
+
 export function readState(text) {
   return validateState(JSON.parse(text.replace(/^\uFEFF/, '')))
 }
 export function validateState(data) {
   if (!data?.draft?.match || !data.live?.match || !Array.isArray(data.draft.todayMatches))
     throw Error('资料结构异常，请从备份恢复')
+  if (!match(data.live.match) || !match(data.draft.match)) throw Error('当前对阵资料损坏，请从备份恢复')
   if (data.schema !== undefined && data.schema !== 1) throw Error('资料版本不支持')
   if (!data.studio && data.schema === undefined) return data
   if (data.schema !== 1 || !Number.isSafeInteger(data.studioRevision) || !data.history)
