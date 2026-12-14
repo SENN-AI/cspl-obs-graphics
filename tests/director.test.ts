@@ -135,6 +135,17 @@ it('本场对阵和 BP 结束画面只恢复可渲染且赛制有效的对阵', 
   expect(canRestore({ ...bp, bp: { ...bp.bp, mode: 'BO5' } })).toBe(false)
   expect(canRestore({ ...bp, bp: { ...bp.bp, sideChoices: {} } })).toBe(false)
 })
+it('冲突时整项核对自定义动作，不能拼接另一窗口的新名称或新步骤', () => {
+  const base = migrate(createReadyState())
+  matchProfile(base).actions = [{ id: 'custom:cue', label: '提示', steps: [{ kind: 'local', action: 'victory', delayMs: 0 }] }]
+  const edit = structuredClone(base)
+  const latest = structuredClone(base)
+  matchProfile(edit).actions[0].label = '胜利曲'
+  matchProfile(latest).actions[0].steps = [{ kind: 'local', action: 'stop', delayMs: 0 }]
+  expect(() => combineStudio(base, edit, latest)).toThrow(/同一字段/)
+  expect(matchProfile(combineStudio(base, edit, latest, true)).actions).toEqual(matchProfile(edit).actions)
+  expect(matchProfile(combineStudio(base, base, latest)).actions).toEqual(matchProfile(latest).actions)
+})
 it('撤销清除 BP 不会把原 BP 挂到新对手、赛制或图池，无关备注仍保留', () => {
   const original = migrate(createReadyState())
   const cleared = structuredClone(original)

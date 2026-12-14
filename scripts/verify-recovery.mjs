@@ -1,6 +1,78 @@
 import assert from 'node:assert/strict'
 import { fixture, seed, launch, until } from './desktop-harness.mjs'
 
+async function interruptedBp(a, output) {
+  for (const resume of ['show', 'bp']) {
+    await a.action('replay')
+    const playing = (await a.monitor()).live.bpPlayback
+    assert(playing.playing && playing.revealedCount === 0)
+    await a.action('emergency')
+    const stopped = (await a.monitor()).live
+    assert(!stopped.visible && !stopped.bpPlayback.playing)
+    await a.action(resume)
+    const { live } = await a.ack('中断后静态恢复 ' + resume)
+    assert(live.visible && live.bpPlayback.audioSuppressed && !live.bpPlayback.playing)
+    assert.equal(live.bpPlayback.runId, playing.runId)
+    assert.equal(live.bpPlayback.revealedCount, 7)
+    await until(async () => (await output.locator('.bp-card.is-revealed').count()) === 7, '中断后显示七图')
+  }
+}
+
+async function changedProgram({ w, call }, save) {
+  const editor = w.locator('[data-entry=action]')
+  const action = editor.getByLabel('选择动作')
+  await action.selectOption('custom:cue')
+  const delay = editor.getByLabel('执行前延时（毫秒）')
+  await delay.fill('100')
+  const changed = await call('studio')
+  const cue = (s) => s.studio.book.events[0].profile.actions.find((item) => item.id === 'custom:cue')
+  cue(changed).steps[0].action = 'stop'
+  await save(changed)
+  await editor.getByText(/此动作已在别处变更/).waitFor()
+  assert.equal(await delay.inputValue(), '100')
+  assert(await editor.getByRole('button', { name: '应用更改' }).isDisabled())
+  await editor.getByRole('button', { name: '放弃更改' }).click()
+  assert.equal(await editor.getByLabel('本地操作').inputValue(), 'stop')
+  assert.deepEqual(cue(await call('studio')), cue(changed))
+  await editor.getByRole('button', { name: '删除动作' }).click()
+  const renamed = await call('studio')
+  cue(renamed).label = '修改后的动作'
+  await save(renamed)
+  await editor.getByRole('button', { name: '确认删除动作' }).waitFor({ state: 'detached' })
+  assert.equal(await editor.getByLabel('动作名称').inputValue(), '修改后的动作')
+}
+
+async function removedEvent({ w, call, monitor }, save, click, other) {
+  const current = await call('studio')
+  current.studio.book.activeId = other.id
+  await save(current)
+  await until(async () => (await w.getByLabel('赛事与赛季').inputValue()) === other.id, '切换到待移除赛事')
+  await click('设置')
+  const keys = w.getByLabel('全局快捷键', { exact: true })
+  const enabled = await keys.isChecked()
+  await keys.click()
+  const removed = await call('studio')
+  removed.studio.book.events = removed.studio.book.events.filter((event) => event.id !== other.id)
+  removed.studio.book.activeId = removed.studio.book.events[0].id
+  await save(removed)
+  await w.locator('.inline-message').filter({ hasText: '原赛事已移除' }).waitFor()
+  const linked = w.getByLabel('启用联动')
+  await linked.check()
+  await w.locator('.conflict').waitFor()
+  const prompt = w.getByRole('alertdialog')
+  await click('载入最新草稿')
+  await prompt.getByRole('button', { name: '放弃修改', exact: true }).click()
+  await prompt.getByRole('button', { name: '放弃修改并载入' }).click()
+  await w.locator('.conflict').waitFor({ state: 'detached' })
+  await until(async () => (await keys.isChecked()) === enabled && !(await linked.isChecked()), '放弃旧表单')
+  await linked.check()
+  await until(async () => (await call('studio')).studio.obs.enabled, '重新载入后可保存')
+  await w.locator('.save-label[data-saving=false]').waitFor()
+  await click('撤销编辑')
+  await until(async () => !(await call('studio')).studio.obs.enabled, '重新载入后可再次保存撤销')
+  assert(!(await monitor()).live.visible)
+}
+
 export async function verifyRecovery(port, exe) {
   const root = await fixture()
   await seed(root)
@@ -21,6 +93,7 @@ export async function verifyRecovery(port, exe) {
     const other = { ...structuredClone(event), id: 'alternate', name: '另一赛事', matches: [], currentId: '' }
     initial.studio.book.events.push(other)
     event.profile.actions = [{ id: 'game', label: '进入比赛', steps: [{ kind: 'local', action: 'victory', delayMs: 0 }] }]
+    event.profile.actions.push({ id: 'custom:cue', label: '场间音乐', steps: [{ kind: 'local', action: 'victory', delayMs: 0 }] })
     await save(initial)
     await action('bp', { hidden: true })
     await action('opening')
@@ -40,7 +113,9 @@ export async function verifyRecovery(port, exe) {
     await prompt.waitFor({ state: 'hidden' })
     assert.deepEqual((await monitor()).live, restored.live)
     assert(!(await monitor()).media?.channels.victory)
+    await interruptedBp(a, output)
     await click('设置')
+    await changedProgram(a, save)
     await w.getByLabel('全局快捷键', { exact: true }).click()
     await switchEvent(other.id)
     const epoch = (await monitor()).epoch
@@ -109,6 +184,8 @@ export async function verifyRecovery(port, exe) {
     await click('确认放弃')
     await retained.waitFor({ state: 'detached' })
     assert(!(await monitor()).live.visible)
+    await removedEvent(a, save, click, other)
+    await log('interruption', { resumed: true, staleAction: true, staleDelete: true, removed: true })
     await log('recovery', { staticBp: true, remappedAudio: true, undo: true, continuedMerge: true, inlineBp: true })
   } catch (error) {
     console.error('恢复流程验收失败', error)

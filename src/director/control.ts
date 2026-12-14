@@ -287,10 +287,10 @@ export function useDirector(pendingBp: () => string) {
               : (e as Error).message,
         )
         throw e
-      } finally {
-        pending.current = null
       }
-    })()
+    })().finally(() => {
+      pending.current = null
+    })
     return pending.current
   }
   function change(studio: Studio, record = true) {
@@ -370,7 +370,7 @@ export function useDirector(pendingBp: () => string) {
     resolvingNow.current = true
     setResolving(true)
     try {
-      await resolveDraft(keep)
+      return await resolveDraft(keep)
     } finally {
       resolvingNow.current = false
       setResolving(false)
@@ -390,7 +390,7 @@ export function useDirector(pendingBp: () => string) {
         return
       await reload(true)
       notify('已载入最新草稿，播出不变')
-      return
+      return true
     }
     if (
       conflict &&

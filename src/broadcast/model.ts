@@ -68,6 +68,7 @@ export type BroadcastStatus = {
 };
 
 export type PanelProps = {
+  eventId?: string;
   config: BroadcastConfig;
   status: BroadcastStatus | null;
   onChange: (next: BroadcastConfig) => void;

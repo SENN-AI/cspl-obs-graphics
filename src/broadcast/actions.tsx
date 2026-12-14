@@ -4,7 +4,7 @@ import { maxDelay, maxSteps } from '../../server/broadcast/catalog.mjs';
 import { defaultProgram, listActions, localActions } from './model';
 import type { LocalAction, PanelProps, Program, Step } from './model';
 
-type EditorProps = Pick<PanelProps, 'config' | 'onChange' | 'status' | 'notify'> & {
+type EditorProps = Pick<PanelProps, 'eventId' | 'config' | 'onChange' | 'status' | 'notify'> & {
   execute: (id: string) => void;
 };
 
@@ -72,9 +72,11 @@ function StepFields({ step, update, prefix }: { step: Step; update: (value: Step
   </div>;
 }
 
-export function Actions({ config, onChange, status, execute, notify }: EditorProps) {
+export function Actions({ eventId, config, onChange, status, execute, notify }: EditorProps) {
   const [selected, setSelected] = useState('today');
-  const [draft, setDraft] = useState<Program | null>(null);
+  const [editing, setEditing] = useState<{ draft: Program; original: string }>();
+  const draft = editing?.draft;
+  const stamp = (key: string) => JSON.stringify([eventId, key, config.actions.find(item => item.id === key)]);
   const [confirm, setConfirm] = useState('');
   const prefix = useId();
   const all = listActions(config);
@@ -85,14 +87,16 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
   const custom = program.id.startsWith('custom:');
   const customItems = config.actions.filter(item => item.id.startsWith('custom:'));
   const position = customItems.findIndex(item => item.id === id);
-  const issue = invalid(program) || (custom && all.some(item =>
+  const stale = editing && editing.original !== stamp(program.id);
+  const issue = stale ? '此动作已在别处变更或移除。输入已保留，请记下修改，放弃更改后核对最新步骤。'
+    : invalid(program) || (custom && all.some(item =>
     item.id !== program.id && item.label.trim() === program.label.trim()) ? '请使用不同的动作名称' : '');
   const mapped = program.steps.some(step => step.kind !== 'local');
   const busy = Boolean(status?.busy);
 
   function edit(next: Program | null) {
     setConfirm('');
-    setDraft(next);
+    setEditing(next ? { draft: next, original: editing?.original ?? stamp(next.id) } : undefined);
   }
 
   function steps(next: Step[]) {
@@ -112,6 +116,7 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
   }
 
   function remove() {
+    if (confirm !== stamp(id)) return;
     onChange({ ...config, actions: config.actions.filter(item => item.id !== id) });
     if (custom) setSelected('today');
     edit(null);
@@ -128,7 +133,7 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
       <div className="bcast-row">
         <label className="bcast-grow">选择动作
           <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
-            {draft && draft.id !== id && <option value={draft.id}>新建自定义动作</option>}
+            {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建自定义动作'}</option>}
             {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </label>
@@ -170,10 +175,10 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
           <button type="button" onClick={() => edit(null)}>放弃更改</button>
         </> : <>
           <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
-          {saved && (confirm === id ? <>
+          {saved && (confirm === stamp(id) ? <>
             <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除动作' : '确认恢复预设'}</button>
             <button type="button" onClick={() => setConfirm('')}>取消</button>
-          </> : <button type="button" onClick={() => setConfirm(id)}>{custom ? '删除动作' : '恢复预设'}</button>)}
+          </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删除动作' : '恢复预设'}</button>)}
         </>}
       </div>
     </div>

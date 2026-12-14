@@ -100,6 +100,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         <details id="setting-1" open>
           <summary>OBS 连接与自动动作</summary>
           <BroadcastPanel
+            eventId={s.studio.book.activeId}
             config={config}
             status={m?.obs ?? null}
             onChange={({ actions, ...obs }) => {

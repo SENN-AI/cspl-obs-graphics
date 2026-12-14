@@ -8,6 +8,11 @@ const conflict = (field) => Object.assign(Error('同一字段已被其他窗口�
 export function combine(base, edit, latest, field = '', preferEdit = false) {
   if (same(base, edit) || same(edit, latest)) return latest
   if (same(base, latest)) return edit
+  // Never combine a stale action name with another window's steps.
+  if (/\/profile\/actions\/[^/]+$/.test(field)) {
+    if (preferEdit) return edit
+    throw conflict(field)
+  }
   if ([base, edit, latest].every(keyed)) {
     const merged = combine(map(base), map(edit), map(latest), field, preferEdit)
     const ids = (items) => items.map((i) => i.id)

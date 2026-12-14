@@ -61,6 +61,7 @@ function App() {
   const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
   const tabSessions = useRef(new Map<string, TabSession>())
   const importSession = useRef(0)
+  const [editorKey, resetEditor] = useState(0)
   const [transfers, setTransfers] = useState<Record<string, string>>({})
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
@@ -261,7 +262,7 @@ function App() {
               </button>
             </div>
           </header>
-          <section className="canvas" key={page} inert={c.importing}>
+          <section className="canvas" key={page + editorKey} inert={c.importing}>
             {page === '直播台' && (
               <LiveDesk
                 {...props}
@@ -408,7 +409,12 @@ function App() {
           </button>
           <button
             disabled={c.resolving}
-            onClick={() => void c.resolve(false).catch((e) => c.notify(String(e)))}
+            onClick={async () => {
+              if (await c.resolve(false).catch((e) => c.notify(String(e)))) {
+                setImport(undefined)
+                resetEditor((value) => value + 1)
+              }
+            }}
           >
             载入最新草稿
           </button>

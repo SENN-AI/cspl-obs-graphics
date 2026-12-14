@@ -10,6 +10,16 @@ import { outputs, emptyPlayback, forTemplate, forMixer, program } from './air.mj
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 
+function staticBp(live) {
+  return {
+    ...createDefaultBpPlayback(),
+    runId: live.bpPlayback?.runId || 0,
+    audioSuppressed: true,
+    phase: live.bpPlayback?.phase === 'matchup' ? 'matchup' : 'complete',
+    revealedCount: 7,
+  }
+}
+
 function restoreLabel(live) {
   const label = outputLabel(live)
   if (live.template !== 'bp') return label
@@ -152,7 +162,7 @@ export function installDirector(ctx) {
       bpPlayback: { ...createDefaultBpPlayback(), runId: old.bpPlayback?.runId || 0 },
     }
     if (same && action === 'bp' && old.bpPlayback?.phase !== 'hidden')
-      live.bpPlayback = { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined }
+      live.bpPlayback = staticBp(old)
     cancelBp()
     commit({
       previousLive: old.revision ? old : null,
@@ -219,9 +229,13 @@ export function installDirector(ctx) {
       if (s.live.visible && action === 'show') return
       const check = checkDisplay(action, s)
       if (check && !payload.approved?.includes(check.proof)) throw Error('播出目标已变化，请重新核对场次')
-      commit({ live: { ...s.live, visible: true } })
+      const bp = s.live.template === 'bp'
+      const restart = action === 'replay' || (bp && s.live.bpPlayback?.phase === 'hidden')
+      const live = { ...s.live, visible: true }
+      if (bp && !restart) live.bpPlayback = staticBp(s.live)
+      commit({ live })
       playback = forTemplate(playback, s.liveMedia ?? emptyPlayback(), s.live.template)
-      if (action === 'replay' || (s.live.template === 'bp' && s.live.bpPlayback.phase === 'hidden')) {
+      if (restart) {
         if (!startBp()) throw Error(storageError)
         command('restart:bp')
       } else {
@@ -336,15 +350,7 @@ export function installDirector(ctx) {
           ...old,
           visible,
           revision: revision + 1,
-          bpPlayback: {
-            ...createDefaultBpPlayback(),
-            runId: old.bpPlayback?.runId || 0,
-            audioSuppressed: true,
-            ...(old.template === 'bp' && {
-              phase: old.bpPlayback?.phase === 'matchup' ? 'matchup' : 'complete',
-              revealedCount: 7,
-            }),
-          },
+          bpPlayback: old.template === 'bp' ? staticBp(old) : createDefaultBpPlayback(),
         }
         // A hidden restore must be safe to show later, before replacing the current output.
         program({ ...live, visible: true })
