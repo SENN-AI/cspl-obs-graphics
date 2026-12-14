@@ -10,6 +10,13 @@ import { outputs, emptyPlayback, forTemplate, forMixer, program } from './air.mj
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 
+function restoreLabel(live) {
+  const label = outputLabel(live)
+  if (live.template !== 'bp') return label
+  return label + (live.bpPlayback?.phase === 'matchup' ? ' · 恢复最终对阵，不播放 BP 音乐' : ' · 静态显示七张地图，不播放 BP 音乐')
+}
+
+const actionNames = { ...actionLabels, game: '进入比赛', pause: '播放暂停曲', victory: '播放胜利曲' }
 const hash = (value) => createHash('sha256').update(value).digest()
 const equal = (a, b) => timingSafeEqual(hash(a), hash(b))
 export function installDirector(ctx) {
@@ -43,7 +50,7 @@ export function installDirector(ctx) {
       draft: s.draft,
       live: s.live,
       previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
-      previousLabel: canRestore(s.previousLive) ? outputLabel(s.previousLive) : undefined,
+      previousLabel: canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
       clock: s.holdingCountdown,
       epoch,
       versions: store.versions(),
@@ -100,13 +107,15 @@ export function installDirector(ctx) {
     const checks = []
     const remapped = steps && Object.hasOwn(actionLabels, action) &&
       (steps.length !== 1 || steps[0].kind !== 'local' || steps[0].action !== action || steps[0].delayMs)
-    if (remapped && (['stop', 'hide', 'mute', 'show', 'replay'].includes(action) ||
-      steps.some((step) => step.kind !== 'local' || Object.hasOwn(scenes, step.action) ||
-        ['show', 'replay', 'next', 'game', 'hide'].includes(step.action)))) {
-      const { receipt } = plan(action, payload, config)
+    if (remapped) {
+      const job = plan(action, payload, config)
+      const sequence = job.steps.map((step) => {
+        const label = step.kind === 'local' ? actionNames[step.action] : step.label
+        return step.delayMs ? '等待 ' + step.delayMs + ' 毫秒后' + label : label
+      })
       checks.push({
         errors: [],
-        warnings: ['“' + receipt.label + '”已重新编排，将执行：' + receipt.steps.map((step) => step.label).join(' → ')],
+        warnings: ['“' + actionNames[action] + '”已重新编排，将执行：' + sequence.join(' → ')],
         proof: hash(JSON.stringify([action, steps, state.studioRevision, epoch])).toString('hex'),
         confirmation: { title: '执行重新编排的动作？', action: '执行这些步骤' },
       })
@@ -142,7 +151,8 @@ export function installDirector(ctx) {
       ...structuredClone(planned),
       bpPlayback: { ...createDefaultBpPlayback(), runId: old.bpPlayback?.runId || 0 },
     }
-    if (same && action === 'bp' && old.bpPlayback?.phase !== 'hidden') live.bpPlayback = old.bpPlayback
+    if (same && action === 'bp' && old.bpPlayback?.phase !== 'hidden')
+      live.bpPlayback = { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined }
     cancelBp()
     commit({
       previousLive: old.revision ? old : null,
@@ -265,7 +275,7 @@ export function installDirector(ctx) {
       revision: s.studioRevision,
       live: s.live,
       previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
-      previousLabel: canRestore(s.previousLive) ? outputLabel(s.previousLive) : undefined,
+      previousLabel: canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
       obs: broadcast.status(),
       errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
       warnings: readiness.warnings,
@@ -326,7 +336,15 @@ export function installDirector(ctx) {
           ...old,
           visible,
           revision: revision + 1,
-          bpPlayback: { ...old.bpPlayback, playing: false, audioSuppressed: true, animateIndex: undefined },
+          bpPlayback: {
+            ...createDefaultBpPlayback(),
+            runId: old.bpPlayback?.runId || 0,
+            audioSuppressed: true,
+            ...(old.template === 'bp' && {
+              phase: old.bpPlayback?.phase === 'matchup' ? 'matchup' : 'complete',
+              revealedCount: 7,
+            }),
+          },
         }
         // A hidden restore must be safe to show later, before replacing the current output.
         program({ ...live, visible: true })
@@ -354,7 +372,7 @@ export function installDirector(ctx) {
             .json({
               warnings: [...new Set(warn.flatMap((c) => c.warnings))],
               liveRevision: get().live.revision,
-              confirmation: warn.length === 1 && ['show', 'replay', 'stop', 'hide', 'mute'].includes(action) ? warn[0].confirmation : undefined,
+              confirmation: warn.length === 1 ? warn[0].confirmation : undefined,
               approved: checks.map((c) => c.proof),
               error: '请确认上屏素材',
             })

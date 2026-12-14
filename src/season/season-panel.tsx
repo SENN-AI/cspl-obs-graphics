@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LibraryState } from '../shared/state.js';
 import {
   activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, ordered, refreshTeam, schedulePage, setMatch, statuses,
@@ -14,6 +14,7 @@ import './season.css';
 export type SeasonPanelProps = {
   book: SeasonBook;
   initialTabs?: TabSession;
+  removedTabs?: TabSession[];
   rememberTabs?: (session: TabSession) => void;
   popOut?: () => void;
   leaveEditor?: () => Promise<boolean>;
@@ -43,7 +44,37 @@ function searchable(m: SeasonMatch, library: LibraryState) {
   return keyOf([identity(m), m.note, ...aliases].join(' '));
 }
 
-function Workspace({ book, library, onChange, notify, event, initialTabs, rememberTabs, popOut, history, leaveEditor }: SeasonPanelProps & { event: SeasonEvent }) {
+function PendingBp({ label, text, reason, reopen, discard, notify }: {
+  label: string; text: string; reason: string; reopen?: () => void; discard: () => void; notify: (msg: string) => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('已复制 BP 文本，尚未导入');
+    } catch {
+      field.current?.select();
+      notify('无法访问剪贴板，请手动复制已选中的 BP 文本');
+    }
+  }
+  return <section className="ss-surface ss-stack" data-pending-bp="true" aria-label={'尚未导入的 BP · ' + label}>
+    <div className="ss-bar"><h3>尚未导入的 BP</h3><span>{label}</span></div>
+    <small>{reason}，文本仅保留在本窗口。</small>
+    <textarea readOnly rows={2} ref={field} value={text} aria-label="保留的 BP 文本" />
+    <div className="ss-bar">
+      {reopen && <button onClick={reopen}>重新打开场次</button>}
+      <button onClick={copy}>复制文本</button>
+      {confirm ? <>
+        <span className="ss-warning" role="alert">放弃后无法找回这段输入。</span>
+        <button onClick={() => setConfirm(false)}>取消</button>
+        <button onClick={discard}>确认放弃</button>
+      </> : <button className="ss-end ss-subtle" onClick={() => setConfirm(true)}>放弃输入</button>}
+    </div>
+  </section>;
+}
+
+function Workspace({ book, library, onChange, notify, event, initialTabs, removedTabs = [], rememberTabs, popOut, history, leaveEditor }: SeasonPanelProps & { event: SeasonEvent }) {
   const [view, setView] = useState<View>('list');
   const [bpTarget, setBpTarget] = useState<SeasonMatch>();
   const matches = ordered(event.matches).map(m => ({
@@ -71,12 +102,12 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     rememberTabs?.(next);
   }
   function changeTabs(ids: string[], active?: string) {
-    remember({ eventId: event.id, ids, active, paste });
+    remember({ ...session, ids, active });
   }
   function openTab(id: string, clearPaste = false) {
     const ids = tabs.map(item => item.id);
     remember({
-      eventId: event.id, ids: ids.includes(id) ? ids : [...ids, id], active: id,
+      ...session, ids: ids.includes(id) ? ids : [...ids, id], active: id,
       paste: clearPaste ? { ...paste, [id]: '' } : paste,
     });
   }
@@ -131,7 +162,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
   }
   async function apply(value: SeasonEvent, matchId: string | undefined, message: string) {
     if (!await onChange(updateEvent(book, value), true)) return;
-    focus(value, matchId, view === 'bp' || view === 'quick' || view === 'list');
+    focus(value, matchId, view === 'list');
     if (!tabs.length && matchId) {
       const targetDate = value.matches.find(m => m.id === matchId)?.date;
       const ids = ordered(value.matches).filter(item => item.date === targetDate).slice(0, 4).map(item => item.id);
@@ -180,6 +211,21 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
   return <div className="ss-stack ss-workspace">
     <MatchTabs tabs={tabs} active={selected?.id} current={current?.id} select={openTab}
       close={closeTab} add={() => add(false)} popOut={popOut} />
+    {[session, ...removedTabs].flatMap(saved => Object.entries(saved.paste ?? {}).map(([id, text]) => {
+      if (!text.trim()) return null;
+      const sameEvent = saved.eventId === event.id;
+      const match = sameEvent ? byId.get(id) : undefined;
+      if (match && !match.bp && session.ids.includes(id)) return null;
+      const reason = !sameEvent ? '原赛事已移除' : !match ? '原场次已移除' : match.bp ? '本场已有 BP' : '场次标签已关闭';
+      return <PendingBp key={JSON.stringify([saved.eventId, id])} label={saved.labels?.[id] ?? ''} text={text}
+        reason={reason} notify={notify} reopen={match && !match.bp ? () => focus(event, id) : undefined}
+        discard={() => {
+          const next = { ...saved, paste: { ...saved.paste, [id]: '' } };
+          if (sameEvent) remember(next);
+          else rememberTabs?.(next);
+          notify('已放弃这段输入，草稿和播出不变');
+        }} />;
+    }))}
     <div className="ss-columns">
       <section className="ss-surface ss-stack ss-schedule">
         <div className="ss-bar">
@@ -243,7 +289,12 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
       {selected ? <MatchEditor key={selected.id} event={event} match={selected} library={library} save={edit}
         bpEntry={<BpImport {...importProps} match={selected} entry={{
           text: paste[selected.id] || '',
-          change: text => remember({ ...session, paste: { ...paste, [selected.id]: text } }),
+          change: text => remember({
+            ...session, paste: { ...paste, [selected.id]: text },
+            labels: paste[selected.id]?.trim() ? session.labels : {
+              ...session.labels, [selected.id]: event.name + ' · ' + identity(selected),
+            },
+          }),
         }} />}
         openBp={() => { setBpTarget(selected); setView('bp'); }} remove={() => remove(selected.id)}
         choose={() => { onChange(chooseCurrent(book, selected.id)); focus(event, selected.id); notify('已设为本场，预告与挂机跟随本场所在页'); }} />

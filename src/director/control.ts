@@ -50,6 +50,9 @@ export type Monitor = Pick<
   restoreError?: string
   storageError: string
 }
+function withEvent(studio: Studio, activeId: string) {
+  return { ...studio, book: { ...studio.book, activeId } }
+}
 export const desktop = window.director
 class Failure extends Error {
   constructor(
@@ -132,7 +135,7 @@ export function useDirector(pendingBp: () => string) {
   const actionEpoch = useRef(0)
   const cancel = useRef(0)
   const requestSeq = useRef(0)
-  const heldRevision = useRef(-1)
+  const held = useRef<{ editor: string; remote: string; removed: boolean } | undefined>(undefined)
   const { question, ask, answer } = useQuestion()
   async function leaveEditor() {
     if (committing.current) return false
@@ -182,13 +185,28 @@ export function useDirector(pendingBp: () => string) {
     current.current = next
     set(next)
   }
-  function holdEditor(next: Snapshot) {
-    const active = current.current?.studio.book.activeId
-    if (!active || active === next.studio.book.activeId || !document.querySelector('[data-unsaved=true]')) return false
-    if (heldRevision.current !== next.revision)
-      notify('另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
-    heldRevision.current = next.revision
-    return true
+  // Keep the editor on its event without changing the service's selection or its revision baseline.
+  function forEditor(next: Snapshot) {
+    const previous = current.current
+    const editor = previous?.studio.book.activeId
+    const remote = next.studio.book.activeId
+    if (!previous || !editor || editor === remote || !document.querySelector('[data-unsaved=true]')) {
+      held.current = undefined
+      return next
+    }
+    const removed = !next.studio.book.events.some((event) => event.id === editor)
+    if (held.current?.remote !== remote || held.current.removed !== removed)
+      notify(removed
+        ? '原赛事已移除。输入仍在本窗口，请先复制内容再返回。'
+        : '另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
+    held.current = { editor, remote, removed }
+    if (removed) return previous
+    return { ...next, studio: withEvent(next.studio, editor), draft: previous.draft, versions: [] }
+  }
+  function forService(studio: Studio) {
+    const selection = held.current
+    if (selection?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
+    return selection && studio.book.activeId === selection.editor ? withEvent(studio, selection.remote) : studio
   }
   async function reload(force = false, seq = requestSeq.current) {
     const before = current.current
@@ -196,9 +214,9 @@ export function useDirector(pendingBp: () => string) {
     if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
     if (!force && seq !== requestSeq.current) return
     if (!force && (committing.current || dirty.current || version.current > next.revision)) return
-    if (!force && holdEditor(next)) return
+    if (force) held.current = undefined
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
-    apply(next)
+    apply(force ? next : forEditor(next))
     connect(true)
     fail('')
     block.current = false
@@ -220,7 +238,8 @@ export function useDirector(pendingBp: () => string) {
       if (seq !== requestSeq.current) return
       actionEpoch.current = Math.max(actionEpoch.current, info.epoch)
       update(info)
-      if (!current.current || (!dirty.current && version.current < info.revision)) await reload(false, seq)
+      const released = held.current && !document.querySelector('[data-unsaved=true]')
+      if (!current.current || (!dirty.current && (version.current < info.revision || released))) await reload(false, seq)
       if (seq === requestSeq.current) connect(true)
     } catch {
       if (seq === requestSeq.current) connect(false)
@@ -242,18 +261,18 @@ export function useDirector(pendingBp: () => string) {
           const saved = current.current
           const next = await api<Snapshot>(
             'studio',
-            { revision: saved.revision, studio: saved.studio, resolveAt: resolveAt.current },
+            { revision: saved.revision, studio: forService(saved.studio), resolveAt: resolveAt.current },
             'PUT',
           )
           resolveAt.current = undefined
           setConflict(undefined)
-          // Keep the original revision with a held editor. A newer revision would target the other event.
-          const held = holdEditor(next)
+          const accepted = forEditor(next)
+          if (held.current?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
           if (current.current === saved) {
             dirty.current = false
-            if (!held) apply(next)
+            apply(accepted)
             mark(false)
-          } else if (!held) apply({ ...next, studio: combineStudio(saved.studio, current.current.studio, next.studio) })
+          } else apply({ ...accepted, studio: combineStudio(saved.studio, current.current.studio, accepted.studio) })
           fail('')
         }
       } catch (e) {
@@ -302,19 +321,18 @@ export function useDirector(pendingBp: () => string) {
       const studio = combineStudio(origin, { ...origin, book }, saved.studio)
       const next = await api<Snapshot>(
         'studio',
-        { revision: saved.revision, studio, importEvent: event.id },
+        { revision: saved.revision, studio: forService(studio), importEvent: event.id },
         'PUT',
       )
       undo.current = [...undo.current.slice(-49), { before: saved.studio, after: studio }]
       setCount(undo.current.length)
       if (current.current !== saved) next.studio = combineStudio(saved.studio, current.current!.studio, next.studio)
+      held.current = undefined
       apply(next)
       return true
     } catch (e) {
-      if (!(e instanceof Failure && e.info.recheck)) {
-        if (document.querySelector('dialog[open]')) setImportError((e as Error).message)
-        else notify((e as Error).message)
-      }
+      if (document.querySelector('dialog[open]')) setImportError((e as Error).message)
+      else notify((e as Error).message)
       returnToInput.current = true
       return false
     } finally {
@@ -392,6 +410,7 @@ export function useDirector(pendingBp: () => string) {
     if (committing.current) throw Error('正在写入导入内容，请稍后再试')
     const prepared = current.current?.studio
     await flush()
+    if (held.current) throw Error('另一窗口已切换赛事，请先完成或放弃当前输入。')
     const latest = current.current?.studio
     if (
       prepared !== latest &&
@@ -411,7 +430,7 @@ export function useDirector(pendingBp: () => string) {
       if (!fast) await prepare((studio) => payload.hidden ? studio : actionContext(studio, action))
       const request = {
         action,
-        payload: { ...payload, epoch: payload.epoch ?? epoch, revision: version.current },
+        payload: { ...payload, epoch: payload.epoch ?? epoch, revision: held.current ? -1 : version.current },
       }
       if (key !== cancel.current) return
       let result

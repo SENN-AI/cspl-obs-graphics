@@ -288,6 +288,9 @@ function App() {
             {page === '赛事管理' && (
               <SeasonPanel
                 initialTabs={tabSessions.current.get(event.id)}
+                removedTabs={[...tabSessions.current.values()].filter(
+                  (session) => !studio.book.events.some((item) => item.id === session.eventId),
+                )}
                 leaveEditor={c.leaveEditor}
                 rememberTabs={(session) => {
                   tabSessions.current.set(session.eventId, session)

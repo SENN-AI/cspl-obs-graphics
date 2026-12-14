@@ -3,7 +3,7 @@ import { PanelsTopLeft, Plus, X } from 'lucide-react';
 import { fixture, identity } from './match-editor.js';
 import type { SeasonMatch } from './model.js';
 
-export type TabSession = { eventId: string; ids: string[]; active?: string; paste?: Record<string, string> };
+export type TabSession = { eventId: string; ids: string[]; active?: string; paste?: Record<string, string>; labels?: Record<string, string> };
 
 type Props = {
   tabs: SeasonMatch[];
