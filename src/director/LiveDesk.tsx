@@ -8,7 +8,7 @@ import {
   EyeOff,
   Gamepad2,
   Music2,
-  Pause,
+  Music,
   Play,
   Square,
   Volume2,
@@ -28,10 +28,11 @@ import { useHoldingSeconds } from '../shared/use-holding-seconds'
 import { getHoldingRemainingSeconds } from '../shared/state'
 import { isDraftSynced } from '../shared/control-workflow'
 import { PreviewFrame } from '../main'
+import { available as availableTracks } from '../media/model'
 import { Mixer, type MediaPanelProps } from '../media'
 import { listActions } from '../broadcast'
 import { type Control, desktop, api } from './control'
-import { captions, profile, scene, scenes, type Snapshot } from './model'
+import { captions, profile, scene, scenes, matchProfile, outputLabel, type Snapshot } from './model'
 
 type Props = { s: Snapshot; c: Control }
 const pinIcons: Record<string, LucideIcon> = {
@@ -147,35 +148,53 @@ export function TimeControls({ s, c }: Props) {
     </section>
   )
 }
-export function Cues({ c }: Pick<Props, 'c'>) {
+function Cues({ s, c }: Props) {
   const media = c.monitor?.media
   const muted = media?.muted && !media.cold
+  const config = matchProfile(s.studio)
+  const paused = !!media?.channels.pause
+  function cue(key: 'pause' | 'victory') {
+    const program = config.actions.find((item) => item.id === key)
+    const mapped = program?.steps.some((step) => step.kind !== 'local' || step.action !== key)
+    const available = !!mapped || availableTracks(config.media, key).length > 0
+    const name = key === 'pause' ? '暂停' : '胜利'
+    return { available, text: mapped ? '执行' + name + '动作' : '播放' + name + '曲' }
+  }
+  const pause = cue('pause')
+  const victory = cue('victory')
+  const missing = [!paused && !pause.available && '暂停', !victory.available && '胜利'].filter(Boolean)
   return (
-    <div className="inline cue-buttons">
-      <button
-        className={media?.channels.pause ? 'selected' : ''}
-        onClick={() => c.act(media?.channels.pause ? 'resume' : 'pause')}
-      >
-        <Pause />
-        {media?.channels.pause ? '恢复比赛' : '暂停音乐'}
-      </button>
-      <button onClick={() => c.act('victory')}>
-        <Trophy />
-        胜利音乐
-      </button>
-      <button onClick={() => c.act('stop')}>
-        <Square />
-        停提示音
-      </button>
-      <button
-        aria-label={muted ? '取消静音' : '全部静音'}
-        title={muted ? '取消静音' : '全部静音'}
-        aria-pressed={!!muted}
-        onClick={() => c.act(muted ? 'unmute' : 'mute')}
-      >
-        {muted ? <VolumeX /> : <Volume2 />}
-      </button>
-    </div>
+    <>
+      <div className="inline cue-buttons">
+        <button
+          disabled={!paused && !pause.available}
+          className={paused ? 'selected' : ''}
+          onClick={() => c.act(paused ? 'resume' : 'pause')}
+        >
+          {paused ? <Play /> : <Music />}
+          {paused ? '恢复比赛' : pause.text}
+        </button>
+        <button disabled={!victory.available} onClick={() => c.act('victory')}>
+          <Trophy />
+          {victory.text}
+        </button>
+        <button onClick={() => c.act('stop')}>
+          <Square />
+          停提示音
+        </button>
+        <button
+          aria-label={muted ? '取消静音' : '全部静音'}
+          title={muted ? '取消静音' : '全部静音'}
+          aria-pressed={!!muted}
+          onClick={() => c.act(muted ? 'unmute' : 'mute')}
+        >
+          {muted ? <VolumeX /> : <Volume2 />}
+        </button>
+      </div>
+      {!!missing.length && (
+        <small className="cue-hint">到「素材库 → 音乐与视频」添加或启用{missing.join('、')}曲</small>
+      )}
+    </>
   )
 }
 export function Stop({ c }: Pick<Props, 'c'>) {
@@ -207,7 +226,7 @@ export function OutputLine({ s, c }: Props) {
         <Radio />
         {!c.online ? '最后状态' : air.visible ? '输出显示中' : '输出已隐藏'}
       </span>
-      {air.revision > 0 && <b>{captions[air.card || air.template]}</b>}
+      {air.revision > 0 && <b title={outputLabel(air)}>{outputLabel(air)}</b>}
       {c.online && !!m?.connected && (
         <small>{ack?.error ? '输出异常' : arrived ? '输出已确认' : '等待回执'}</small>
       )}
@@ -249,6 +268,32 @@ export function LiveDesk({
   const prereq = !empty && selected === 'bp' && !active?.bp
   const comparing = !empty && compare && onair.revision > 0
   const draft = scene(studio, s.draft, empty ? 'opening' : selected)
+  const outputTitle = outputLabel(onair)
+  const differs =
+    onair.eventId !== event.id ||
+    (!onair.card &&
+      ['bp', 'matchup'].includes(onair.template) &&
+      (onair.match.id !== draft.match.id ||
+        onair.match.date !== draft.match.date ||
+        onair.match.time !== draft.match.time ||
+        [onair.match.teamA.name, onair.match.teamB.name].sort().join(' / ') !==
+          [draft.match.teamA.name, draft.match.teamB.name].sort().join(' / ')))
+  async function displayOutput(action: 'show' | 'replay') {
+    if (
+      differs &&
+      !(await c.confirmEdit({
+        title: action === 'show' ? '显示另一场已同步画面？' : '重播另一场 BP？',
+        message: [
+          '即将播出：' + outputTitle,
+          '当前准备：' + (active ? identity(active) : event.name),
+          '只恢复已同步的内容，不会播出当前预览。',
+        ],
+        action: action === 'show' ? '显示已同步版' : '重播已同步 BP',
+      }))
+    )
+      return
+    c.act(action, { liveRevision: onair.revision, epoch: c.monitor?.epoch ?? s.epoch })
+  }
   const actions = listActions({ ...studio.obs, actions: profileData.actions })
   const pins = profileData.pins
   const label = (k: string) => captions[k] ?? actions.find((a) => a.id === k)?.label ?? k
@@ -372,6 +417,7 @@ export function LiveDesk({
                   return (
                     <button
                       key={key}
+                      aria-label={key === 'bp' && active?.bp ? '一键播出地图 BP' : undefined}
                       data-live={live}
                       data-preview={preview}
                       aria-description={live ? '播出中' : preview ? '预览中' : undefined}
@@ -398,7 +444,7 @@ export function LiveDesk({
                 <b>声音</b>
                 <span>{audio?.muted && !audio.cold ? '已静音' : playing?.name}</span>
               </div>
-              <Cues c={c} />
+              <Cues s={s} c={c} />
               <div className="section-line">
                 <b>赛程</b>
                 <time dateTime={page.date} title={page.date}>
@@ -464,6 +510,7 @@ export function LiveDesk({
                   <button
                     key={k}
                     aria-pressed={selected === k}
+                    aria-label={'预览' + previewLabels[k]}
                     title={'预览' + label(k)}
                     onClick={() => select(k)}
                   >
@@ -549,12 +596,14 @@ export function LiveDesk({
                 同步并隐藏
               </button>
               {onair.revision > 0 && !onair.visible && (
-                <button onClick={() => c.act('show', { liveRevision: onair.revision })}>
-                  显示已同步画面
+                <button title={outputTitle} onClick={() => displayOutput('show')}>
+                  {differs ? '显示其他场次…' : '显示已同步画面'}
                 </button>
               )}
               {onair.template === 'bp' && onair.revision > 0 && (
-                <button onClick={() => c.act('replay', { liveRevision: onair.revision })}>重播 BP</button>
+                <button title={outputTitle} onClick={() => displayOutput('replay')}>
+                  {differs ? '重播其他场次 BP…' : '重播 BP'}
+                </button>
               )}
               {c.monitor?.previous != null && (
                 <button
@@ -563,11 +612,18 @@ export function LiveDesk({
                     if (
                       await c.ask({
                         title: '恢复上一播出版本？',
-                        message: '将恢复到版本 ' + expected + '。画面的显示状态和中场计时保持不变。',
+                        message: [
+                          '将恢复：' + (c.monitor?.previousLabel || '版本 ' + expected),
+                          '画面的显示状态和中场计时保持不变。',
+                        ],
                         action: '确认恢复',
                       })
                     )
-                      c.act('restore', { expected, liveRevision: onair.revision })
+                      c.act('restore', {
+                        expected,
+                        liveRevision: onair.revision,
+                        epoch: c.monitor?.epoch ?? s.epoch,
+                      })
                   }}
                 >
                   <RotateCcw />
@@ -612,7 +668,7 @@ export function Mini({ s, c }: Props) {
         </button>
       </div>
       <OutputLine s={s} c={c} />
-      <Cues c={c} />
+      <Cues s={s} c={c} />
       <div className="inline">
         <button onClick={() => c.act('game')}>
           <Gamepad2 />

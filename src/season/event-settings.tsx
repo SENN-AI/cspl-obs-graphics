@@ -46,7 +46,7 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
     });
   }
 
-  return <section className="ss-surface ss-stack" data-unsaved={JSON.stringify(settings) !== JSON.stringify(initial)}>
+  return <section className="ss-surface ss-stack" data-entry="event" data-unsaved={settings !== initial && JSON.stringify(settings) !== JSON.stringify(initial)}>
     <div className="ss-bar"><h3>{labels[action]}</h3>
       {action === 'copy' && <small>沿用赛事配置，新赛季不带入场次和 BP。</small>}
       <button className="ss-end" onClick={cancel}>返回</button>

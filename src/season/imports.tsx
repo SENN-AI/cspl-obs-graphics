@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createBpImportExample } from '../shared/bp-import.js';
 import type { LibraryState } from '../shared/state.js';
 import { direction, eventMaps, modes, ordered, type SeasonEvent, type SeasonMatch } from './model.js';
@@ -41,14 +41,29 @@ function DiffRow({ row, change }: { row: ScheduleChange; change: (value: string)
   </li>;
 }
 
+function useImportReview(event: SeasonEvent, library: LibraryState, active: boolean, match?: SeasonMatch) {
+  const stamp = useMemo(() => JSON.stringify([
+    event.id, event.matches, event.defaultStage, event.defaultMode, event.teamIds, event.mapIds, library, match?.id,
+  ]), [event, library, match?.id]);
+  const [reviewed, confirm] = useState(stamp);
+  useLayoutEffect(() => {
+    if (!active) confirm(stamp);
+  }, [stamp, active]);
+  return { stale: active && stamp !== reviewed, refresh: () => confirm(stamp) };
+}
+
 export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   const [source, setSource] = useState('');
+  const review = useImportReview(event, library, !!source.trim());
   const [fallback, setFallback] = useState(date);
   const [decisions, setDecisions] = useState<Decisions>({});
   const [seed] = useState(() => crypto.randomUUID());
   const [fileError, setFileError] = useState('');
   const [reading, setReading] = useState(false);
   const [page, setPage] = useState(0);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  type Edit = { source: string; decisions: Decisions; page: number; start: number; end: number };
+  const bulk = useRef<{ before: Edit; after: Edit } | null>(null);
   const preview = useMemo(() => source.trim() ? previewSchedule(source, fallback, event, library, decisions, seed) : undefined,
     [source, fallback, event, library, decisions, seed]);
   const pageSize = 8;
@@ -65,11 +80,57 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
     setDecisions({});
     setFileError('');
   }
+  useLayoutEffect(() => {
+    const field = textarea.current!;
+    function restore(redo: boolean) {
+      const record = bulk.current;
+      if (!record || field.value !== (redo ? record.before : record.after).source) return false;
+      const value = redo ? record.after : record.before;
+      field.setRangeText(value.source, 0, field.value.length, 'end');
+      field.setSelectionRange(value.start, value.end);
+      setSource(value.source);
+      setDecisions(value.decisions);
+      setPage(value.page);
+      setFileError('');
+      return true;
+    }
+    function keydown(e: KeyboardEvent) {
+      if (e.isComposing || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if ((key === 'z' || key === 'y') && restore(e.shiftKey || key === 'y')) e.preventDefault();
+    }
+    function replace(e: InputEvent) {
+      if (!e.cancelable || e.isComposing || field.disabled) return;
+      if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+        if (restore(e.inputType === 'historyRedo')) e.preventDefault();
+        return;
+      }
+      if (e.inputType !== 'insertText' && e.inputType !== 'insertFromPaste') return;
+      const text = e.data ?? e.dataTransfer?.getData('text/plain');
+      // Chromium inserts each newline separately for large edits. Apply one selection replacement instead.
+      if (!text || text.split('\n', 10).length < 10) return;
+      e.preventDefault();
+      const start = field.selectionStart, end = field.selectionEnd;
+      const before = { source: field.value, decisions, page, start, end };
+      field.setRangeText(text, start, end, 'end');
+      const after = { source: field.value, decisions: {}, page: 0, start: field.selectionStart, end: field.selectionEnd };
+      bulk.current = { before, after };
+      load(after.source);
+    }
+    field.addEventListener('beforeinput', replace);
+    field.addEventListener('keydown', keydown);
+    return () => {
+      field.removeEventListener('beforeinput', replace);
+      field.removeEventListener('keydown', keydown);
+    };
+  }, [decisions, page]);
   async function read(file: File) {
     setFileError('');
     setReading(true);
     try {
-      load(await file.text());
+      const text = await file.text();
+      bulk.current = null;
+      load(text);
     } catch {
       setFileError('未能读取文件，原输入已保留。请重新选择或粘贴赛程。');
     } finally {
@@ -77,16 +138,20 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
     }
   }
   function commit() {
-    if (!preview?.next) return;
+    if (reading || review.stale || !preview?.next) return;
     const focus = preview.rows.find(row => row.action === '新增' || row.action === '更新')?.after;
     apply(preview.next, focus?.id, message);
   }
 
-  return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()}>
+  return <section className="ss-surface ss-stack" data-unsaved={reading || !!source.trim()} data-entry="schedule">
     <div className="ss-bar"><h3>导入赛程</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
-      <button className="ss-primary" disabled={reading || !preview?.next || !(additions + updates)} onClick={commit}>合并 {additions + updates} 场</button>
+      <button className="ss-primary" disabled={reading || review.stale || !preview?.next || !(additions + updates)} onClick={commit}>合并 {additions + updates} 场</button>
     </div>
+    {review.stale && <div className="ss-bar ss-warning" role="alert">
+      赛程或资料已变更。请保留输入，按最新资料重新核对各场次。
+      <button onClick={() => { bulk.current = null; setDecisions({}); setPage(0); review.refresh(); }}>重新核对</button>
+    </div>}
     <div className="ss-split">
       <div className="ss-stack">
         <div className="ss-fields">
@@ -98,7 +163,7 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
           }} /></label>
         </div>
         <label>粘贴 QQ 通知、表格或 JSON
-          <textarea rows={10} disabled={reading} spellCheck={false} value={source} onChange={e => load(e.target.value)}
+          <textarea ref={textarea} rows={10} disabled={reading} spellCheck={false} value={source} onChange={e => load(e.target.value)}
             placeholder={'12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 待定 BO1'} />
         </label>
         <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
@@ -134,6 +199,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const [input, setInput] = useState('');
   const source = entry ? entry.text : input;
   const setSource = entry ? entry.change : setInput;
+  const review = useImportReview(event, library, !!source.trim(), match);
   const [target, setTarget] = useState(match ? 'match:' + match.id : '');
   const [override, setOverride] = useState(false);
   const [id] = useState(() => crypto.randomUUID());
@@ -147,18 +213,23 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const mode = modes.find(item => item === selected?.bestOf) ?? event.defaultMode;
   const example = createBpImportExample(mode, eventMaps(event, library), selected?.teamA.name || 'Team1', selected?.teamB.name || 'Team2');
   function commit() {
-    if (!result?.next || !result.target) return;
+    if (review.stale || !result?.next || !result.target) return;
     apply(result.next, result.target.id, '已写入草稿 · ' + fixture(result.target) + ' 的 ' + result.bp?.mode);
   }
   const conflict = result?.conflict && <label className="ss-check ss-warning">
     <input type="checkbox" checked={override} onChange={e => setOverride(e.target.checked)} />
     {result.conflict}，同时修改所选场次赛制
   </label>;
+  const warning = review.stale && <div className="ss-bar ss-warning" role="alert">
+    场次或资料已变更。请按最新资料重新核对 BP。
+    <button onClick={() => { setTarget(match ? 'match:' + match.id : ''); setOverride(false); review.refresh(); }}>重新核对</button>
+  </div>;
   if (entry) return <div className="ss-stack ss-tight">
     <div className="ss-bar">
       <h3>地图 BP</h3>
-      {source && <button className="ss-end ss-primary" disabled={!result?.next} onClick={commit}>确认导入</button>}
+      {source && <button className="ss-end ss-primary" disabled={review.stale || !result?.next} onClick={commit}>确认导入</button>}
     </div>
+    {warning}
     <textarea rows={2} spellCheck={false} value={source} aria-label="本场 BP 文本"
       placeholder="粘贴 BP 文本，自动核对队名、地图和选边"
       onChange={e => { setSource(e.target.value); setOverride(false); }} />
@@ -167,12 +238,13 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
     {result?.target && result.bp && !result.error &&
       <ol>{cardLabels(result.target, result.bp, !!result.reversed).map((label, i) => <li key={i}>{label}</li>)}</ol>}
   </div>;
-  return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()}>
+  return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()} data-entry="bp">
     <div className="ss-bar">
       <h3>{match ? '按场导入 BP' : '快速导入 BP'}</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
-      <button className="ss-primary" disabled={!result?.next} onClick={commit}>{result?.target?.bp ? '替换所选场次 BP' : '确认导入'}</button>
+      <button className="ss-primary" disabled={review.stale || !result?.next} onClick={commit}>{result?.target?.bp ? '替换所选场次 BP' : '确认导入'}</button>
     </div>
+    {warning}
     <div className="ss-split">
       <div className="ss-stack">
         {match ? <strong>{identity(match)}</strong> : <label>写入场次

@@ -59,7 +59,8 @@ async function capture(mode: string) {
 }
 function App() {
   const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
-  const tabSession = useRef<TabSession | undefined>(undefined)
+  const tabSessions = useRef(new Map<string, TabSession>())
+  const importSession = useRef(0)
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
   const [infoError, setInfoError] = useState(false)
@@ -156,7 +157,19 @@ function App() {
   }
   const props = { s, c, patch }
   const ImportPanel = importMode === 'schedule' ? ScheduleImport : BpImport
-  const closeImport = () => setImport(undefined)
+  const closeImport = async () => {
+    if (await c.leaveEditor()) setImport(undefined)
+  }
+  const focusAfterEdit = () => {
+    const active = document.activeElement
+    if (document.querySelector('dialog[open]')) return
+    if (active && active !== document.body && !active.matches(':disabled,[inert] *')) return
+    document
+      .querySelector<HTMLElement>(
+        '.desk-setup .primary,.desk-switch [aria-pressed=true],.ss-tab[aria-selected=true]',
+      )
+      ?.focus({ preventScroll: true })
+  }
   const m = c.monitor
   const warning =
     m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
@@ -205,7 +218,15 @@ function App() {
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
                 {!c.online ? '断线' : m?.connected ? '输出已接入' : '接入 OBS'}
               </button>
-              <button title="撤销编辑" aria-label="撤销编辑" disabled={!c.undoCount} onClick={c.reverse}>
+              <button
+                title="撤销编辑"
+                aria-label="撤销编辑"
+                disabled={!c.undoCount}
+                onClick={() => {
+                  flushSync(c.reverse)
+                  focusAfterEdit()
+                }}
+              >
                 <Undo2 />
               </button>
               <button onClick={() => desktop.command('mini')}>
@@ -237,15 +258,19 @@ function App() {
                 }
                 manage={(mode) => {
                   if (mode === 'manage') goTo('赛事管理')
-                  else setImport(mode)
+                  else {
+                    importSession.current++
+                    setImport(mode)
+                  }
                 }}
               />
             )}
             {page === '赛事管理' && (
               <SeasonPanel
-                initialTabs={tabSession.current}
+                initialTabs={tabSessions.current.get(event.id)}
+                leaveEditor={c.leaveEditor}
                 rememberTabs={(session) => {
-                  tabSession.current = session
+                  tabSessions.current.set(session.eventId, session)
                 }}
                 popOut={query.has('editor') ? undefined : () => desktop.command('editor')}
                 history={<History {...props} />}
@@ -319,6 +344,7 @@ function App() {
             stop={stop}
           >
             <ImportPanel
+              key={importSession.current}
               event={event}
               library={studio.library}
               date={
@@ -330,8 +356,11 @@ function App() {
               apply={(changed, focus, message) => {
                 let book = updateEvent(studio.book, changed)
                 if (!event.currentId && focus) book = chooseCurrent(book, focus)
-                c.change({ ...studio, book })
-                closeImport()
+                flushSync(() => {
+                  c.change({ ...studio, book })
+                  setImport(undefined)
+                })
+                focusAfterEdit()
                 c.notify(message)
               }}
             />

@@ -49,6 +49,7 @@ export type Snapshot = {
   draft: Scene
   live: Live
   previous?: number
+  previousLabel?: string
   clock: GraphicState['holdingCountdown']
   epoch: number
   versions: { at: number; match: SeasonEvent['matches'][number] }[]
@@ -62,6 +63,16 @@ export const captions: Record<string, string> = {
   ending: '赛事结束',
   announcement: '临时公告',
 }
+export function outputLabel(live: Live): string {
+  const title = captions[live.card || live.template] ?? '播出画面'
+  if (live.card) return [title, live.season].filter(Boolean).join(' · ')
+  if (live.template === 'today')
+    return [title, live.dateLabel, live.todayMatchCount + ' 场'].filter(Boolean).join(' · ')
+  if (live.template === 'holding') return [title, live.holding.stageLabel].filter(Boolean).join(' · ')
+  const { teamA, teamB, time } = live.match
+  return [title, time, teamA.name + ' vs ' + teamB.name].filter(Boolean).join(' · ')
+}
+
 export const scenes: Record<string, GraphicDraft['template']> = {
   today: 'today',
   matchup: 'matchup',

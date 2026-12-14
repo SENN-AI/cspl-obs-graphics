@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createBroadcast } from '../broadcast/index.mjs'
 import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.ts'
-import { scene, matchProfile as profile, scenes, validateScene } from '../../src/director/model.ts'
+import { scene, matchProfile as profile, scenes, validateScene, outputLabel } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
 import { createDefaultBpPlayback } from '../../src/shared/state.ts'
 import { outputs, emptyPlayback, forTemplate, forMixer } from './air.mjs'
@@ -41,6 +41,7 @@ export function installDirector(ctx) {
       draft: s.draft,
       live: s.live,
       previous: s.previousLive?.revision,
+      previousLabel: s.previousLive?.revision ? outputLabel(s.previousLive) : undefined,
       clock: s.holdingCountdown,
       epoch,
       versions: store.versions(),
@@ -216,6 +217,7 @@ export function installDirector(ctx) {
       revision: s.studioRevision,
       live: s.live,
       previous: s.previousLive?.revision,
+      previousLabel: s.previousLive?.revision ? outputLabel(s.previousLive) : undefined,
       obs: broadcast.status(),
       errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
       warnings: readiness.warnings,

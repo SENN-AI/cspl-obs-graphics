@@ -206,7 +206,7 @@ export function MediaPanel(panel: MediaPanelProps) {
         onClick={() => { setKind(key); setQuery(''); }}>{names[key]} <span>{tracks(config, key).length}</span></button>)}
     </div>
     <PlaylistSettings panel={panel} kind={kind} />
-    <FilePicker key={kind} panel={panel} kind={kind} />
+    <FilePicker key={'upload-' + kind} panel={panel} kind={kind} />
     <div className="cspl-media-line">
       <input className="cspl-media-search" type="search" aria-label="搜索素材" placeholder="搜索名称或分组"
         value={query} onChange={event => setQuery(event.currentTarget.value)} />
@@ -214,7 +214,7 @@ export function MediaPanel(panel: MediaPanelProps) {
       {kind === 'video' && <button type="button" disabled={!status?.channels.video || available(config, kind).length < 2}
         onClick={() => send(command('skip'))}>跳到下一条</button>}
     </div>
-    <Rows key={kind} panel={panel} kind={kind} query={query.trim().toLowerCase()} />
+    <Rows key={'tracks-' + kind} panel={panel} kind={kind} query={query.trim().toLowerCase()} />
     <TransitionSettings {...panel} />
   </section>;
 }

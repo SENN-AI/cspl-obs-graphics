@@ -200,7 +200,16 @@ body{background:#080808}
 .compact .inline{display:grid;grid-template-columns:1fr 1fr}
 .compact button{padding:8px 6px}
 .compact .air-info{font-size:12px}
-.mini .notification{bottom:auto;top:4px;min-width:92%;max-height:65px;overflow:auto}
+.mini .notification{position:static;transform:none;min-width:0;max-width:none;padding:6px 0;background:none;border:0;box-shadow:none;text-align:left}
+.compact .cue-hint,.op-pane .cue-hint{display:block;font-size:12px;line-height:1.45;color:var(--sub)}
+.compact .cue-hint{margin-block:-4px}
+.director .air-info b{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.director .air-info{flex-wrap:nowrap}
+.director .air-info :is(span,small){flex:none}
+.director .mini,.director .compact{min-width:0}
+.compact .air-info{flex-wrap:wrap}
+.compact:has(.cue-hint){gap:7px}
+@media(max-width:680px){.director .transport .air-info{display:grid;gap:2px;width:100%}.director .transport .air-info b{display:block;font-size:11px}}
 .mini .section-line b{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .compact .rescue{position:sticky;bottom:0;z-index:2;background:var(--studio-panel)}
 .compact .section-line button{white-space:nowrap}
@@ -291,7 +300,7 @@ body{background:#080808}
   .director .settings { display: block; }
   .director .settings nav { position: static; grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 18px; }
   .director .transport { padding-inline: 7px; min-height: 52px; height: auto; }
-  .director .air-info b, .director .transport .rescue svg { display: none; }
+  .director .transport .rescue svg { display: none; }
   .director .transport .rescue { flex-wrap: nowrap; gap: 5px; }
   .director .transport button { padding-inline: 7px; min-height: 40px; }
   .director .air-info { font-size: 12px; }

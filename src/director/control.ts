@@ -27,7 +27,10 @@ export type Machine = {
   passwordSet: boolean
   freeGB: number
 }
-export type Monitor = Pick<Snapshot, 'epoch' | 'clock' | 'live' | 'previous' | 'revision'> & {
+export type Monitor = Pick<
+  Snapshot,
+  'epoch' | 'clock' | 'live' | 'previous' | 'previousLabel' | 'revision'
+> & {
   outputUrl: string
   connected: number
   media: MediaStatus | null
@@ -112,9 +115,30 @@ export function useDirector() {
   const actionEpoch = useRef(0)
   const cancel = useRef(0)
   const requestSeq = useRef(0)
+  const heldRevision = useRef(-1)
   const { question, ask, answer } = useQuestion()
   async function leaveEditor() {
-    if (!document.querySelector('[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled')) return true
+    const field = document.querySelector<HTMLElement>(
+      '[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled',
+    )
+    if (!field) return true
+    const kind = field.dataset.entry
+    if (kind === 'schedule' || kind === 'bp') {
+      const what = kind === 'schedule' ? '赛程还没有合并' : 'BP 还没有导入'
+      return confirmEdit({
+        title: what + '，放弃输入？',
+        message: '放弃会清空本次输入和核对选择。取消可继续编辑，草稿和播出都不会改变。',
+        action: '放弃输入',
+        danger: true,
+      })
+    }
+    if (kind === 'event')
+      return confirmEdit({
+        title: '放弃赛事设置？',
+        message: '还没有应用这些设置。取消可继续编辑。',
+        action: '放弃修改',
+        danger: true,
+      })
     return confirmEdit({
       title: '放弃还没保存的修改？',
       message: '继续会丢失当前表单中的修改。要保留它们，请取消后先保存。',
@@ -139,6 +163,17 @@ export function useDirector() {
     if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
     if (!force && seq !== requestSeq.current) return
     if (!force && (dirty.current || version.current > next.revision)) return
+    if (
+      !force &&
+      before &&
+      before.studio.book.activeId !== next.studio.book.activeId &&
+      document.querySelector('.ss-panel [data-unsaved=true]:not([inert] *)')
+    ) {
+      if (heldRevision.current !== next.revision)
+        notify('另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
+      heldRevision.current = next.revision
+      return
+    }
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
     apply(next)
     connect(true)
@@ -296,7 +331,10 @@ export function useDirector() {
     const epoch = actionEpoch.current
     try {
       if (!fast) await flush()
-      const request = { action, payload: { ...payload, epoch, revision: version.current } }
+      const request = {
+        action,
+        payload: { ...payload, epoch: payload.epoch ?? epoch, revision: version.current },
+      }
       if (key !== cancel.current) return
       let result
       try {
@@ -375,7 +413,8 @@ export function useDirector() {
         await flush()
         return
       }
-      if (key === 'flush' && document.querySelector('[data-unsaved=true]:not([inert] *)')) throw Error('表单尚未保存')
+      if (key === 'flush' && document.querySelector('[data-unsaved=true]:not([inert] *)'))
+        throw Error('表单尚未保存')
       if (key === 'flush') await flush()
       else await run(key)
     })

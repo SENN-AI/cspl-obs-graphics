@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { LibraryState } from '../shared/state.js';
 import {
   activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, ordered, refreshTeam, schedulePage, setMatch, statuses,
@@ -16,6 +16,7 @@ export type SeasonPanelProps = {
   initialTabs?: TabSession;
   rememberTabs?: (session: TabSession) => void;
   popOut?: () => void;
+  leaveEditor?: () => Promise<boolean>;
   history?: React.ReactNode;
   library: LibraryState;
   onChange: (next: SeasonBook) => Promise<boolean>;
@@ -42,7 +43,7 @@ function searchable(m: SeasonMatch, library: LibraryState) {
   return keyOf([identity(m), m.note, ...aliases].join(' '));
 }
 
-function Workspace({ book, library, onChange, notify, event, initialTabs, rememberTabs, popOut, history }: SeasonPanelProps & { event: SeasonEvent }) {
+function Workspace({ book, library, onChange, notify, event, initialTabs, rememberTabs, popOut, history, leaveEditor }: SeasonPanelProps & { event: SeasonEvent }) {
   const [view, setView] = useState<View>('list');
   const matches = ordered(event.matches).map(m => ({
     ...m, teamA: refreshTeam(m.teamA, library), teamB: refreshTeam(m.teamB, library),
@@ -99,7 +100,27 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
   const isSchedule = !query && !filter.status && schedule.date === filter.date && schedule.page === page;
   const changeFilter = (patch: Partial<Filter>) => setFilter({ ...filter, page: 0, ...patch });
   const save = (value: SeasonEvent) => onChange(updateEvent(book, value));
-  const cancel = () => setView('list');
+  const close = () => {
+    setView('list');
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('.ss-tabs [aria-selected=true],.ss-schedule button')?.focus({ preventScroll: true });
+      }
+    });
+  };
+  const cancel = async () => {
+    if (!leaveEditor || await leaveEditor()) close();
+  };
+  useEffect(() => {
+    if (view === 'list') return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      void cancel();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [view, leaveEditor]);
 
   function focus(value: SeasonEvent, matchId: string | undefined, clearPaste = false) {
     const match = value.matches.find(item => item.id === matchId);
@@ -115,7 +136,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
       const ids = ordered(value.matches).filter(item => item.date === targetDate).slice(0, 4).map(item => item.id);
       changeTabs([...new Set([...ids, matchId])], matchId);
     }
-    cancel();
+    close();
     notify(message);
   }
   function add(temporary: boolean) {
@@ -123,7 +144,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     const value = setMatch(event, match);
     save(value);
     focus(value, match.id);
-    cancel();
+    close();
   }
   function edit(item: SeasonMatch) {
     const value = setMatch(event, item);
@@ -142,7 +163,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, rememb
     const applied = view === 'settings' ? await save(value)
       : await onChange({ ...book, activeId: value.id, events: [...book.events, value] });
     if (!applied) return;
-    cancel();
+    close();
     notify(view === 'settings' ? '已应用赛事设置' : '已切换到新赛事');
   }
   const importProps = { event, library, date, apply, cancel };
