@@ -39,10 +39,12 @@
   from { opacity: .68; translate: 0 -2px; }
 }
 
-.director :is(.canvas:not(:has(.live-grid)), .desk-content:not([hidden]), .ss-editor, .editor, .ss-split),
+.director :is(.canvas:not(:has(.live-grid)), .ss-editor, .editor, .ss-split),
 .product-console :is(.product-page, .editor-subpanel, .product-dialog) {
   animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle);
 }
+.director .desk-switch button { transition-property: opacity, scale; }
+.director .desk-switch button[aria-pressed=true] svg,
 .director :is(.live-grid, .match-identity, .pin-status, .air-info span, .issue, .ss-diffs, .cspl-media-message,
   .cspl-media-strip .cspl-media-live, .bcast-result > span:first-child, [role=alert],
   .cue-buttons svg, .asset-pick img, .no-bp, .screen .graphic, .settings h3, .notification),
