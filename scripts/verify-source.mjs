@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { verifyDraftSave } from './verify-draft-save.mjs';
 import { verifyBpImport } from './verify-bp-import.mjs';
 import { verifyHoldingVideo } from './verify-holding-video-controls.mjs';
 
@@ -115,7 +116,7 @@ async function verifyPreparation(page) {
   console.log('PASS 首次准备、离线帮助、赛程带入本场');
 }
 
-async function verifyLive(page) {
+async function verifyLive(page, install) {
   const output = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   await output.goto(base + '/render/live');
   const publish = page.getByRole('button', { name: '同步并显示', exact: true });
@@ -140,8 +141,9 @@ async function verifyLive(page) {
   assert.deepEqual(bytes, await readFile(image.filePath));
   assert.equal((await api('runtime')).outputClients, 1);
   const countdown = await api('holding/countdown/start', { seconds: 300 });
-  await page.locator('[data-field="match.time"]').fill('21:45');
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).draft.match.time === '21:45');
+  await verifyDraftSave(page, () => page.locator('[data-field="match.time"]').fill('21:45'),
+    draft => draft.match.time === '21:45');
+  assert.equal(JSON.parse(await readFile(path.join(install, 'data/state.json'), 'utf8')).draft.match.time, '21:45');
   assert.equal((await api('state')).live.match.time, '20:30');
   await page.locator('.global-hide').click();
   await page.getByText('输出已隐藏', { exact: true }).waitFor();
@@ -222,7 +224,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(12000);
   await verifyPreparation(page);
-  await verifyLive(page);
+  await verifyLive(page, install);
   await verifyCues(page);
   await verifyReconnect(page, install, false);
   await verifyReconnect(page, install, true);

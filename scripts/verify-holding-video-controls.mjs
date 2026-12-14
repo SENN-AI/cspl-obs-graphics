@@ -1,3 +1,5 @@
+import { verifyDraftSave } from './verify-draft-save.mjs';
+
 export async function verifyHoldingVideo(baseUrl, page) {
   async function readJson(response, label) {
     const payload = await response.json();
@@ -39,25 +41,14 @@ export async function verifyHoldingVideo(baseUrl, page) {
   await page.getByRole('tab', { name: '视频轮播', exact: true }).click();
   await page.locator('.holding-video-editor').filter({ hasText: '验收视频 A.mp4' }).waitFor({ state: 'visible' });
 
-  await page.getByRole('button', { name: '隐藏并静音 验收视频 A.mp4', exact: true }).click();
-  await page.waitForFunction(async () => {
-    const current = await fetch('/api/state').then((response) => response.json());
-    const video = current.draft.holding.videos.find((item) => item.id === 'holding-video-verify-a');
-    return video?.visible === false && video?.muted === true;
-  });
-
-  await page.getByRole('button', { name: '一键静音所有视频', exact: true }).click();
-  await page.waitForFunction(async () => {
-    const current = await fetch('/api/state').then((response) => response.json());
-    return current.draft.holding.videoAudioEnabled === false;
-  });
-
-  await page.getByRole('button', { name: '显示并恢复声音 验收视频 A.mp4', exact: true }).click();
-  await page.waitForFunction(async () => {
-    const current = await fetch('/api/state').then((response) => response.json());
-    const video = current.draft.holding.videos.find((item) => item.id === 'holding-video-verify-a');
-    return video?.visible === true && video?.muted === false && current.draft.holding.videoAudioEnabled === false;
-  });
+  const click = name => () => page.getByRole('button', { name, exact: true }).click();
+  const video = value => value.holding.videos.find(item => item.id === 'holding-video-verify-a');
+  await verifyDraftSave(page, click('隐藏并静音 验收视频 A.mp4'), value =>
+    video(value)?.visible === false && video(value)?.muted === true);
+  await verifyDraftSave(page, click('一键静音所有视频'), value =>
+    value.holding.videoAudioEnabled === false);
+  await verifyDraftSave(page, click('显示并恢复声音 验收视频 A.mp4'), value =>
+    video(value)?.visible === true && video(value)?.muted === false && value.holding.videoAudioEnabled === false);
 
   console.log('[CSPL] 挂机视频控制验收通过：单条隐藏会静音，恢复显示会恢复单条声音，一键静音会关闭全局 OBS 视频声音。');
 }
