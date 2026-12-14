@@ -4,7 +4,7 @@
 
 SENN Studio 是一款面向电竞赛事的 Windows 导播台。一次粘贴全天赛程，按场次导入地图 BP，通过一个 OBS 浏览器来源播出画面和声音。比赛开始时点「进入比赛」即可交还游戏画面，无需逐回合填比分。导播台预览始终静音，编辑草稿不会改变正在播出的版本。
 
-**[下载 Windows x64 候选版 v1.0.0-rc.1](https://github.com/SENN-AI/senn-studio/releases/download/v1.0.0-rc.1/CSPL-Director-1.0.0-rc.1-x64.exe)** · [预发布说明](https://github.com/SENN-AI/senn-studio/releases/tag/v1.0.0-rc.1) · [查看正式版 v0.3.0](https://github.com/SENN-AI/senn-studio/releases/tag/v0.3.0)
+**[下载 Windows x64 候选版 v1.0.0-rc.2](https://github.com/SENN-AI/senn-studio/releases/download/v1.0.0-rc.2/CSPL-Director-1.0.0-rc.2-x64.exe)** · [预发布说明](https://github.com/SENN-AI/senn-studio/releases/tag/v1.0.0-rc.2) · [查看正式版 v0.3.0](https://github.com/SENN-AI/senn-studio/releases/tag/v0.3.0)
 
 当前候选版安装后仍显示为「CSPL 导播台」。0.3.0 用户请按原版本的说明启动，升级前完整保留旧库。
 
@@ -21,6 +21,7 @@ SENN Studio 是一款面向电竞赛事的 Windows 导播台。一次粘贴全�
 
 | 入口 | 用法 |
 | --- | --- |
+| 顶栏外观 | 默认 C「瑞士印记」。点 A「钛黑控制台」或 B「翡翠光幕」即可切换。本机会记住选择，OBS 播出画面保持不变 |
 | 直播台 | 左侧选场、一键播出，也可切换到中场计时或混音器。右侧切换预览，点播出按钮上屏。预览下方可恢复上一版和导出 PNG |
 | 赛事管理 | 选择赛季、七图池和战队。在主窗口或独立编辑窗口用标签页切换场次、粘贴 BP。点「设为本场」才会换场 |
 | 赛事包装 | 设置赛事标识、画面文案、赞助商和中场内容 |

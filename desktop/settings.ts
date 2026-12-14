@@ -4,7 +4,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
-import type { Question } from '../src/shared/desktop'
+import { defaultAppearance, isAppearance, type Question } from '../src/shared/desktop'
 
 const repository = 'SENN-AI/senn-studio'
 const releasesUrl = `https://github.com/${repository}/releases`
@@ -29,6 +29,7 @@ async function latestRelease() {
 }
 
 export const defaults = {
+  appearance: defaultAppearance,
   enabled: false,
   keys: {
     pause: 'Ctrl+Alt+1',
@@ -134,6 +135,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     }
   }
   const info = () => ({
+    appearance: isAppearance(config.appearance) ? config.appearance : defaultAppearance,
     enabled: config.enabled,
     keys: config.keys,
     startAtLogin: config.startAtLogin,
@@ -148,6 +150,11 @@ export function preferences(profile: string, isolated: string | undefined) {
   })
   async function command(key: string, value: unknown, ask: (question: Question) => Promise<boolean>) {
     if (key === 'info') return info()
+    if (key === 'appearance') {
+      if (!isAppearance(value)) throw Error('未知的界面外观')
+      update({ appearance: value })
+      return value
+    }
     if (key === 'password') {
       update({ obsKey: await encrypt(String(value)) })
       return

@@ -4,7 +4,7 @@ import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
 import { combine } from '../shared/reconcile.mjs'
-import type { DesktopBridge, Question } from '../shared/desktop'
+import type { Appearance, DesktopBridge, Question } from '../shared/desktop'
 import { useQuestion } from './Dialogs'
 
 declare global {
@@ -14,6 +14,7 @@ declare global {
   }
 }
 export type Machine = {
+  appearance: Appearance
   warning?: string
   version: string
   root: string

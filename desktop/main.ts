@@ -276,6 +276,13 @@ async function boot() {
     )
     if (quitting || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
     const ask = (question: Question) => request(owner, question)
+    if (key === 'appearance') {
+      const appearance = await prefs.command(key, value, ask)
+      for (const win of [main, editor, mini]) {
+        if (win && !win.isDestroyed()) win.webContents.send('appearance', appearance)
+      }
+      return appearance
+    }
     if (key === 'editor') {
       openWindow(false, true)
       return

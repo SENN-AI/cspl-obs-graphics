@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ChevronRight,
   Clapperboard,
@@ -17,6 +17,10 @@ import {
   Timer,
   RotateCcw,
   Radio,
+  CalendarDays,
+  Map as MapIcon,
+  Users,
+  type LucideIcon,
 } from 'lucide-react'
 import { activeEvent, chooseCurrent, nextMatchId, schedulePage } from '../season/model'
 import { identity } from '../season/match-editor'
@@ -29,7 +33,14 @@ import { type Control, desktop, api } from './control'
 import { captions, profile, scene, scenes, type Snapshot } from './model'
 
 type Props = { s: Snapshot; c: Control }
-function ClockValue({ s, c }: Props) {
+const pinIcons: Record<string, LucideIcon> = {
+  today: CalendarDays,
+  matchup: Users,
+  bp: MapIcon,
+  game: Gamepad2,
+  break: Timer,
+}
+function ClockValue({ s, c, dial }: Props & { dial?: boolean }) {
   const [, tick] = useState(0)
   const clock = c.monitor?.clock ?? s.clock
   const left = getHoldingRemainingSeconds(clock)
@@ -40,9 +51,21 @@ function ClockValue({ s, c }: Props) {
       return () => clearInterval(t)
     }
   }, [running])
-  if (clock.status === 'complete') return '已归零'
-  if (!left && clock.status === 'idle') return '∞'
-  return [Math.floor(left / 60), left % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  const value =
+    clock.status === 'complete'
+      ? '已归零'
+      : !left && clock.status === 'idle'
+        ? '∞'
+        : [Math.floor(left / 60), left % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  if (!dial) return value
+  const fraction = Math.min(1, left / Math.max(1, clock.configuredSeconds))
+  return (
+    <span className="clock-readout" style={{ '--remaining': fraction + 'turn' } as CSSProperties}>
+      <span>{running ? '中场剩余' : clock.status === 'paused' ? '计时暂停' : '中场计时'}</span>
+      <strong>{value}</strong>
+      <i aria-hidden="true" />
+    </span>
+  )
 }
 
 export function TimeControls({ s, c }: Props) {
@@ -68,10 +91,8 @@ export function TimeControls({ s, c }: Props) {
   }
   return (
     <section className="timer-tools" aria-label="中场计时">
+      <ClockValue s={s} c={c} dial />
       <div className="inline clock-line">
-        <strong>
-          <ClockValue s={s} c={c} />
-        </strong>
         <button
           onClick={() =>
             setClock(
@@ -215,6 +236,8 @@ export function LiveDesk({
   const next = nextMatchId(studio.book)
   const page = schedulePage(event)
   const onair = c.monitor?.live ?? s.live
+  const outputScene = onair.card || (onair.template === 'holding' ? 'break' : onair.template)
+  const clock = c.monitor?.clock ?? s.clock
   const empty = !event.matches.length
   const prereq = !empty && selected === 'bp' && !active?.bp
   const comparing = !empty && compare && onair.revision > 0
@@ -249,6 +272,8 @@ export function LiveDesk({
   const audio = c.monitor?.media
   const playing = audio && Object.values(audio.channels).find((v) => v?.state === 'playing')
   const sync = isDraftSynced(draft, onair)
+  const outputMatches =
+    onair.visible && (selected === outputScene ? sync : isDraftSynced(scene(studio, s.draft, outputScene), onair))
   const previewLabels: Record<string, string> = {
     today: '赛程',
     matchup: '对阵',
@@ -327,17 +352,40 @@ export function LiveDesk({
               ))}
             </div>
             <div className="desk-content" hidden={tool !== '现场'}>
+              {tool === '现场' && (clock.status === 'running' || clock.status === 'paused') && (
+                <button className="clock-shortcut" onClick={() => setTool('中场计时')}>
+                  <ClockValue s={s} c={c} dial />
+                </button>
+              )}
               <div className="section-line">
                 <b>一键播出</b>
               </div>
               <div className="pinned">
                 {!pins.length && <small>可在设置中添加一键播出动作</small>}
-                {pins.map((key) => (
-                  <button key={key} onClick={() => launch(key)}>
-                    {key === 'game' ? <Gamepad2 /> : key === 'break' ? <Timer /> : <Play />}
-                    {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
-                  </button>
-                ))}
+                {pins.map((key, index) => {
+                  const live = outputMatches && outputScene === key
+                  const preview = selected === key && !prereq
+                  const Icon = pinIcons[key] ?? Play
+                  return (
+                    <button
+                      key={key}
+                      data-live={live}
+                      data-preview={preview}
+                      aria-description={live ? '播出中' : preview ? '预览中' : undefined}
+                      onClick={() => launch(key)}
+                    >
+                      <span className="pin-number" aria-hidden="true">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <Icon />
+                      {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
+                      <span className="pin-status" aria-hidden="true">
+                        {live ? '播出中' : preview ? '预览中' : ''}
+                        {live ? <Radio /> : <ChevronRight />}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
               <div className="section-line">
                 <b>声音</b>
@@ -526,7 +574,8 @@ export function Mini({ s, c }: Props) {
     <div className="compact">
       <div className="section-line">
         <b>
-          ///　{item?.teamA.name || 'CSPL'}　{item ? 'vs' : '导播台'}　{item?.teamB.name}
+          <i className="studio-mark" aria-hidden="true" />
+          {item?.teamA.name || 'SENN'}　{item ? 'vs' : 'Studio'}　{item?.teamB.name}
         </b>
         <button
           onClick={() => {

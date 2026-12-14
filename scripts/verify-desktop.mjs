@@ -38,7 +38,15 @@ async function snapshot(app, page, name) {
   assert(data.length > 2500, name + ' 截图为空')
   await writeFile(path.join(root, name + '.png'), data)
 }
-async function layouts({ w, app, log }) {
+async function selectAppearance(w, id) {
+  const group = w.getByRole('group', { name: '界面外观' })
+  const option = group.locator(`[data-option="${id}"]`)
+  await option.click()
+  await w.locator(`.director[data-appearance="${id}"]`).waitFor()
+  assert.equal(await group.locator('[aria-pressed=true]').count(), 1)
+  assert.equal(await option.getAttribute('aria-pressed'), 'true')
+}
+async function layouts({ w, app, log }, appearance) {
   for (const [x, y, scale] of [
     [1366, 768, 1],
     [1366, 768, 1.5],
@@ -61,7 +69,7 @@ async function layouts({ w, app, log }) {
       return frame && media && ['left', 'top', 'right', 'bottom'].every((k) => Math.abs(frame[k] - media[k]) < 2)
     })
     await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    const name = x + '-' + scale
+    const name = (appearance === 'swiss' ? '' : appearance + '-') + x + '-' + scale
     const report = await w.evaluate(() => {
       const canvas = document.querySelector('.canvas')
       const rect = (s) => document.querySelector(s).getBoundingClientRect()
@@ -69,6 +77,7 @@ async function layouts({ w, app, log }) {
         width: innerWidth,
         height: innerHeight,
         overflow: canvas.scrollWidth - canvas.clientWidth,
+        toolbar: rect('.utilities').right <= innerWidth && rect('.appearance-switch').left >= rect('.top nav').right,
         split: rect('.op-pane').right <= rect('.screen').left && rect('.screen').width > 0,
         exports: rect('.exports').bottom <= rect('.transport').top,
         panic: rect('.panic').bottom <= innerHeight,
@@ -78,7 +87,7 @@ async function layouts({ w, app, log }) {
     })
     await log('layout', { name, ...report })
     assert(
-      report.split && report.exports && report.overflow <= 2 && report.panic && report.common && report.publish,
+      report.toolbar && report.split && report.exports && report.overflow <= 2 && report.panic && report.common && report.publish,
       JSON.stringify(report),
     )
     await snapshot(app, w, name)
@@ -115,6 +124,11 @@ async function editDuringBroadcast(a) {
   await note(editor).fill('第二场备注')
   const bp = editor.getByLabel('本场 BP 文本')
   await bp.fill('输入错误')
+  await selectAppearance(w, 'jade')
+  await editor.locator('[data-appearance=jade]').waitFor()
+  assert.equal(await bp.inputValue(), '输入错误')
+  await selectAppearance(editor, 'swiss')
+  await w.locator('[data-appearance=swiss]').waitFor()
   assert(await button(editor, '确认导入').isDisabled())
   assert.equal((await event()).matches[1].bp, undefined)
   await bp.fill(bpText)
@@ -155,6 +169,8 @@ async function switchTools({ w, monitor }) {
 
 async function pasteSchedule(a) {
   const { w, monitor, call, ack, openOutput, log } = a
+  assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
+  await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
   await snapshot(a.app, w, 'start')
   const button = (name) => w.getByRole('button', { name, exact: true })
   const decision = w.getByRole('alertdialog')
@@ -186,7 +202,10 @@ async function pasteSchedule(a) {
   assert.equal(s.studio.book.events[0].matches[0].bp.maps.length, 7)
   assert(!s.live.visible)
   const page = await openOutput()
-  await layouts(a)
+  for (const id of ['titanium', 'jade', 'swiss']) {
+    await selectAppearance(w, id)
+    await layouts(a, id)
+  }
   await switchTools(a)
   const start = performance.now()
   await w.locator('.publish .primary').click()
@@ -199,6 +218,20 @@ async function pasteSchedule(a) {
     clicks: 2,
     withMaterialConfirmation: true,
   })
+  const onAir = await monitor()
+  await button('中场计时').click()
+  for (const id of ['titanium', 'jade', 'swiss']) {
+    await selectAppearance(w, id)
+    assert(await button('开始计时').isVisible())
+    const status = await monitor()
+    assert.deepEqual(status.live, onAir.live)
+    assert.deepEqual(status.clock, onAir.clock)
+    assert.equal(status.revision, onAir.revision)
+    assert.equal(status.signal, onAir.signal)
+    assert.equal(await page.locator('[data-appearance]').count(), 0)
+  }
+  await button('现场').click()
+  await log('appearance', { themes: 3, liveUnchanged: true, clockUnchanged: true, draftUnchanged: true })
   await editDuringBroadcast(a)
   const before = await monitor()
   await switchTools(a)
@@ -329,6 +362,10 @@ async function integration(a) {
   await w.getByRole('button', { name: '迷你台' }).click()
   const mini = await until(() => app.windows().find((p) => p.url().includes('mini=1')), '迷你台')
   await mini.locator('.compact').waitFor()
+  await selectAppearance(w, 'titanium')
+  await mini.locator('.mini[data-appearance=titanium]').waitFor()
+  const settings = JSON.parse(await readFile(path.join(root + '.profile', 'machine.json'), 'utf8'))
+  assert.equal(settings.appearance, 'titanium')
   await snapshot(app, mini, 'mini')
   await mini.locator('.panic').click()
   await until(async () => (await monitor()).epoch > beforeMini.epoch, '迷你台急停')
@@ -340,6 +377,7 @@ async function integration(a) {
   )
   const replacement = await recovered
   await replacement.locator('.live-grid').waitFor({ timeout: 9000 })
+  assert.equal(await replacement.locator('.director').getAttribute('data-appearance'), 'titanium')
   a.useWindow(replacement)
   assert.equal((await call('studio')).studio.book.events[0].matches[1].note, 'independent')
   assert(!(await monitor()).live.visible)

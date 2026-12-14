@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Settings2, PanelsTopLeft, Undo2, AlertTriangle } from 'lucide-react'
+import { Settings2, PanelsTopLeft, Undo2, AlertTriangle, Tv, CalendarDays, Layers, Images } from 'lucide-react'
+import { appearances, type Appearance } from '../shared/desktop'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
@@ -16,7 +17,10 @@ import { Decision, StudioDialog } from './Dialogs'
 import { History, Library, BrandPanel } from './Panels'
 import './output.css'
 import './studio.css'
+import './appearance.css'
 
+const pages = { 直播台: Tv, 赛事管理: CalendarDays, 赛事包装: Layers, 素材库: Images }
+const appearanceNames = { titanium: 'A 钛黑控制台', jade: 'B 翡翠光幕', swiss: 'C 瑞士印记' }
 const query = new URLSearchParams(location.search)
 const mini = query.has('mini')
 const root = createRoot(document.getElementById('root')!)
@@ -49,6 +53,7 @@ function App() {
   const tabSession = useRef<TabSession | undefined>(undefined)
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
   const [info, set] = useState<Machine>()
+  const [selection, setSelection] = useState<Appearance>()
   const c = useDirector()
   const reload = () => {
     void desktop
@@ -56,6 +61,7 @@ function App() {
       .then((v) => set(v as Machine))
       .catch((e) => c.notify(String(e)))
   }
+  useEffect(() => desktop.onAppearance(setSelection), [])
   useEffect(reload, [])
   useEffect(() => {
     if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
@@ -66,13 +72,14 @@ function App() {
   if (!s || !info)
     return (
       <main className="waiting">
-        <h2>CSPL　/　导播台</h2>
+        <h2>SENN Studio</h2>
         <span>{c.message || '正在读取本机资料…'}</span>
         <button onClick={() => location.reload()}>重新连接</button>
         {decision && <div className="director">{decision}</div>}
       </main>
     )
   const studio = s.studio
+  const appearance = selection ?? info.appearance
   const event = activeEvent(studio.book)
   const p = matchProfile(studio)
   const current = event.matches.find((item) => item.id === event.currentId)
@@ -123,22 +130,40 @@ function App() {
     setImport(undefined)
   }
   return (
-    <main className={'director' + (mini ? ' mini' : '')}>
+    <main className={'director' + (mini ? ' mini' : '')} data-appearance={appearance}>
       {mini ? (
         <Mini {...props} />
       ) : (
         <>
           <header className="top">
-            <strong>
-              <i>///</i> CSPL
+            <strong className="studio-brand">
+              <i aria-hidden="true" /> SENN <span>Studio</span>
             </strong>
             <nav>
-              {['直播台', '赛事管理', '赛事包装', '素材库'].map((v) => (
+              {Object.entries(pages).map(([v, Icon]) => (
                 <button key={v} aria-current={v === page ? 'page' : undefined} onClick={() => goTo(v)}>
+                  <Icon aria-hidden="true" />
                   {v}
                 </button>
               ))}
             </nav>
+            <div className="appearance-switch" role="group" aria-label="界面外观">
+              {appearances.map((id) => (
+                <button
+                  key={id}
+                  data-option={id}
+                  title={appearanceNames[id]}
+                  aria-label={appearanceNames[id]}
+                  aria-pressed={appearance === id}
+                  onClick={() => {
+                    if (id !== appearance)
+                      void desktop.command('appearance', id).catch((e) => c.notify(String(e)))
+                  }}
+                >
+                  {appearanceNames[id][0]}
+                </button>
+              ))}
+            </div>
             <div className="inline utilities">
               <button title="开播检查" onClick={() => goTo('设置')}>
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
