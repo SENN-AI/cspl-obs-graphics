@@ -130,8 +130,11 @@ async function post(route: string, body: unknown) {
   if (!response.ok) throw Error('本机服务未能完成请求')
 }
 function trigger(action: string) {
-  if (action === 'emergency' || action === 'hide' || action === 'mute') {
+  if (action === 'emergency') {
     void post('action', { action }).catch(() => openWindow(false))
+    for (const win of [main, editor, mini]) {
+      if (win && !win.isDestroyed()) win.webContents.send('request', '', 'dismiss')
+    }
     return
   }
   void request(main, action).then((ok) => {

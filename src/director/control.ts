@@ -443,9 +443,9 @@ export function useDirector(pendingBp: () => string) {
     )
       throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
   }
-  async function run(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
+  async function run(action: string, payload: Record<string, unknown> = {}, shortcut = false): Promise<unknown> {
     const fast = immediateStop(current.current?.studio, action)
-    if (action === 'emergency' || action === 'hide') {
+    if (action === 'emergency' || (action === 'hide' && fast)) {
       cancel.current++
       answer(false)
     }
@@ -472,6 +472,8 @@ export function useDirector(pendingBp: () => string) {
         result = await api('action', request)
       } catch (e) {
         if (!(e instanceof Failure) || !e.info.warnings || key !== cancel.current) throw e
+        if (shortcut && !document.hasFocus()) await desktop.command('main')
+        if (key !== cancel.current) return
         const accepted = await ask({
           title: e.info.confirmation?.title ?? '上屏前确认',
           message: e.info.warnings,
@@ -536,7 +538,10 @@ export function useDirector(pendingBp: () => string) {
     let reviewedBp: string | undefined
     const unsubscribe = desktop.onRequest(async (key) => {
       if (typeof key !== 'string') return ask(key)
-      if (key === 'dismiss') return answer(false)
+      if (key === 'dismiss') {
+        cancel.current++
+        return answer(false)
+      }
       if (key === 'prepare-exit') {
         reviewedBp = pendingBp()
         return !!reviewedBp
@@ -558,7 +563,8 @@ export function useDirector(pendingBp: () => string) {
         return
       }
       if (!closing) {
-        await run(key)
+        // Acknowledge delivery immediately. A pending decision must not trigger the IPC timeout and steal focus.
+        void run(key, {}, true).catch(() => desktop.command('main'))
         return
       }
       if (document.querySelector('[data-unsaved=true]:not([inert] *)')) return false
