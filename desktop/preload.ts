@@ -3,6 +3,11 @@ import type { Appearance, DesktopBridge, DesktopRequest } from '../src/shared/de
 
 const director: DesktopBridge = {
   command: (key, value) => ipcRenderer.invoke('director', key, value),
+  onSettings: (fn) => {
+    const receive = () => fn()
+    ipcRenderer.on('settings-changed', receive)
+    return () => ipcRenderer.removeListener('settings-changed', receive)
+  },
   onAppearance: (fn) => {
     const receive = (_event: Electron.IpcRendererEvent, value: Appearance) => fn(value)
     ipcRenderer.on('appearance', receive)

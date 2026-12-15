@@ -75,7 +75,12 @@ function App() {
     )
     return entries.length ? JSON.stringify(entries) : ''
   })
-  const reload = () => {
+  const reload = (saved?: Machine) => {
+    if (saved) {
+      set(saved)
+      setInfoError(false)
+      return
+    }
     void desktop
       .command('info')
       .then((v) => {
@@ -88,6 +93,7 @@ function App() {
       })
   }
   useEffect(() => desktop.onAppearance(setSelection), [])
+  useEffect(() => desktop.onSettings(reload), [])
   useEffect(reload, [])
   useEffect(() => {
     if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page

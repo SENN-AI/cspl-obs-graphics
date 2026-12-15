@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { copyLibrary, separate } from '../desktop/storage'
 import { createReadyState } from './fixtures'
+import { mergeSettings } from '../src/shared/desktop'
 import { combine, combineStudio } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
@@ -12,6 +13,15 @@ import { canRestore, readState } from '../server/state-format.mjs'
 import { emptyPlayback, forMixer, forTemplate } from '../server/director/air.mjs'
 
 const scratch: string[] = []
+it('登录启动与快捷键分别合并，交换急停绑定时不从其他窗口拼接键位', () => {
+  const base = { enabled: true, startAtLogin: false, external: false, keys: { emergency: 'A', victory: 'B' } }
+  const current = { ...base, keys: { emergency: 'B', victory: 'A' }, external: true }
+  const edit = { ...base, startAtLogin: true }
+  expect(mergeSettings(base, edit, current)).toEqual({ conflict: false, value: { ...current, startAtLogin: true } })
+  expect(mergeSettings(base, { ...edit, enabled: false }, current).conflict).toBe(true)
+  expect(mergeSettings(base, { ...edit, keys: { emergency: 'C', victory: 'B' } }, current).conflict).toBe(true)
+  expect(mergeSettings(base, { ...edit, keys: current.keys }, current).conflict).toBe(false)
+})
 async function setup() {
   const dir = await mkdtemp(path.join(tmpdir(), 'cspl-director-'))
   scratch.push(dir)

@@ -322,8 +322,11 @@ async function boot() {
     return serializeCredentials(async () => {
       const result = await prefs.command(key, value, ask)
       if (key === 'showKey' || key === 'info') return result
-      await syncCredentials(service)
       if (key === 'settings') prefs.bind(trigger)
+      await syncCredentials(service)
+      for (const win of [main, editor, mini]) {
+        if (win && win !== owner && !win.isDestroyed()) win.webContents.send('settings-changed')
+      }
       return prefs.info()
     })
   })

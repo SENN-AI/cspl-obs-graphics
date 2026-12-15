@@ -204,7 +204,12 @@ export function installDirector(ctx) {
     const s = get()
     if (action !== 'emergency' && (payload.epoch !== epoch || payload.revision !== s.studioRevision))
       throw Error('比赛资料或输出已变化，已取消这次操作')
-    if (Object.hasOwn(scenes, action)) return publish(action, payload)
+    if (Object.hasOwn(scenes, action)) {
+      publish(action, payload)
+      // A later show step in the same program refers to the version it just published.
+      payload.liveRevision = get().live.revision
+      return
+    }
     if (action === 'emergency' || action === 'hide') {
       hide(action === 'emergency')
       payload.epoch = epoch
@@ -224,6 +229,7 @@ export function installDirector(ctx) {
       return
     }
     if (action === 'show' || action === 'replay') {
+      if (s.live.revision !== payload.liveRevision) throw Error('已同步画面已变化，请重新核对后操作')
       if (action === 'replay' && s.live.template !== 'bp') throw Error('当前播出版本不是 BP')
       if (!s.live.revision) throw Error('还没有已同步版本')
       if (s.live.visible && action === 'show') return
@@ -382,7 +388,7 @@ export function installDirector(ctx) {
               approved: checks.map((c) => c.proof),
               error: '请确认上屏素材',
             })
-        Object.assign(payload, { epoch, revision: get().studioRevision })
+        Object.assign(payload, { epoch, revision: get().studioRevision, liveRevision: get().live.revision })
         if (action.startsWith('obs:')) payload.outputUrl = outputUrl
         const result = await broadcast.run(action, payload, res, syncOnly || nativeDisplay)
         audit(true)

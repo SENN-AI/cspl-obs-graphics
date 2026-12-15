@@ -4,7 +4,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
-import { defaultAppearance, isAppearance, type Question } from '../src/shared/desktop'
+import { defaultAppearance, isAppearance, mergeSettings, type LocalSettings, type Question } from '../src/shared/desktop'
 
 const repository = 'SENN-AI/senn-studio'
 const releasesUrl = `https://github.com/${repository}/releases`
@@ -125,7 +125,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     globalShortcut.unregisterAll()
     conflicts = []
     if (!config.enabled) return
-    for (const [action, key] of Object.entries(config.keys)) {
+    for (const [action, key] of Object.entries({ emergency: config.keys.emergency, ...config.keys })) {
       if (!key) continue
       try {
         if (!globalShortcut.register(key, () => trigger(action))) conflicts.push(key)
@@ -165,9 +165,16 @@ export function preferences(profile: string, isolated: string | undefined) {
       return
     }
     if (key === 'settings') {
-      const { enabled, keys, startAtLogin, external } = value as Local
-      if (!keys || !Object.values(keys).every((k) => typeof k === 'string' && k.length < 90))
-        throw Error('快捷键格式错误')
+      const { base, edit } = value as { base: LocalSettings; edit: LocalSettings }
+      for (const input of [base, edit]) {
+        if (!input?.keys || typeof input.keys !== 'object' || Array.isArray(input.keys) ||
+          !Object.values(input.keys).every((k) => typeof k === 'string' && k.length < 90) ||
+          ![input.enabled, input.external, input.startAtLogin].every((v) => typeof v === 'boolean'))
+          throw Error('请重新读取本机设置后再保存')
+      }
+      const merged = mergeSettings(base, edit, config)
+      if (merged.conflict) throw Error('另一窗口已更改快捷键，未保存。请核对最新快捷键。')
+      const { enabled, keys, startAtLogin, external } = merged.value
       update({
         enabled,
         keys,

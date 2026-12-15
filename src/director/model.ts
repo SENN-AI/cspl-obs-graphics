@@ -128,6 +128,11 @@ export function immediateStop(studio: Studio | undefined, action: string) {
   const [step] = entry.steps
   return entry.steps.length === 1 && step.kind === 'local' && step.action === action && step.delayMs === 0
 }
+export function usesSyncedOutput(studio: Studio, action: string) {
+  const steps = matchProfile(studio).actions.find((item) => item.id === action)?.steps
+  const display = (key: string) => key === 'show' || key === 'replay'
+  return steps ? steps.some((step) => step.kind === 'local' && display(step.action)) : display(action)
+}
 function fixtureContext(studio: Studio) {
   const event = activeEvent(studio.book)
   const current = event.matches.find((item) => item.id === event.currentId)

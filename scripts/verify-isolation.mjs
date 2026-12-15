@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { verifyStaging, verifySyncedOutput } from './verify-staging.mjs'
 import { verifyRecovery } from './verify-recovery.mjs'
+import { verifyOperator } from './verify-operator.mjs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { fixture, seed, launch, until } from './desktop-harness.mjs'
@@ -12,11 +13,15 @@ import path from 'node:path'
 async function switchKeys({ w, log }) {
   const result = await w.evaluate(async () => {
     const options = { enabled: false, external: false, startAtLogin: false, keys: {} }
+    let base = await window.director.command('info')
+    const enabled = { ...options, external: true }
     for (let i = 0; i < 12; i++) {
-      await Promise.all([
-        window.director.command('settings', { ...options, external: true }),
-        window.director.command('settings', options),
+      const [first, second] = await Promise.all([
+        window.director.command('settings', { base, edit: enabled }),
+        window.director.command('settings', { base: enabled, edit: options }),
       ])
+      if (!first.external || second.external) throw Error('密钥切换顺序错误')
+      base = second
       if ((await window.director.command('info')).external) return true
     }
     await Promise.all([
@@ -210,6 +215,7 @@ async function reviewedChanges(port, exe) {
 }
 
 export async function isolation(port, exe) {
+  await verifyOperator(port, exe)
   await verifyRecovery(port, exe)
   await verifySyncedOutput(port, exe)
   await verifyStaging(port, exe)

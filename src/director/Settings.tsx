@@ -2,20 +2,28 @@ import { useState } from 'react'
 import { Copy, ChevronUp, FolderOpen } from 'lucide-react'
 import { activeEvent, updateEvent } from '../season/model'
 import { BroadcastPanel, listActions } from '../broadcast'
+import { mergeSettings, sameShortcuts, type LocalSettings } from '../shared/desktop'
 import { profile, type Profile, type Snapshot } from './model'
 import { desktop, type Machine, type Control } from './control'
 
 type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
-export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: () => void }) {
-  const [local, set] = useState(info)
+export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: (saved?: Machine) => void }) {
+  const [draft, setDraft] = useState<{ base: LocalSettings; edit: LocalSettings }>()
+  const { value: local, conflict } = draft
+    ? mergeSettings(draft.base, draft.edit, info)
+    : { value: info, conflict: false }
+  function set(edit: LocalSettings) {
+    const base = conflict && draft ? { ...info, enabled: draft.base.enabled, keys: draft.base.keys } : info
+    setDraft({ base, edit })
+  }
   const [update, setUpdate] = useState<{ tag: string; notes: string }>()
   const [pending, lock] = useState('')
   const busy = !!pending
   const modified =
-    local.enabled !== info.enabled ||
+    !sameShortcuts(info, local) ||
     local.external !== info.external ||
-    local.startAtLogin !== info.startAtLogin ||
-    JSON.stringify(local.keys) !== JSON.stringify(info.keys)
+    local.startAtLogin !== info.startAtLogin
+  if (draft && !modified) setDraft(undefined)
   const p = profile(s.studio)
   const config = { ...s.studio.obs, actions: p.actions }
   const actions = listActions(config)
@@ -32,9 +40,13 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         await navigator.clipboard.writeText(String(result))
         c.notify('控制密钥已复制，请勿分享')
       } else if (typeof result === 'string' && result) c.notify(result)
-      if (key === 'settings') c.notify('本机设置已保存，请在开播检查核对快捷键')
-      reload()
+      if (key === 'settings') {
+        setDraft(undefined)
+        c.notify('本机设置已保存，请在开播检查核对快捷键')
+      }
+      reload(key === 'settings' ? result as Machine : undefined)
     } catch (e) {
+      if (key === 'settings') reload()
       c.notify(key === 'update' ? '无法检查正式版，请确认网络后重试。' : String(e))
     } finally {
       lock('')
@@ -152,13 +164,14 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               ))}
           </div>
         </details>
-        <details id="setting-3" open data-unsaved={modified}>
+        <details id="setting-3" open data-entry="settings" data-unsaved={modified}>
           <summary>全局快捷键、开机启动与本机控制</summary>
           <div className="inline">
             {(['enabled', 'startAtLogin', 'external'] as const).map((key, i) => (
               <label key={key}>
                 <input
                   type="checkbox"
+                  disabled={pending === 'settings'}
                   checked={local[key]}
                   onChange={(e) => set({ ...local, [key]: e.target.checked })}
                 />
@@ -172,6 +185,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
                 <label key={a.id}>
                   {a.label}
                   <input
+                    disabled={pending === 'settings'}
                     value={local.keys[a.id] ?? ''}
                     placeholder="例如 Ctrl+Alt+1"
                     onChange={(e) => set({ ...local, keys: { ...local.keys, [a.id]: e.target.value } })}
@@ -180,15 +194,27 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               ))}
             </div>
           )}
+          {conflict && (
+            <div role="alert">
+              另一窗口已更改快捷键。已保存的紧急停止键为
+              {info.enabled && info.keys.emergency ? info.keys.emergency : '未设置或未启用'}。
+              载入会放弃本窗口的快捷键修改，保留其他设置。
+              <button disabled={busy} onClick={() => setDraft({
+                base: info, edit: { ...local, enabled: info.enabled, keys: info.keys },
+              })}>
+                载入最新快捷键
+              </button>
+            </div>
+          )}
           <button
-            onClick={() => command('settings', local)}
-            disabled={busy || !modified}
+            onClick={() => command('settings', { base: info, edit: local })}
+            disabled={busy || !modified || conflict}
             aria-busy={pending === 'settings'}
           >
             {pending === 'settings' ? '正在保存…' : '保存本机设置'}
           </button>
           {modified && (
-            <button disabled={busy} onClick={() => set(info)}>
+            <button disabled={busy} onClick={() => setDraft(undefined)}>
               放弃更改
             </button>
           )}

@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { fixture, launch, seed, until } from './desktop-harness.mjs'
+
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const key = (page, name) => page.locator('#setting-3').getByLabel(name, { exact: true })
+const command = (page, name, value) =>
+  page.evaluate(([name, value]) => window.director.command(name, value), [name, value])
+
+async function staleDisplay({ w, action, raw, call, monitor }, editor) {
+  const { revision, studio } = await call('studio')
+  const { profile } = studio.book.events[0]
+  profile.actions.push({
+    id: 'custom:display', label: '恢复上屏', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
+  })
+  profile.pins = ['show', 'custom:display']
+  await call('studio', { revision, studio }, 'PUT')
+  for (const name of ['显示画面', '恢复上屏']) {
+    await action('opening', { hidden: true })
+    const original = (await monitor()).live
+    const pin = button(w.locator('.pinned'), name)
+    await pin.waitFor()
+    await w.locator('.air-info').getByText(/赛事开场/).waitFor()
+    // The real second window updates the live version between two monitor reads.
+    await w.waitForResponse((r) => r.url().endsWith('/api/monitor'))
+    const next = await raw('action', { action: 'ending', payload: { hidden: true } }, 'POST', editor)
+    assert.equal(next.status, 200)
+    const [response, seen] = await Promise.all([
+      w.waitForResponse((r) => r.url().endsWith('/api/action')),
+      pin.evaluate((el) => {
+        const label = document.querySelector('.air-info').textContent
+        el.click()
+        return label
+      }),
+    ])
+    assert.match(seen, /赛事开场/)
+    assert.equal(response.request().postDataJSON().payload.liveRevision, original.revision)
+    assert.equal(response.status(), 409)
+    assert(!(await monitor()).live.visible)
+    await w.locator('.air-info').getByText(/赛事结束/).waitFor()
+    await pin.click()
+    await until(async () => (await monitor()).live.visible, '核对后显示最新版本')
+    assert.equal((await monitor()).live.card, 'ending')
+    await action('emergency')
+  }
+}
+
+async function localSettings(w, editor) {
+  const info = () => command(w, 'info')
+  const save = (page) => button(page, '保存本机设置')
+  const first = 'Ctrl+Alt+Shift+F21'
+  const second = 'Ctrl+Alt+Shift+F22'
+  const base = await info()
+  const initial = { ...base, enabled: true, keys: { emergency: second, victory: first } }
+  await command(editor, 'settings', { base, edit: initial })
+  await editor.reload()
+  for (const page of [w, editor]) {
+    await button(page, '设置').click()
+    await until(async () => await key(page, '紧急停止').inputValue() === second, '共用初始快捷键')
+  }
+  const login = key(w, '登录时启动')
+  await login.check()
+  await key(editor, '胜利').fill(second)
+  await key(editor, '紧急停止').fill(first)
+  await save(editor).click()
+  await until(async () => await key(w, '紧急停止').inputValue() === first, '接受另一窗口的新键位')
+  assert(await login.isChecked())
+  await save(w).click()
+  await until(async () => (await info()).startAtLogin, '只修改启动设置')
+  const updated = await info()
+  assert.deepEqual(updated.keys, { emergency: first, victory: second })
+  const obsolete = { ...initial, keys: { emergency: 'Ctrl+Alt+Shift+F20' } }
+  await assert.rejects(command(w, 'settings', { base: initial, edit: obsolete }), /另一窗口已更改快捷键/)
+  assert.deepEqual((await info()).keys, updated.keys)
+  await login.uncheck()
+  await key(w, '紧急停止').fill(obsolete.keys.emergency)
+  await key(editor, '紧急停止').fill('Ctrl+Alt+Shift+F19')
+  await save(editor).click()
+  await button(w, '载入最新快捷键').waitFor()
+  assert(await save(w).isDisabled())
+  assert.equal(await key(w, '紧急停止').inputValue(), obsolete.keys.emergency)
+  await button(w, '载入最新快捷键').click()
+  assert.equal(await key(w, '紧急停止').inputValue(), 'Ctrl+Alt+Shift+F19')
+  assert(!(await login.isChecked()))
+  const delay = w.getByLabel('执行前延时（毫秒）')
+  await delay.fill('101')
+  const prompt = w.getByRole('alertdialog')
+  await button(w, '直播台').click()
+  assert.match(await prompt.innerText(), /动作编排[\s\S]*快捷键/)
+  await button(prompt, '取消').click()
+  assert.equal(await delay.inputValue(), '101')
+  assert(!(await login.isChecked()))
+  await button(w, '直播台').click()
+  await button(prompt, '放弃修改').click()
+  await w.locator('.live-grid').waitFor()
+  assert((await info()).startAtLogin)
+}
+
+export async function verifyOperator(port, exe) {
+  const root = await fixture()
+  await seed(root)
+  const a = await launch(root, port, exe)
+  try {
+    await command(a.w, 'editor')
+    const editor = await until(() => a.app.windows().find((p) => p.url().includes('editor=1')), '独立窗口')
+    editor.setDefaultTimeout(8000)
+    await editor.getByLabel('比赛阶段', { exact: true }).waitFor()
+    await staleDisplay(a, editor)
+    await localSettings(a.w, editor)
+    await a.log('operator', { pin: true, custom: true, sharedKeys: true, conflict: true, bothForms: true })
+  } catch (error) {
+    console.error('跨窗口操作验收失败', error)
+    throw error
+  } finally {
+    await a.close()
+  }
+}

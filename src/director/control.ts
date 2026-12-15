@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeEvent, importContext, type SeasonBook } from '../season/model'
-import { actionContext, appendUploads, immediateStop, mixerContext, type Snapshot, type Studio } from './model'
+import { actionContext, appendUploads, immediateStop, mixerContext, usesSyncedOutput, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
 import { combineStudio } from '../shared/reconcile.mjs'
-import type { Appearance, DesktopBridge, Question } from '../shared/desktop'
+import type { Appearance, DesktopBridge, LocalSettings, Question } from '../shared/desktop'
 import { useQuestion } from './Dialogs'
 
 declare global {
@@ -14,17 +14,13 @@ declare global {
     imageReady?: Promise<void>
   }
 }
-export type Machine = {
+export type Machine = LocalSettings & {
   appearance: Appearance
   warning?: string
   version: string
   root: string
   nextRoot?: string
-  enabled: boolean
-  keys: Record<string, string>
   conflicts: string[]
-  startAtLogin: boolean
-  external: boolean
   passwordSet: boolean
   freeGB: number
 }
@@ -133,16 +129,34 @@ export function useDirector(pendingBp: () => string) {
   const scheduled = useRef<number>(0)
   const pending = useRef<Promise<void> | null>(null)
   const actionEpoch = useRef(0)
+  const displayed = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    displayed.current = (monitor ?? state)?.live.revision
+  }, [monitor, state])
   const cancel = useRef(0)
   const requestSeq = useRef(0)
   const held = useRef<{ editor: string; remote: string; removed: boolean } | undefined>(undefined)
   const { question, ask, answer } = useQuestion()
   async function leaveEditor() {
     if (committing.current) return false
-    const field = document.querySelector<HTMLElement>(
+    const fields = document.querySelectorAll<HTMLElement>(
       '[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled',
     )
+    const field = fields[0]
     if (!field) return true
+    if (fields.length > 1) {
+      const names: Record<string, string> = {
+        action: '动作编排', settings: '快捷键、启动与本机控制设置', event: '赛事设置',
+        schedule: '尚未合并的赛程', bp: '尚未导入的 BP',
+      }
+      const inputs = Array.from(fields, (el) => names[el.dataset.entry ?? ''] ?? '素材修改')
+      return confirmEdit({
+        title: '放弃这些未完成的修改？',
+        message: [...new Set(inputs), '离开会同时丢弃以上修改。取消可继续编辑。'],
+        action: '放弃修改',
+        danger: true,
+      })
+    }
     const kind = field.dataset.entry
     if (kind === 'schedule' || kind === 'bp') {
       const what = kind === 'schedule' ? '赛程还没有合并' : 'BP 还没有导入'
@@ -426,11 +440,20 @@ export function useDirector(pendingBp: () => string) {
     }
     const key = cancel.current
     const epoch = actionEpoch.current
+    const liveRevision = displayed.current
     try {
       if (!fast) await prepare((studio) => payload.hidden ? studio : actionContext(studio, action))
+      const studio = current.current?.studio
+      const target = action === 'custom' ? String(payload.id) : action
+      const display = studio && !payload.hidden && usesSyncedOutput(studio, target)
       const request = {
         action,
-        payload: { ...payload, epoch: payload.epoch ?? epoch, revision: held.current ? -1 : version.current },
+        payload: {
+          ...payload,
+          liveRevision: payload.liveRevision ?? (display ? liveRevision ?? -1 : undefined),
+          epoch: payload.epoch ?? epoch,
+          revision: held.current ? -1 : version.current,
+        },
       }
       if (key !== cancel.current) return
       let result

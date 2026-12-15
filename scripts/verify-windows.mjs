@@ -73,7 +73,7 @@ export async function shortcuts(a) {
     keys: { mute: 'Ctrl+Alt+Shift+F23', stop: 'Ctrl+Alt+Shift+F23' },
   }
   try {
-    const saved = await command('settings', settings)
+    const saved = await command('settings', { base: await command('info'), edit: settings })
     assert(saved.conflicts.length >= 1)
     await command('rotateKey')
     const key = await command('showKey')
@@ -91,7 +91,9 @@ export async function shortcuts(a) {
     await until(async () => (await trigger(key)) === 403, '旧密钥失效')
     await log('keys', { conflict: true, rotation: true })
   } finally {
-    await command('settings', { enabled: false, external: false, startAtLogin: false, keys: {} })
+    await command('settings', {
+      base: await command('info'), edit: { enabled: false, external: false, startAtLogin: false, keys: {} },
+    })
   }
 }
 
