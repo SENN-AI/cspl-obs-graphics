@@ -18,7 +18,7 @@ import type { TabSession } from '../season/match-tabs'
 import { BpImport, ScheduleImport } from '../season/imports'
 import { activeEvent, chooseCurrent, updateEvent, setMatch } from '../season/model'
 import type { MediaPanelProps } from '../media/model'
-import { api, desktop, useDirector, upload, type Machine } from './control'
+import { api, desktop, useDirector, upload, type Machine, type UndoEntry } from './control'
 import { addProfiles, matchProfile, scene, type Snapshot, type Profile } from './model'
 import { Mini, LiveDesk, Stop, OutputLine } from './LiveDesk'
 import { Settings } from './Settings'
@@ -32,6 +32,8 @@ const pages = { 直播台: Tv, 赛事管理: CalendarDays, 赛事包装: Layers,
 const appearanceNames = { titanium: 'A 钛黑控制台', jade: 'B 翡翠光幕', swiss: 'C 瑞士印记' }
 const query = new URLSearchParams(location.search)
 const mini = query.has('mini')
+const initialPage = query.has('editor') ? '赛事管理' : '直播台'
+const sessionLimit = 2_000_000
 const root = createRoot(document.getElementById('root')!)
 async function capture(mode: string) {
   document.body.className = 'capture'
@@ -57,9 +59,31 @@ async function capture(mode: string) {
   await Promise.all([...document.images].map((img) => img.decode()))
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
-function App() {
-  const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
-  const tabSessions = useRef(new Map<string, TabSession>())
+type WindowSession = { page: string; tabs: [string, TabSession][]; undo: UndoEntry[] }
+
+// Only local navigation and undo belong to a sleeping window. Live state always comes from the service.
+function saveWindow(page: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
+  if (mini) return
+  if (page !== '赛事管理' && page !== '直播台') return false
+  if (!undo.length && !tabs.size && page === initialPage) return
+  const navigation = JSON.stringify({ page, tabs: [...tabs] })
+  const entries: string[] = []
+  const prefix = navigation.slice(0, -1) + ',"undo":['
+  const suffix = ']}'
+  let length = prefix.length + suffix.length
+  if (length > sessionLimit) return false
+  for (const item of undo) {
+    const text = JSON.stringify(item)
+    length += text.length + (entries.length ? 1 : 0)
+    if (length > sessionLimit) return false
+    entries.push(text)
+  }
+  return prefix + entries.join(',') + suffix
+}
+
+function App({ session }: { session?: WindowSession }) {
+  const [page, go] = useState(session?.page ?? initialPage)
+  const tabSessions = useRef(new Map<string, TabSession>(session?.tabs))
   const importSession = useRef(0)
   const [editorKey, resetEditor] = useState(0)
   const [transfers, setTransfers] = useState<Record<string, string>>({})
@@ -74,7 +98,7 @@ function App() {
         .map(([id, text]) => [eventId, id, text]),
     )
     return entries.length ? JSON.stringify(entries) : ''
-  })
+  }, session?.undo ?? [], (history) => saveWindow(page, tabSessions.current, history))
   const reload = (saved?: Machine) => {
     if (saved) {
       set(saved)
@@ -436,4 +460,8 @@ function App() {
   )
 }
 if (query.has('capture')) window.imageReady = capture(query.get('capture')!)
-else root.render(<App />)
+else if (desktop?.resume) {
+  void desktop.command('resume').then((value) => {
+    root.render(<App session={typeof value === 'string' ? JSON.parse(value) : undefined} />)
+  })
+} else root.render(<App />)

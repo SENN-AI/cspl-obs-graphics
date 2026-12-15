@@ -87,6 +87,9 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
     if (dates.includes(today())) return { ...emptyFilter, date: today() };
     return current ? locate(matches, current) : { ...emptyFilter, date: dates[0] ?? allDates };
   });
+  const initialFilter = useRef(filter);
+  const filteredView = !!filter.query || !!filter.status ||
+    filter.date !== initialFilter.current.date || filter.page !== initialFilter.current.page;
   const [session, setSession] = useState<TabSession>(() => {
     if (initialTabs?.eventId === event.id) return initialTabs;
     const ids = [...new Set([...(current ? [current.id] : []), ...schedule.matches.map(m => m.id)])];
@@ -233,7 +236,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
           <button className="ss-end ss-subtle" onClick={() => add(true)}>＋ 临时场</button>
           <button onClick={() => setView('schedule')}>导入赛程</button>
         </div>
-        <div className="ss-filters">
+        <div className="ss-filters" data-keep-awake={filteredView}>
           <select aria-label="按日期筛选" value={filter.date} onChange={e => changeFilter({ date: e.target.value })}>
             <option value={allDates}>全部日期</option>
             {filter.date !== allDates && !dates.includes(filter.date) && <option value={filter.date}>{filter.date || '日期待定'}</option>}

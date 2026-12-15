@@ -94,7 +94,7 @@ export function TimeControls({ s, c }: Props) {
     void setClock('start', seconds)
   }
   return (
-    <section className="timer-tools" aria-label="中场计时">
+    <section className="timer-tools" aria-label="中场计时" data-keep-awake={minutes !== '10'}>
       <ClockValue s={s} c={c} dial />
       <div className="inline clock-line">
         <button
@@ -317,7 +317,10 @@ export function LiveDesk({
     announcement: '公告',
   }
   return (
-    <div className="live-grid">
+    <div
+      className="live-grid"
+      data-keep-awake={!!exporting || compare || selected !== 'matchup' || tool !== '现场'}
+    >
       <aside className="op-pane" aria-label="现场操作">
         {empty ? (
           <div className="desk-setup">

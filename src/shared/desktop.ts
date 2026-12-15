@@ -41,8 +41,9 @@ export function mergeSettings(base: LocalSettings, edit: LocalSettings, current:
 }
 
 export type DesktopBridge = {
+  resume: boolean
   command: (key: string, value?: unknown) => Promise<unknown>
   onAppearance: (fn: (appearance: Appearance) => void) => () => void
   onSettings: (fn: () => void) => () => void
-  onRequest: (fn: (request: DesktopRequest) => Promise<void | boolean>) => () => void
+  onRequest: (fn: (request: DesktopRequest) => Promise<void | boolean | string>) => () => void
 }

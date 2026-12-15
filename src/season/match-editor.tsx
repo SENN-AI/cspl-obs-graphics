@@ -124,7 +124,7 @@ export function MatchEditor({ match, event, library, save, choose, openBp, bpEnt
       {match.score != null && <label>内部比分<input value={match.score} onChange={e => patch({ score: e.target.value })} /></label>}
       <label>内部备注<input value={match.note ?? ''} placeholder="选填" onChange={e => patch({ note: e.target.value })} /></label>
     </div>
-    {confirm ? <div className="ss-bar" role="alert">
+    {confirm ? <div className="ss-bar" role="alert" data-keep-awake="true">
       <span>{confirm === 'remove' ? '移除本场及其 BP？可撤销，播出不变。' : '清除本场 BP？可撤销，播出不变。'}</span>
       <button onClick={() => setConfirm(undefined)}>取消</button>
       <button onClick={confirm === 'remove' ? remove : clearBp}>确认{confirm === 'remove' ? '移除' : '清除'}</button>

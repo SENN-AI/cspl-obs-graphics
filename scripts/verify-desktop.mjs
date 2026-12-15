@@ -3,6 +3,7 @@ import { eventMaps } from '../src/season/model.ts'
 import { isolation } from './verify-isolation.mjs'
 import { windows, shortcuts, tray } from './verify-windows.mjs'
 import { interlocks, damagedSecret, cueDuringSave } from './verify-interlocks.mjs'
+import { runAcceptance } from './desktop-lifecycle.mjs'
 import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -549,45 +550,39 @@ async function endurance(a) {
 }
 async function run(test) {
   const a = await launch(root, port, exe)
-  try {
-    await test(a)
-  } catch (e) {
-    console.error(e)
-    console.error(
-      (
-        await a.w
-          .locator('body')
-          .innerText({ timeout: 2000 })
-          .catch(() => '')
-      ).slice(-600),
-    )
-    await a.w.screenshot({ path: path.join(root, 'failure.png'), timeout: 2500 }).catch(() => {})
-    throw e
-  } finally {
-    await a.close()
-  }
+  await a.run(async () => {
+    try {
+      await test(a)
+    } catch (e) {
+      console.error(e)
+      console.error(
+        (
+          await a.w
+            .locator('body')
+            .innerText({ timeout: 2000 })
+            .catch(() => '')
+        ).slice(-600),
+      )
+      await a.w.screenshot({ path: path.join(root, 'failure.png'), timeout: 2500 }).catch(() => {})
+      throw e
+    }
+  })
 }
-if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
-if (!soak) {
-  await isolation(port, exe)
-  const fresh = await fixture()
-  const previous = root
-  root = fresh
-  console.log('evidence', root)
-  await seed(fresh)
-  await damagedSecret(fresh)
-  const a = await launch(fresh, port, exe)
-  try {
-    await integration(a)
-  } catch (error) {
-    console.error(error)
-    throw error
-  } finally {
-    await a.close()
+await runAcceptance(async () => {
+  if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
+  if (!soak) {
+    await isolation(port, exe)
+    const fresh = await fixture()
+    const previous = root
+    root = fresh
+    console.log('evidence', root)
+    await seed(fresh)
+    await damagedSecret(fresh)
+    await run(integration)
+    if (!process.argv.includes('--integration')) await readFile(path.join(previous, 'data/state.json'))
+  } else {
+    await seed(root)
+    await run(endurance)
   }
-  if (!process.argv.includes('--integration')) await readFile(path.join(previous, 'data/state.json'))
-} else {
-  await seed(root)
-  await run(endurance)
-}
-console.log(JSON.stringify({ ok: true, soak, root }))
+  console.log(JSON.stringify({ ok: true, soak, root }))
+})

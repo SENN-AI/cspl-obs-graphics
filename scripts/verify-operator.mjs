@@ -420,7 +420,7 @@ export async function verifyOperator(port, exe) {
   const root = await fixture()
   await seed(root)
   const a = await launch(root, port, exe)
-  try {
+  await a.run(async () => {
     await command(a.w, 'editor')
     const editor = await until(() => a.app.windows().find((p) => p.url().includes('editor=1')), '独立窗口')
     editor.setDefaultTimeout(8000)
@@ -432,10 +432,5 @@ export async function verifyOperator(port, exe) {
     await partialProgram(a, editor)
     await pendingPassword(a)
     await mappedShortcuts(a, editor)
-  } catch (error) {
-    console.error('跨窗口操作验收失败', error)
-    throw error
-  } finally {
-    await a.close()
-  }
+  })
 }

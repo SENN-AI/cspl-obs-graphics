@@ -5,7 +5,7 @@ import type { DesktopRequest } from '../src/shared/desktop'
 type Request = {
   owner: WebContents
   action: DesktopRequest
-  finish: (ok: boolean) => void
+  finish: (ok: boolean, session?: string) => void
 }
 
 const ready = new WeakMap<WebContents, 'listening' | 'loaded'>()
@@ -39,9 +39,10 @@ ipcMain.on('listening', (event) => {
   }
 })
 
-ipcMain.on('completed', (event, id, ok) => {
+ipcMain.on('completed', (event, id, ok, session) => {
   const job = pending.get(id)
-  if (job?.owner === event.sender && event.senderFrame === event.sender.mainFrame) job.finish(ok === true)
+  if (job?.owner === event.sender && event.senderFrame === event.sender.mainFrame)
+    job.finish(ok === true, session)
 })
 
 export function controlsLoaded(owner: WebContents) {
@@ -56,14 +57,15 @@ export function interruptShortcuts(win?: BrowserWindow) {
   if (win && !win.isDestroyed() && ready.has(win.webContents)) win.webContents.send('request', '', 'dismiss')
 }
 
-export function request(win: BrowserWindow | undefined, action: DesktopRequest) {
+export function request(win: BrowserWindow | undefined, action: DesktopRequest, onSleep?: (session: string) => void) {
   if (!win || win.isDestroyed()) return Promise.resolve(false)
   const owner = win.webContents
   return new Promise<boolean>((resolve) => {
     const uid = randomUUID()
-    function finish(ok: boolean) {
+    function finish(ok: boolean, session?: string) {
       clearTimeout(timer)
       pending.delete(uid)
+      if (ok && action === 'sleep' && typeof session === 'string') onSleep?.(session)
       resolve(ok)
     }
     const timer = typeof action === 'string' ? setTimeout(() => finish(false), 7000) : undefined

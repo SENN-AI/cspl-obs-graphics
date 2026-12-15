@@ -148,7 +148,7 @@ async function reviewedChanges(port, exe) {
   await writeFile(file, JSON.stringify(old))
   const a = await launch(root, port, exe)
   const { w, action, raw, call, monitor, log } = a
-  try {
+  await a.run(async () => {
     const broken = await monitor()
     assert(broken.restoreError && broken.previous === undefined)
     assert.equal((await raw('action', { action: 'restore', payload: { expected: 1 } })).status, 422)
@@ -223,9 +223,7 @@ async function reviewedChanges(port, exe) {
     await input.waitFor({ state: 'detached' })
     assert(!(await monitor()).live.visible)
     await log('reviewed-changes', { staleStops: stops, missingSchedule: true, staleImport: true, cue: true, orphanBp: true })
-  } finally {
-    await a.close()
-  }
+  })
 }
 
 export async function isolation(port, exe) {
@@ -249,7 +247,7 @@ export async function isolation(port, exe) {
   await writeFile(file, JSON.stringify(old))
   const a = await launch(root, port, exe)
   const errors = []
-  try {
+  await a.run(async () => {
     for (const check of [migrateImages, switchKeys, uploadDuringClose, serviceFailure]) {
       try {
         await check(a, root)
@@ -257,9 +255,6 @@ export async function isolation(port, exe) {
         errors.push(e)
       }
     }
-  } finally {
-    if (!a.w.isClosed()) await a.close()
-    else await a.app.evaluate(({ app }) => app.exit(1)).catch(() => {})
-  }
-  if (errors.length) throw new AggregateError(errors, '隔离验收失败')
+    if (errors.length) throw new AggregateError(errors, '隔离验收失败')
+  })
 }

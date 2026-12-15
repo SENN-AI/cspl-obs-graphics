@@ -107,14 +107,49 @@ export async function windows(a) {
   await conflicted.getByText('保留本窗口的冲突字段').click()
   await decision.getByRole('button', { name: '保留并合并' }).click()
   await until(async () => (await read()).stage === intended, '人工确认冲突')
+  await until(async () => (await stage(editor).inputValue()) === intended, '编辑窗收到冲突处理结果')
+  await stage(editor).fill('收起后保留撤销')
+  await until(async () => (await read()).stage === '收起后保留撤销', '编辑窗草稿保存')
+  await editor.getByRole('button', { name: '赛事设置', exact: true }).click()
+  const search = editor.getByLabel('检索参赛队')
+  await search.fill('春雨')
+  const settingsWindow = await app.browserWindow(editor)
+  await settingsWindow.evaluate((win) => win.close())
+  await settingsWindow.dispose()
+  await sleep(2200)
+  await w.getByRole('button', { name: '独立编辑窗口' }).click()
+  assert.equal(await search.inputValue(), '春雨')
+  assert(await editor.getByRole('button', { name: '撤销编辑' }).isEnabled())
+  await editor.getByRole('button', { name: '返回', exact: true }).click()
+  await stage(editor).waitFor()
   const editorHidden = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('editor=1'))
     win.close()
     return !win.isDestroyed() && !win.isVisible()
   })
   assert(editorHidden)
+  await until(() => editor.isClosed(), '仅保留撤销记录的编辑窗释放渲染进程')
+  const time = w.getByLabel('开赛时间', { exact: true })
+  await until(async () => (await stage(w).inputValue()) === '收起后保留撤销', '主台更新')
+  await time.fill('16:07')
+  await until(async () => (await read()).time === '16:07', '主台继续修改')
+  await w.getByRole('button', { name: '独立编辑窗口' }).click()
+  const reopened = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '重开独立编辑窗')
+  reopened.setDefaultTimeout(8000)
+  assert.equal(await stage(reopened).inputValue(), '收起后保留撤销')
+  await reopened.getByRole('button', { name: '撤销编辑' }).click()
+  await until(async () => (await read()).stage === intended, '重开后撤销编辑窗修改')
+  assert.equal((await read()).time, '16:07')
+  await until(async () => (await stage(w).inputValue()) === intended, '主台收到撤销结果')
+  await w.getByRole('button', { name: '撤销编辑' }).click()
+  await until(async () => (await read()).time === '16:02', '主台有独立撤销记录')
+  assert.equal((await read()).stage, intended)
+  const handle = await app.browserWindow(reopened)
+  await handle.evaluate((win) => win.close())
+  await handle.dispose()
+  await until(() => reopened.isClosed(), '再次收起独立编辑窗')
   await w.getByRole('button', { name: '直播台', exact: true }).click()
-  await log('windows', { fieldMerge: true, undo: true, conflict: true, editDuringReload: true, exitBlocked: true, closeToTray: true })
+  await log('windows', { fieldMerge: true, undo: true, conflict: true, editDuringReload: true, exitBlocked: true, closeToTray: true, separateUndoAfterSleep: true, retainedTeamSearch: true })
 }
 
 export async function shortcuts(a) {
@@ -153,7 +188,14 @@ export async function shortcuts(a) {
 }
 
 export async function tray(a) {
-  const { app, log, metrics } = a
+  const { app, log, metrics, ack, call, monitor, action } = a
+  const draft = (await call('studio')).studio
+  await action('matchup')
+  await ack('tray-matchup')
+  await call('clock', { action: 'start', seconds: 120 })
+  await action('pause')
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '托盘测试前开始播放')
+  const before = await ack('tray-pause')
   await app.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) win.close()
   })
@@ -164,4 +206,23 @@ export async function tray(a) {
     ...(await metrics()),
     windows: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
   })
+  await until(() => app.windows().length === 0, '没有临时输入时释放全部控制窗口')
+  await app.evaluate(({ app }) => app.emit('second-instance'))
+  const main = await until(() => app.windows().find((p) => p.url().endsWith('/studio')), '从托盘重开主台')
+  main.setDefaultTimeout(8000)
+  await main.locator('.live-grid').waitFor()
+  a.useWindow(main)
+  const after = await ack('tray-reopen')
+  assert.deepEqual(after.live, before.live)
+  assert.equal(after.clock.endsAt, before.clock.endsAt)
+  assert.equal(after.clock.status, 'running')
+  assert.equal(after.media.channels.pause?.id, before.media.channels.pause.id)
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '重开后继续播放暂停音乐')
+  assert.deepEqual((await call('studio')).studio, draft)
+  await main.locator('.transport .panic').click()
+  await until(async () => {
+    const status = await monitor()
+    return !status.live.visible && status.media?.cold && status.epoch > before.epoch
+  }, '重开后可急停')
+  await log('tray-reopen', { draft: true, output: true, audio: true, timer: true, emergency: true })
 }

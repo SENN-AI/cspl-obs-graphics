@@ -264,7 +264,12 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         </details>
         <details id="setting-5" open>
           <summary>版本 {info.version} 与更新</summary>
-          <button disabled={busy} onClick={() => command('update')}>
+          <button
+            disabled={busy && pending !== 'update'}
+            aria-disabled={pending === 'update'}
+            aria-busy={pending === 'update'}
+            onClick={() => command('update')}
+          >
             {pending === 'update' ? '正在检查…' : '检查新版本'}
           </button>
           {update && (

@@ -28,6 +28,7 @@ let quitting = false
 let stopping = false
 let service: Electron.UtilityProcess | undefined
 let prefs: ReturnType<typeof preferences>
+const sleeping = new Map<'main' | 'editor', string>()
 const sleepTimers = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
 
 function log(key: string, params: Record<string, string | number | boolean> = {}) {
@@ -45,6 +46,7 @@ function openWindow(small: boolean, editing = false, background = false) {
     }
     return old
   }
+  const role = editing ? 'editor' : 'main'
   const win = new BrowserWindow({
     width: small ? 364 : 1320,
     height: small ? 370 : 820,
@@ -57,6 +59,7 @@ function openWindow(small: boolean, editing = false, background = false) {
     backgroundColor: '#101010',
     autoHideMenuBar: true,
     webPreferences: {
+      additionalArguments: !small && sleeping.has(role) ? ['--senn-resume'] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -78,7 +81,8 @@ function openWindow(small: boolean, editing = false, background = false) {
     clearTimeout(sleepTimers.get(win))
     const timer = setTimeout(async () => {
       if (win.isDestroyed() || stopping || quitting || win.isVisible()) return
-      const canSleep = await request(win, 'sleep')
+      let session: string | undefined
+      const canSleep = await request(win, 'sleep', (data) => { session = data })
       if (
         !canSleep ||
         win.isDestroyed() ||
@@ -89,6 +93,7 @@ function openWindow(small: boolean, editing = false, background = false) {
       )
         return
       if (win === main && prefs.info().enabled) return
+      if (!small && session) sleeping.set(role, session)
       win.destroy()
     }, 1400)
     sleepTimers.set(win, timer)
@@ -175,6 +180,7 @@ async function quit(owner?: BrowserWindow, interactive = true) {
     }
     for (const win of [main, editor]) {
       if (!win || win.isDestroyed() || (await request(win, discardBp ? 'flush-exit' : 'flush'))) continue
+      log('desktop.exit-blocked', { editor: win === editor, interactive })
       if (interactive)
         await request(openWindow(false, win === editor), {
           title: '暂未退出',
@@ -188,6 +194,7 @@ async function quit(owner?: BrowserWindow, interactive = true) {
     log('desktop.exit')
     setTimeout(() => app.quit(), 300)
   } catch (error) {
+    log('desktop.exit-error', { interactive })
     if (interactive)
       await request(openWindow(false), { title: '暂未退出', message: (error as Error).message })
   } finally {
@@ -302,7 +309,10 @@ async function boot() {
     )
     if (quitting || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
     const ask = (question: Question) => request(owner, question)
+    const role = owner === editor ? 'editor' : 'main'
+    if (key === 'resume' && owner !== mini) return sleeping.get(role)
     if (key === 'controls-loaded') {
+      if (owner !== mini) sleeping.delete(role)
       controlsLoaded(owner.webContents)
       return
     }

@@ -86,7 +86,7 @@ export async function verifyRecovery(port, exe) {
     await save(next)
     await w.locator('.inline-message').filter({ hasText: '另一个窗口切换了赛事' }).waitFor()
   }
-  try {
+  await a.run(async () => {
     const output = await a.openOutput()
     const initial = await call('studio')
     const event = initial.studio.book.events[0]
@@ -187,10 +187,5 @@ export async function verifyRecovery(port, exe) {
     await removedEvent(a, save, click, other)
     await log('interruption', { resumed: true, staleAction: true, staleDelete: true, removed: true })
     await log('recovery', { staticBp: true, remappedAudio: true, undo: true, continuedMerge: true, inlineBp: true })
-  } catch (error) {
-    console.error('恢复流程验收失败', error)
-    throw error
-  } finally {
-    await a.close()
-  }
+  })
 }

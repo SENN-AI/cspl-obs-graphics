@@ -15,7 +15,7 @@ export async function verifySyncedOutput(port, exe) {
   const { w, action, call, raw, monitor, log } = a
   const click = (name) => w.getByRole('button', { name, exact: true }).click()
   const save = ({ revision, studio }) => call('studio', { revision, studio }, 'PUT')
-  try {
+  await a.run(async () => {
     assert((await monitor()).restoreError)
     assert.equal((await raw('action', { action: 'restore', payload: { expected: 4 } })).status, 422)
     const initial = await call('studio')
@@ -74,9 +74,7 @@ export async function verifySyncedOutput(port, exe) {
     await until(async () => (await w.getByLabel('赛事与赛季').inputValue()) === other.id, '放弃输入后载入另一赛事')
     assert(!(await monitor()).live.visible)
     await log('synced-output', { preserveEditor: true, nativeDisplay: true, corruptFormat: true })
-  } finally {
-    await a.close()
-  }
+  })
 }
 
 export async function verifyStaging(port, exe) {
@@ -90,7 +88,7 @@ export async function verifyStaging(port, exe) {
   const a = await launch(root, port, exe)
   const { w, action, call, raw, monitor, log } = a
   const click = (name) => w.getByRole('button', { name, exact: true }).click()
-  try {
+  await a.run(async () => {
     const initial = await call('studio')
     assert.equal(initial.previous, undefined)
     assert.equal((await raw('action', { action: 'restore', payload: { expected: 4 } })).status, 422)
@@ -153,7 +151,5 @@ export async function verifyStaging(port, exe) {
     assert(!(await monitor()).live.visible)
     assert(!a.errors.length)
     await log('staging', { hiddenSync: true, noStaleMixer: true, bpGuard: true, cardGuard: true })
-  } finally {
-    await a.close()
-  }
+  })
 }

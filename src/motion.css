@@ -44,6 +44,8 @@
   animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle);
 }
 .director .desk-switch button { transition-property: opacity, scale; }
+/* The Swiss pins change border geometry with window height. */
+.director[data-appearance=swiss] .pinned button { transition-property: background-color, color, opacity, scale; }
 /* Revealing a hidden tool would replay entry animations on every unchanged indicator. */
 .director :is(.live-grid, .match-identity, .air-info span, .issue, .ss-diffs, .cspl-media-message,
   .cspl-media-strip .cspl-media-live, .bcast-result > span:first-child, [role=alert],

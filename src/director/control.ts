@@ -93,7 +93,15 @@ export async function upload(file: File) {
   }
 }
 
-export function useDirector(pendingBp: () => string) {
+export type UndoEntry = { before: Studio; after: Studio }
+
+export function useDirector(
+  pendingBp: () => string,
+  initialUndo: UndoEntry[],
+  saveSession: (history: UndoEntry[]) => string | false | undefined,
+) {
+  const serialize = useRef(saveSession)
+  useLayoutEffect(() => { serialize.current = saveSession })
   const [state, set] = useState<Snapshot>()
   const [monitor, update] = useState<Monitor>()
   const [notice, setNotice] = useState({ message: '', id: 0 })
@@ -119,10 +127,10 @@ export function useDirector(pendingBp: () => string) {
       .querySelector<HTMLElement>('dialog[open] textarea, .ss-panel textarea[aria-label="本场 BP 文本"], .ss-split textarea')
       ?.focus({ preventScroll: true })
   })
-  const [undoCount, setCount] = useState(0)
+  const [undoCount, setCount] = useState(initialUndo.length)
   const current = useRef<Snapshot | undefined>(undefined)
   const version = useRef(0)
-  const undo = useRef<{ before: Studio; after: Studio }[]>([])
+  const undo = useRef(initialUndo)
   const [conflict, setConflict] = useState<number>()
   const resolveAt = useRef<number | undefined>(undefined)
   const dirty = useRef(false)
@@ -592,17 +600,16 @@ export function useDirector(pendingBp: () => string) {
       if ((key === 'sleep' || closing) && committing.current) return false
       if ((key === 'sleep' || closing) && activeUploads) throw Error('请等待素材上传完成')
       if (key === 'sleep') {
-        if (
-          pendingBp() ||
-          document.querySelector('[data-unsaved=true]:not([inert] *)') ||
-          undo.current.length ||
+        const keepOpen = () =>
+          !current.current || resolvingNow.current || committing.current || activeUploads || pendingBp() ||
+          document.querySelector('[data-unsaved=true]:not([inert] *),[data-keep-awake=true]') ||
           document.querySelector(
             '.shade[open],.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
           )
-        )
-          throw Error('保留当前编辑现场')
+        if (keepOpen()) return false
         await flush()
-        return
+        if (keepOpen() || dirty.current || block.current) return false
+        return serialize.current(undo.current)
       }
       if (!closing) {
         if (!current.current) return false
