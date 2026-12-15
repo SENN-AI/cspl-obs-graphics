@@ -161,7 +161,7 @@ export function Connection(props: ConnectionProps) {
         {connected && <button type="button" disabled={busy} onClick={() => void execute('obs:disconnect')}>断开连接</button>}
         {password && <small>请先保存密码或清空输入框</small>}
       </div>
-      {status?.obsError && <p className="bcast-alert" role="alert">{status.obsError}</p>}
+      {status?.obsError && <p className="bcast-alert" role="alert">上次联动提示 · {status.obsError}</p>}
       {connected && status?.overview && <>
         <Diagnostic info={status.overview} />
         <Sources {...props} />

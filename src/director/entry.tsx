@@ -197,7 +197,8 @@ function App() {
   }
   const m = c.monitor
   const warning =
-    m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
+    m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error ||
+    (m?.obs?.obsError && '上次联动提示 · ' + m.obs.obsError)
   const goTo = async (v: string) => {
     if (page === v || !(await c.leaveEditor())) return
     go(v)

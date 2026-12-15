@@ -7,6 +7,7 @@ export function createObs(getConfig, getPassword, publish) {
   let client;
   let overview;
   let source;
+  let lastEndpoint;
 
   function clear(reason) {
     client = undefined;
@@ -21,8 +22,14 @@ export function createObs(getConfig, getPassword, publish) {
   }
 
   function reconcile() {
-    if (!client) return;
     const config = getConfig();
+    const key = [config.enabled, config.host, config.port].join('|');
+    const changed = lastEndpoint !== undefined && lastEndpoint !== key;
+    lastEndpoint = key;
+    if (!client) {
+      if (changed) publish({ obsError: '' });
+      return;
+    }
     if (!config.enabled) return disconnect('');
     if (config.port !== client.port || config.host !== client.host) {
       disconnect('OBS 连接参数已变更，请重新连接');

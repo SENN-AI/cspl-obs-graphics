@@ -169,13 +169,63 @@ async function failedPrograms({ action, call, monitor, raw, log }, editor) {
   await log('receipts', { rejectedAfterRestore: tests, staleDraft: true, validRecovery: true })
 }
 
-async function pendingPassword({ w, call, log }) {
+async function partialProgram({ action, raw, call, monitor, log }, editor) {
+  const { revision, studio } = await call('studio')
+  const steps = (items) => items.map(([action, delayMs = 0]) => ({ kind: 'local', action, delayMs }))
+  studio.book.events[0].profile.actions.push(
+    { id: 'custom:partial', label: '部分执行', steps: steps([['hide'], ['replay'], ['victory']]) },
+    { id: 'custom:delay', label: '延时切换', steps: steps([['show'], ['victory', 1600]]) },
+  )
+  await call('studio', { revision, studio }, 'PUT')
+  await action('opening')
+  await action('ending')
+  assert.equal((await raw('action', { action: 'custom:partial' })).status, 422)
+  const partial = await monitor()
+  assert.deepEqual(partial.obs.receipt.steps.map((s) => s.state), ['success', 'failed', 'skipped'])
+  assert(!partial.live.visible && partial.obs.canRetry && partial.obs.canLocal)
+  const retry = await raw('action', { action: 'retry', payload: { recoveryId: partial.obs.recoveryId } })
+  assert.equal(retry.status, 422)
+  const next = await monitor()
+  assert(next.obs.canLocal && next.signal === partial.signal && next.obs.recoveryId !== partial.obs.recoveryId)
+  await call('action', { action: 'restore', payload: { expected: next.previous } }, 'POST', editor)
+  const restored = await monitor()
+  const stale = await raw('action', { action: 'local-only', payload: { recoveryId: next.obs.recoveryId } })
+  assert.equal(stale.status, 422)
+  const after = await monitor()
+  assert.equal(after.signal, restored.signal)
+  assert(!after.obs.canLocal && !after.live.visible && after.live.card === 'opening')
+  const running = raw('action', { action: 'custom:delay' })
+  const started = await until(async () => {
+    const m = await monitor()
+    return m.obs.busy && m.live.visible && m
+  }, '等待延时步骤')
+  const changed = await call('studio')
+  changed.studio.book.events[0].matches[0].note = '延时期间修改'
+  await call('studio', { revision: changed.revision, studio: changed.studio }, 'PUT', editor)
+  const result = await running
+  assert.equal(result.status, 422)
+  assert.match(result.data.error, /已取消后续步骤/)
+  const done = await monitor()
+  assert.equal(done.signal, started.signal)
+  assert(!done.obs.canLocal && !done.obs.canRetry)
+  await action('emergency')
+  await log('partialProgram', { restored: true, delayed: true })
+}
+
+async function pendingPassword({ w, call, raw, monitor, log }) {
+  assert.equal((await raw('action', { action: 'custom:hide' })).status, 422)
+  assert.match((await monitor()).obs.obsError, /联动未开启/)
   await button(w, '设置').click()
   const linked = w.getByLabel('启用联动')
   const password = w.locator('input[type=password]')
   const prompt = w.getByRole('alertdialog')
   const text = randomUUID()
   await linked.check()
+  await until(async () => (await call('studio')).studio.obs.enabled, '等待联动配置保存')
+  const obs = (await monitor()).obs
+  assert.equal(obs.connected, false)
+  assert.equal(obs.obsError, '')
+  await w.locator('.bcast-panel [role=alert]').filter({ hasText: '联动未开启' }).waitFor({ state: 'hidden' })
   await password.fill(text)
   await linked.uncheck()
   await w.getByText(/密码尚未保存，仅保留在本窗口/).waitFor()
@@ -193,8 +243,29 @@ async function pendingPassword({ w, call, log }) {
   assert.equal(await password.inputValue(), '')
   assert(!(await command(w, 'info')).passwordSet)
   assert(!JSON.stringify(await call('studio')).includes(text))
+  await password.fill(text)
+  const delay = w.getByLabel('执行前延时（毫秒）')
+  const login = w.getByLabel('登录时启动')
+  await delay.fill('120')
+  await login.uncheck()
+  await button(w, '直播台').click()
+  assert.match(await prompt.innerText(), /密码[\s\S]*动作编排[\s\S]*快捷键/)
+  assert(!(await prompt.innerText()).includes(text))
+  await button(prompt, '取消').click()
+  assert(await password.inputValue() === text)
+  assert.equal(await delay.inputValue(), '120')
+  assert(!(await login.isChecked()))
+  await button(w, '直播台').click()
+  await button(prompt, '放弃修改').click()
+  await w.locator('.live-grid').waitFor()
+  await button(w, '设置').click()
+  assert.equal(await password.inputValue(), '')
+  assert(await login.isChecked())
+  assert.equal(await delay.inputValue(), '0')
+  assert(!(await command(w, 'info')).passwordSet)
+  assert(!JSON.stringify(await call('studio')).includes(text))
   await linked.uncheck()
-  await log('pendingPassword', { retained: true, discarded: true, persisted: false })
+  await log('pendingPassword', { retained: true, discarded: true, persisted: false, combined: true, clearedError: true })
 }
 
 export async function verifyOperator(port, exe) {
@@ -210,6 +281,7 @@ export async function verifyOperator(port, exe) {
     await localSettings(a.w, editor)
     await a.log('operator', { pin: true, custom: true, sharedKeys: true, conflict: true, bothForms: true })
     await failedPrograms(a, editor)
+    await partialProgram(a, editor)
     await pendingPassword(a)
   } catch (error) {
     console.error('跨窗口操作验收失败', error)
