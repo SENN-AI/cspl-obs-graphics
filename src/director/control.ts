@@ -461,6 +461,7 @@ export function useDirector(pendingBp: () => string) {
         action,
         payload: {
           ...payload,
+          direct: fast,
           liveRevision: payload.liveRevision ?? (display ? liveRevision ?? -1 : undefined),
           epoch: payload.epoch ?? epoch,
           revision: held.current ? -1 : version.current,
@@ -527,7 +528,7 @@ export function useDirector(pendingBp: () => string) {
     void run(action, params).catch(() => {})
   }
   useEffect(() => {
-    void refresh()
+    const startup = refresh()
     const timer = window.setInterval(() => {
       if (!document.hidden || !current.current) void refresh(true)
     }, 1200)
@@ -563,6 +564,10 @@ export function useDirector(pendingBp: () => string) {
         return
       }
       if (!closing) {
+        const generation = cancel.current
+        if (!current.current) await startup
+        if (generation !== cancel.current) return
+        if (!current.current) return false
         // Acknowledge delivery immediately. A pending decision must not trigger the IPC timeout and steal focus.
         void run(key, {}, true).catch(() => desktop.command('main'))
         return

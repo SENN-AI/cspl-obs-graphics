@@ -5,6 +5,7 @@ import type { DesktopRequest } from '../src/shared/desktop'
 type Request = {
   owner: WebContents
   action: DesktopRequest
+  shortcut: boolean
   finish: (ok: boolean) => void
 }
 
@@ -44,7 +45,15 @@ ipcMain.on('completed', (event, id, ok) => {
   if (job?.owner === event.sender && event.senderFrame === event.sender.mainFrame) job.finish(ok === true)
 })
 
-export function request(win: BrowserWindow | undefined, action: DesktopRequest) {
+export function interruptShortcuts(win?: BrowserWindow) {
+  if (!win || win.isDestroyed()) return
+  const owner = win.webContents
+  // A just-created main window may still be loading, with shortcuts queued for delivery.
+  for (const job of pending.values()) if (job.owner === owner && job.shortcut) job.finish(true)
+  if (ready.has(owner)) owner.send('request', '', 'dismiss')
+}
+
+export function request(win: BrowserWindow | undefined, action: DesktopRequest, shortcut = false) {
   if (!win || win.isDestroyed()) return Promise.resolve(false)
   const owner = win.webContents
   return new Promise<boolean>((resolve) => {
@@ -55,7 +64,7 @@ export function request(win: BrowserWindow | undefined, action: DesktopRequest) 
       resolve(ok)
     }
     const timer = typeof action === 'string' ? setTimeout(() => finish(false), 7000) : undefined
-    pending.set(uid, { owner, action, finish })
+    pending.set(uid, { owner, action, shortcut, finish })
     if (ready.has(owner)) owner.send('request', uid, action)
   })
 }

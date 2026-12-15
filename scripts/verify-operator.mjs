@@ -269,8 +269,11 @@ async function pendingPassword({ w, call, raw, monitor, log }) {
   await log('pendingPassword', { retained: true, discarded: true, persisted: false, combined: true, clearedError: true })
 }
 
-async function mappedShortcuts({ w, app, action, call, monitor, log }) {
-  const keys = { emergency: 'Ctrl+Alt+Shift+F23', mute: 'Ctrl+Alt+Shift+F21', hide: 'Ctrl+Alt+Shift+F22' }
+async function mappedShortcuts(a, editor) {
+  const { w, app } = a
+  const keys = {
+    emergency: 'Ctrl+Alt+Shift+F23', mute: 'Ctrl+Alt+Shift+F21', hide: 'Ctrl+Alt+Shift+F22', show: 'Ctrl+Alt+Shift+F24',
+  }
   const base = await command(w, 'info')
   // Keep native registration. Invoke the exact registered callback without sending keys to other apps.
   const bindings = await app.evaluateHandle(({ globalShortcut }) => {
@@ -289,12 +292,18 @@ async function mappedShortcuts({ w, app, action, call, monitor, log }) {
       },
     }
   })
+  const enabled = { ...base, enabled: true, keys }
+  const press = (id) => bindings.evaluate((bindings, key) => bindings.press(key), keys[id])
   try {
-    await command(w, 'settings', { base, edit: { ...base, enabled: true, keys } })
+    await command(w, 'settings', { base, edit: enabled })
+    await exerciseShortcuts(a, editor, enabled, press)
   } finally {
     await bindings.evaluate((bindings) => bindings.restore())
+    await bindings.dispose()
   }
-  const press = (id) => bindings.evaluate((bindings, key) => bindings.press(key), keys[id])
+}
+
+async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor, enabled, press) {
   const { revision, studio } = await call('studio')
   studio.book.events[0].profile.actions = ['mute', 'hide'].map((id) => ({
     id, label: id, steps: [id, id === 'mute' ? 'hide' : 'mute'].map((action) => ({ kind: 'local', action, delayMs: 0 })),
@@ -320,8 +329,54 @@ async function mappedShortcuts({ w, app, action, call, monitor, log }) {
     await until(async () => !(await monitor()).live.visible, '确认执行或急停后隐藏画面')
     await prompt.waitFor({ state: 'hidden' })
   }
-  await bindings.dispose()
-  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true })
+  await action('opening')
+  const mapped = await call('studio')
+  mapped.studio.book.events[0].profile.actions = [
+    { id: 'hide', label: '仅静音', steps: [{ kind: 'local', action: 'mute', delayMs: 0 }] },
+  ]
+  const saved = await call('studio', { revision: mapped.revision, studio: mapped.studio }, 'PUT')
+  await w.reload()
+  await button(w, '隐藏动作…').waitFor()
+  await press('hide')
+  assert.match(await prompt.innerText(), /将执行：静音/)
+  await w.waitForResponse((res) => res.url().endsWith('/api/monitor'))
+  saved.studio.book.events[0].profile.actions = []
+  await call('studio', { revision: saved.revision, studio: saved.studio }, 'PUT', editor)
+  const [answer] = await Promise.all([
+    w.waitForResponse((res) => res.url().endsWith('/api/action')),
+    button(prompt, '执行这些步骤').evaluate((el) => el.click()),
+  ])
+  assert.equal(answer.status(), 409)
+  assert((await monitor()).live.visible)
+
+  const disabled = { ...enabled, enabled: false }
+  const read = () => call('monitor', undefined, 'GET', editor)
+  const main = () => app.windows().find((page) => page.url().endsWith('/studio'))
+  async function wakeWith(key) {
+    const previous = main()
+    await command(editor, 'settings', { base: enabled, edit: disabled })
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/studio')).close()
+    })
+    await until(() => previous.isClosed(), '未启用快捷键时主台休眠')
+    await command(editor, 'settings', { base: disabled, edit: enabled })
+    await press(key)
+  }
+  await wakeWith('hide')
+  await until(async () => !(await read()).live.visible, '唤醒后首次隐藏')
+  await wakeWith('show')
+  await call('action', { action: 'emergency' }, 'POST', editor)
+  const stopped = await read()
+  const restored = await until(main, '主台恢复')
+  await restored.locator('.live-grid').waitFor()
+  const [muted] = await Promise.all([
+    restored.waitForResponse((res) => res.url().endsWith('/api/action') && res.request().postDataJSON().action === 'mute'),
+    press('mute'),
+  ])
+  assert.equal(muted.status(), 200)
+  assert.equal((await read()).signal, stopped.signal)
+  assert(!(await read()).live.visible)
+  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, queuedShowCancelled: true })
 }
 
 export async function verifyOperator(port, exe) {
@@ -339,7 +394,7 @@ export async function verifyOperator(port, exe) {
     await failedPrograms(a, editor)
     await partialProgram(a, editor)
     await pendingPassword(a)
-    await mappedShortcuts(a)
+    await mappedShortcuts(a, editor)
   } catch (error) {
     console.error('跨窗口操作验收失败', error)
     throw error

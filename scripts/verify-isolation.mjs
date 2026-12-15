@@ -161,6 +161,7 @@ async function reviewedChanges(port, exe) {
     const stops = ['stop', 'mute', 'hide']
     event.profile.actions = stops.map((id) => ({ id, label: id, steps: [{ kind: 'local', action: 'show', delayMs: 0 }] }))
     const mapped = await update(initial.revision, studio)
+    const approvals = new Map()
     for (const id of stops) {
       const stale = await send(id, initial)
       assert.equal(stale.status, 409)
@@ -168,11 +169,24 @@ async function reviewedChanges(port, exe) {
       const current = await send(id, mapped)
       assert.equal(current.status, 409)
       assert(current.data.warnings.some((line) => line.includes('显示画面')))
+      approvals.set(id, current.data.approved)
       assert(!(await monitor()).live.visible)
     }
     assert.equal((await send('emergency', initial)).status, 200)
     event.profile.actions = []
     const clean = await update(mapped.revision, studio)
+    const before = await monitor()
+    for (const action of stops) {
+      const approved = approvals.get(action)
+      for (const payload of [
+        { approved },
+        { approved, epoch: before.epoch, revision: clean.revision },
+        { direct: false, epoch: before.epoch, revision: mapped.revision },
+      ]) {
+        assert.equal((await raw('action', { action, payload })).status, 409)
+      }
+    }
+    assert.equal((await monitor()).signal, before.signal)
     event.matches[1].note = '另一窗口刚更新的备注'
     const noted = await update(clean.revision, studio)
     assert.equal((await send('pause', clean)).status, 200)

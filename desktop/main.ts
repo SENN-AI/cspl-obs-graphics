@@ -5,7 +5,7 @@ import path from 'node:path'
 import { logEvent } from './storage'
 import { preferences } from './settings'
 import { exportPng } from './capture'
-import { request, watchRequests } from './requests'
+import { interruptShortcuts, request, watchRequests } from './requests'
 import { showFailure } from './failure'
 import type { Question } from '../src/shared/desktop'
 
@@ -33,7 +33,7 @@ const sleepTimers = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
 function log(key: string, params: Record<string, string | number | boolean> = {}) {
   logEvent(prefs.logDir, key, params)
 }
-function openWindow(small: boolean, editing = false) {
+function openWindow(small: boolean, editing = false, background = false) {
   const old = small ? mini : editing ? editor : main
   if (old && !old.isDestroyed()) {
     clearTimeout(sleepTimers.get(old))
@@ -101,7 +101,7 @@ function openWindow(small: boolean, editing = false) {
     if (win === main) main = undefined
   })
   win.once('ready-to-show', () => {
-    if (!quiet) win.show()
+    if (!quiet && !background) win.show()
   })
   win.webContents.on('render-process-gone', (_event, details) => {
     log('renderer.gone', { reason: details.reason, mini: small })
@@ -132,12 +132,10 @@ async function post(route: string, body: unknown) {
 function trigger(action: string) {
   if (action === 'emergency') {
     void post('action', { action }).catch(() => openWindow(false))
-    for (const win of [main, editor, mini]) {
-      if (win && !win.isDestroyed()) win.webContents.send('request', '', 'dismiss')
-    }
+    for (const win of [main, editor, mini]) interruptShortcuts(win)
     return
   }
-  void request(main, action).then((ok) => {
+  void request(main ?? openWindow(false, false, true), action, true).then((ok) => {
     if (!ok) openWindow(false)
   })
 }
@@ -233,9 +231,14 @@ function launch() {
       if (service !== child) return
       log('service.ready')
       openWindow(false)
+      prefs.bind(trigger)
     }
-    if (message?.type === 'audit' && /^[\w.-]{1,40}$/.test(message.event))
+    if (message?.type === 'audit' && /^[\w.-]{1,40}$/.test(message.event)) {
+      // Stop commands can also come from another window while the main window is waking up.
+      if (message.event === 'emergency' && message.ok)
+        for (const win of [main, editor, mini]) interruptShortcuts(win)
       log(message.event, { ok: !!message.ok, ms: Number(message.ms) || 0 })
+    }
   })
   child.stdout?.on('data', (data) => {
     if (quiet) console.log(data.toString())
@@ -280,7 +283,6 @@ async function boot() {
       { label: '退出导播台', click: () => void quit() },
     ]),
   )
-  prefs.bind(trigger)
   ipcMain.handle('director', async (event, key: string, value: unknown) => {
     const owner = [main, mini, editor].find(
       (win) => win && !win.isDestroyed() && win.webContents === event.sender,
@@ -325,7 +327,10 @@ async function boot() {
     return serializeCredentials(async () => {
       const result = await prefs.command(key, value, ask)
       if (key === 'showKey' || key === 'info') return result
-      if (key === 'settings') prefs.bind(trigger)
+      if (key === 'settings') {
+        if (prefs.info().enabled && !main) openWindow(false, false, true)
+        prefs.bind(trigger)
+      }
       await syncCredentials(service)
       for (const win of [main, editor, mini]) {
         if (win && win !== owner && !win.isDestroyed()) win.webContents.send('settings-changed')

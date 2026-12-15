@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createBroadcast } from '../broadcast/index.mjs'
 import { plan } from '../broadcast/plan.mjs'
 import { actionLabels } from '../broadcast/catalog.mjs'
@@ -334,14 +335,18 @@ export function installDirector(ctx) {
     const payload = remote ? {} : { ...req.body.payload }
     if (['retry', 'local-only'].includes(action) && !Number.isSafeInteger(payload.recoveryId))
       return res.status(409).json({ error: '请从最新的动作回执重试' })
+    const confirming = action !== 'emergency' && payload.approved !== undefined
+    // A mapped stop can become a direct one in another window while its prompt is open.
+    const direct = action === 'emergency' ||
+      (!confirming && payload.direct !== false && immediateStop(get().studio, action))
     if (
-      !immediateStop(get().studio, action) &&
+      !direct &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
         (payload.liveVisible !== undefined && payload.liveVisible !== get().live.visible) ||
         (payload.epoch !== undefined && payload.epoch !== epoch) ||
         (payload.revision !== undefined &&
           payload.revision !== get().studioRevision &&
-          (payload.hidden || payload.synced || !store.unchangedCue(payload.revision, action))))
+          (confirming || payload.hidden || payload.synced || !store.unchangedCue(payload.revision, action))))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
     const audit = (ok) =>
@@ -385,17 +390,22 @@ export function installDirector(ctx) {
         const checks = syncOnly ? [check(action)] : requirements(action === 'custom' ? payload.id : action, payload, nativeDisplay)
         const errors = checks.flatMap((c) => c.errors)
         if (errors.length) throw Error([...new Set(errors)].join('，'))
-        const warn = checks.filter((c) => c.warnings.length && !payload.approved?.includes(c.proof))
-        if (warn.length)
-          return res
-            .status(409)
-            .json({
+        const warn = checks.filter((c) => c.warnings.length)
+        if (confirming || warn.length) {
+          const state = get()
+          const context = [action, payload.id, syncOnly, nativeDisplay, state.studioRevision, state.live.revision, epoch]
+          const approved = [...checks.map((c) => c.proof), hash(JSON.stringify(context)).toString('hex')]
+          if (!confirming)
+            return res.status(409).json({
               warnings: [...new Set(warn.flatMap((c) => c.warnings))],
-              liveRevision: get().live.revision,
+              liveRevision: state.live.revision,
               confirmation: warn.length === 1 ? warn[0].confirmation : undefined,
-              approved: checks.map((c) => c.proof),
+              approved,
               error: '请确认上屏素材',
             })
+          if (!warn.length || !isDeepStrictEqual(payload.approved, approved))
+            return res.status(409).json({ error: '确认内容已变化，请重新核对动作和场次' })
+        }
         Object.assign(payload, { epoch, revision: get().studioRevision, liveRevision: get().live.revision })
         if (action.startsWith('obs:')) payload.outputUrl = outputUrl
         const result = await broadcast.run(action, payload, res, syncOnly || nativeDisplay)
