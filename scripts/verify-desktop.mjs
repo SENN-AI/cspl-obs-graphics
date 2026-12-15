@@ -305,6 +305,15 @@ async function pasteSchedule(a) {
   for (const id of ['titanium', 'jade', 'swiss']) {
     await selectAppearance(w, id)
     assert(await button('开始计时').isVisible())
+    const dial = w.locator('.timer-tools .clock-readout i')
+    const face = dial.locator('svg')
+    assert.equal(await dial.isVisible(), id !== 'titanium')
+    assert.equal(await face.isVisible(), id === 'swiss')
+    if (id === 'swiss') {
+      const box = await dial.boundingBox()
+      assert(box.width >= 60 && box.width === box.height)
+      assert.deepEqual(await face.boundingBox(), box)
+    }
     const status = await monitor()
     assert.deepEqual(status.live, onAir.live)
     assert.deepEqual(status.clock, onAir.clock)

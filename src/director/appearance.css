@@ -164,19 +164,20 @@
   width: clamp(60px, 19cqw, 90px);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: radial-gradient(circle, #f6f6ee 0 14%, transparent 15% 51%, #eeede7 52% 59%, transparent 60%),
-    conic-gradient(var(--signal) var(--remaining), #22291d17 0);
-  box-shadow: inset 0 1px 4px #1217112b, 0 1px 0 #fff;
 }
-.clock-readout i::before, .clock-readout i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; }
-.clock-readout i::before {
-  background: repeating-conic-gradient(#292d29 0deg 1deg, transparent 1deg 6deg);
-  mask: radial-gradient(transparent 61%, #000 62% 68%, transparent 69%);
-}
+
+/* 避免首次显示表盘时由 GPU 编译多层锥形渐变与遮罩。 */
+.director .clock-readout i svg { display: block; width: 100%; height: 100%; }
 .clock-readout i::after {
-  background: linear-gradient(#202320 0 50%, transparent 50%);
+  content: '';
+  position: absolute;
+  top: 0;
   left: calc(50% - 1px);
   width: 2px;
+  height: 50%;
+  border-radius: 1px;
+  background: #202320;
+  transform-origin: bottom center;
   transform: rotate(var(--remaining));
 }
 @media (max-height: 770px) {
@@ -278,7 +279,7 @@
     mask: radial-gradient(transparent 59%, #000 60% 67%, transparent 68% 69%, #000 70%),repeating-conic-gradient(transparent 0deg 2.5deg, #000 2.5deg 4deg);
     mask-composite: intersect;
   }
-  .clock-readout i::before { display: none; }
+  .clock-readout i svg { display: none; }
   @media (min-width: 1180px) and (min-height: 630px) {
     .top nav { position: absolute; left: 10px; top: calc(100% + 10px); height: auto; flex-direction: column; gap: 8px; }
     .top nav button { flex-direction: column; width: 78px; height: 72px; padding: 0; border-radius: 12px; font-size: 13px; }

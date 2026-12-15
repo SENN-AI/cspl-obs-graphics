@@ -66,7 +66,17 @@ function ClockValue({ s, c, dial }: Props & { dial?: boolean }) {
           value
         )}
       </strong>
-      <i aria-hidden="true" />
+      <i aria-hidden="true">
+        <svg viewBox="-50 -50 100 100" fill="none">
+          <g transform="rotate(-90)">
+            <circle r="50" fill="#22291d17" />
+            <circle r="25" stroke="var(--signal)" strokeWidth="50" pathLength="1" strokeDasharray={fraction + ' 1'} />
+            <circle r="10" fill="#f6f6ee" />
+            <circle r="39" stroke="#eeede7" strokeWidth="5" />
+            <circle r="46" stroke="#292d29" strokeWidth="5" pathLength="360" strokeDasharray="1 5" />
+          </g>
+        </svg>
+      </i>
     </span>
   )
 }
