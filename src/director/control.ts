@@ -527,8 +527,12 @@ export function useDirector(pendingBp: () => string) {
   function act(action: string, params?: Record<string, unknown>) {
     void run(action, params).catch(() => {})
   }
+  const loaded = !!state
+  useLayoutEffect(() => {
+    if (loaded) void desktop.command('controls-loaded')
+  }, [loaded])
   useEffect(() => {
-    const startup = refresh()
+    void refresh()
     const timer = window.setInterval(() => {
       if (!document.hidden || !current.current) void refresh(true)
     }, 1200)
@@ -542,6 +546,14 @@ export function useDirector(pendingBp: () => string) {
       if (key === 'dismiss') {
         cancel.current++
         return answer(false)
+      }
+      if (key === 'shortcut-unavailable') {
+        notify('主台尚未就绪，快捷键未执行。请核对画面和场次后再按一次。')
+        return
+      }
+      if (key === 'shortcut-uncertain') {
+        notify('无法确认快捷键的执行结果。请先核对画面、声音和动作设置。')
+        return
       }
       if (key === 'prepare-exit') {
         reviewedBp = pendingBp()
@@ -564,9 +576,6 @@ export function useDirector(pendingBp: () => string) {
         return
       }
       if (!closing) {
-        const generation = cancel.current
-        if (!current.current) await startup
-        if (generation !== cancel.current) return
         if (!current.current) return false
         // Acknowledge delivery immediately. A pending decision must not trigger the IPC timeout and steal focus.
         void run(key, {}, true).catch(() => desktop.command('main'))

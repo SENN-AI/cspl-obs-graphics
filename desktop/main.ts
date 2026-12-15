@@ -5,7 +5,7 @@ import path from 'node:path'
 import { logEvent } from './storage'
 import { preferences } from './settings'
 import { exportPng } from './capture'
-import { interruptShortcuts, request, watchRequests } from './requests'
+import { acceptsShortcuts, controlsLoaded, interruptShortcuts, request, watchRequests } from './requests'
 import { showFailure } from './failure'
 import type { Question } from '../src/shared/desktop'
 
@@ -135,8 +135,16 @@ function trigger(action: string) {
     for (const win of [main, editor, mini]) interruptShortcuts(win)
     return
   }
-  void request(main ?? openWindow(false, false, true), action, true).then((ok) => {
-    if (!ok) openWindow(false)
+  const uncertain = () => request(openWindow(false), 'shortcut-uncertain')
+  // Never queue a broadcast command for a snapshot that hasn't been loaded yet.
+  if (!acceptsShortcuts(main)) {
+    if (['hide', 'stop', 'mute'].includes(action))
+      void post('action', { action, payload: { immediateOnly: true } }).catch(uncertain)
+    else void request(openWindow(false), 'shortcut-unavailable')
+    return
+  }
+  void request(main, action).then((ok) => {
+    if (!ok) void uncertain()
   })
 }
 async function quit(owner?: BrowserWindow, interactive = true) {
@@ -289,6 +297,10 @@ async function boot() {
     )
     if (quitting || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
     const ask = (question: Question) => request(owner, question)
+    if (key === 'controls-loaded') {
+      controlsLoaded(owner.webContents)
+      return
+    }
     if (key === 'appearance') {
       const appearance = await prefs.command(key, value, ask)
       for (const win of [main, editor, mini]) {

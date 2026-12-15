@@ -353,7 +353,8 @@ async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor,
   const read = () => call('monitor', undefined, 'GET', editor)
   const main = () => app.windows().find((page) => page.url().endsWith('/studio'))
   async function wakeWith(key) {
-    const previous = main()
+    const previous = await until(main, '等待主台')
+    await previous.locator('.live-grid').waitFor()
     await command(editor, 'settings', { base: enabled, edit: disabled })
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/studio')).close()
@@ -364,19 +365,26 @@ async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor,
   }
   await wakeWith('hide')
   await until(async () => !(await read()).live.visible, '唤醒后首次隐藏')
-  await wakeWith('show')
-  await call('action', { action: 'emergency' }, 'POST', editor)
-  const stopped = await read()
-  const restored = await until(main, '主台恢复')
-  await restored.locator('.live-grid').waitFor()
-  const [muted] = await Promise.all([
-    restored.waitForResponse((res) => res.url().endsWith('/api/action') && res.request().postDataJSON().action === 'mute'),
-    press('mute'),
-  ])
-  assert.equal(muted.status(), 200)
-  assert.equal((await read()).signal, stopped.signal)
-  assert(!(await read()).live.visible)
-  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, queuedShowCancelled: true })
+  const interrupted = ['hide', 'ending', 'emergency']
+  for (const action of interrupted) {
+    await call('action', { action: 'opening' }, 'POST', editor)
+    await wakeWith('show')
+    await call('action', { action, payload: { hidden: action === 'ending' } }, 'POST', editor)
+    const stopped = await read()
+    const restored = await until(main, '主台恢复')
+    await restored.locator('.live-grid').waitFor()
+    await restored.getByText(/快捷键未执行/).waitFor()
+    const [muted] = await Promise.all([
+      restored.waitForResponse((res) => res.url().endsWith('/api/action') && res.request().postDataJSON().action === 'mute'),
+      press('mute'),
+    ])
+    assert.equal(muted.status(), 200)
+    const latest = await read()
+    assert.equal(latest.signal, stopped.signal)
+    assert.equal(latest.live.card, action === 'ending' ? 'ending' : 'opening')
+    assert(!latest.live.visible)
+  }
+  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, interrupted })
 }
 
 export async function verifyOperator(port, exe) {

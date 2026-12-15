@@ -339,6 +339,8 @@ export function installDirector(ctx) {
     // A mapped stop can become a direct one in another window while its prompt is open.
     const direct = action === 'emergency' ||
       (!confirming && payload.direct !== false && immediateStop(get().studio, action))
+    if (payload.immediateOnly && !direct)
+      return res.status(409).json({ error: '快捷键已重新编排，请在主台核对后执行' })
     if (
       !direct &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
