@@ -340,7 +340,7 @@ export function installDirector(ctx) {
     const direct = action === 'emergency' ||
       (!confirming && payload.direct !== false && immediateStop(get().studio, action))
     if (payload.immediateOnly && !direct)
-      return res.status(409).json({ error: '快捷键已重新编排，请在主台核对后执行' })
+      return res.status(409).json({ code: 'REMAPPED', error: '快捷键已重新编排，请在主台核对后执行' })
     if (
       !direct &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
@@ -418,6 +418,8 @@ export function installDirector(ctx) {
       res.json({ ok: true })
     } catch (error) {
       audit(false)
+      if (payload.immediateOnly && error.code === 'ACTION_BUSY')
+        return res.status(409).json({ code: error.code, error: error.message })
       res.status(422).json({ error: error.message })
     }
   }

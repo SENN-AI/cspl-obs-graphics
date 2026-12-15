@@ -417,7 +417,7 @@ function App() {
           <button
             disabled={c.resolving}
             onClick={async () => {
-              if (await c.resolve(false).catch((e) => c.notify(String(e)))) {
+              if (await c.resolve(false).catch((e) => c.notify(e instanceof Error ? e.message : String(e)))) {
                 setImport(undefined)
                 resetEditor((value) => value + 1)
               }

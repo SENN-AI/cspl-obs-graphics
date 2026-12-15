@@ -2,6 +2,38 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './desktop-harness.mjs'
 
+async function editDuringReload(page) {
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  await click('导入赛程')
+  await click('载入最新草稿')
+  const release = Promise.withResolvers()
+  let held
+  const delay = (route) => {
+    if (held || route.request().method() !== 'GET') return route.continue()
+    held = release.promise.then(() => route.continue())
+    return held
+  }
+  const field = page.locator('.ss-split textarea')
+  const text = Array.from({ length: 12 }, (_, i) => '19:45 霓虹' + i + ' vs 阳光 BO3').join('\n')
+  await page.route('**/api/studio', delay)
+  try {
+    await click('放弃修改并载入')
+    await until(() => !!held, '正在读取最新草稿')
+    await field.focus()
+    await page.keyboard.insertText(text)
+  } finally {
+    release.resolve()
+    await held
+    await page.unroute('**/api/studio', delay)
+  }
+  await page.locator('.inline-message').filter({ hasText: '已取消载入' }).waitFor()
+  assert.equal(await field.inputValue(), text)
+  assert(await page.locator('.conflict').isVisible())
+  await click('返回')
+  await page.getByRole('alertdialog').getByRole('button', { name: '放弃输入' }).click()
+  await field.waitFor({ state: 'detached' })
+}
+
 export async function windows(a) {
   const { app, w, call, log } = a
   await w.getByRole('button', { name: '赛事管理', exact: true }).click()
@@ -42,6 +74,8 @@ export async function windows(a) {
   await conflicted.getByText('载入最新草稿').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal(await stage(conflicted).inputValue(), intended)
+  await editDuringReload(conflicted)
+  assert.equal(await stage(conflicted).inputValue(), intended)
   const beforeExit = (await a.monitor()).live
   await w.evaluate(() => window.director.command('quit'))
   await w.getByRole('alertdialog').getByRole('button', { name: '退出导播台' }).click()
@@ -59,7 +93,7 @@ export async function windows(a) {
   })
   assert(editorHidden)
   await w.getByRole('button', { name: '直播台', exact: true }).click()
-  await log('windows', { fieldMerge: true, undo: true, conflict: true, exitBlocked: true, closeToTray: true })
+  await log('windows', { fieldMerge: true, undo: true, conflict: true, editDuringReload: true, exitBlocked: true, closeToTray: true })
 }
 
 export async function shortcuts(a) {

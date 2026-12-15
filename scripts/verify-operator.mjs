@@ -303,7 +303,7 @@ async function mappedShortcuts(a, editor) {
   }
 }
 
-async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor, enabled, press) {
+async function exerciseShortcuts({ w, app, action, call, raw, monitor, log }, editor, enabled, press) {
   const { revision, studio } = await call('studio')
   studio.book.events[0].profile.actions = ['mute', 'hide'].map((id) => ({
     id, label: id, steps: [id, id === 'mute' ? 'hide' : 'mute'].map((action) => ({ kind: 'local', action, delayMs: 0 })),
@@ -396,7 +396,24 @@ async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor,
   await active.getByText(/快捷键已重新编排，本次未执行/).waitFor()
   assert.equal((await read()).signal, before.signal)
   assert(!(await read()).live.visible)
-  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, interrupted, remappedRejected: true })
+  const delay = await call('studio', undefined, 'GET', editor)
+  delay.studio.book.events[0].profile.actions = [
+    { id: 'custom:wait', label: '延时', steps: [{ kind: 'local', action: 'pause', delayMs: 30000 }] },
+  ]
+  await call('studio', { revision: delay.revision, studio: delay.studio }, 'PUT', editor)
+  await call('action', { action: 'opening' }, 'POST', editor)
+  const running = raw('action', { action: 'custom:wait' }, 'POST', editor)
+  await until(async () => (await read()).obs.busy === 'custom:wait', '延时动作已启动')
+  const current = await read()
+  await wakeWith('hide')
+  const busy = await until(main, '等待忙碌提示')
+  await busy.getByText(/正在执行其他动作，快捷键未执行/).waitFor()
+  assert.equal((await read()).signal, current.signal)
+  assert((await read()).live.visible)
+  await press('emergency')
+  assert.equal((await running).status, 422)
+  assert(!(await read()).live.visible)
+  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, interrupted, remappedRejected: true, busyRejected: true })
 }
 
 export async function verifyOperator(port, exe) {

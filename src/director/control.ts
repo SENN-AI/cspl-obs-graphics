@@ -66,13 +66,14 @@ class Failure extends Error {
     super(message)
   }
 }
-export async function api<T>(path: string, data?: unknown, method = data ? 'POST' : 'GET'): Promise<T> {
+export async function api<T>(path: string, data?: unknown, method = data ? 'POST' : 'GET', cancel?: AbortSignal): Promise<T> {
   const form = data instanceof FormData
+  const timeout = path === 'action' ? undefined : AbortSignal.timeout(form ? 180000 : 15000)
   const response = await fetch('/api/' + path, {
     method,
     headers: form || !data ? {} : { 'Content-Type': 'application/json' },
     body: form ? data : JSON.stringify(data),
-    signal: path === 'action' ? undefined : AbortSignal.timeout(form ? 180000 : 15000),
+    signal: timeout && cancel ? AbortSignal.any([timeout, cancel]) : timeout ?? cancel,
   })
   const result = await response.json()
   if (!response.ok) throw new Failure(result.error || '操作失败', result)
@@ -233,10 +234,30 @@ export function useDirector(pendingBp: () => string) {
     if (selection?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
     return selection && studio.book.activeId === selection.editor ? withEvent(studio, selection.remote) : studio
   }
-  async function reload(force = false, seq = requestSeq.current) {
+  async function readAfterConfirmation() {
     const before = current.current
-    const next = await api<Snapshot>('studio')
-    if (force && current.current !== before) throw Error('读取期间又有修改，已保留输入。请重新核对。')
+    // Form edits, including bulk paste and undo, may never reach the saved studio model.
+    const read = new AbortController()
+    const changed = '已取消载入最新草稿，可以继续在本窗口编辑。'
+    const cancelRead = (event: Event) => {
+      if (event instanceof KeyboardEvent && (!(event.ctrlKey || event.metaKey) || !/^[zy]$/i.test(event.key))) return
+      if (event.target instanceof Element && event.target.closest('.canvas, .dialog')) read.abort(Error(changed))
+    }
+    for (const type of ['beforeinput', 'input', 'change', 'click', 'keydown'])
+      document.addEventListener(type, cancelRead, { capture: true, signal: read.signal })
+    try {
+      const next = await api<Snapshot>('studio', undefined, 'GET', read.signal)
+      if (read.signal.aborted || current.current !== before) throw Error(changed)
+      return next
+    } catch (error) {
+      read.signal.throwIfAborted()
+      throw error
+    } finally {
+      read.abort()
+    }
+  }
+  async function reload(force = false, seq = requestSeq.current) {
+    const next = force ? await readAfterConfirmation() : await api<Snapshot>('studio')
     if (!force && seq !== requestSeq.current) return
     if (!force && (committing.current || dirty.current || version.current > next.revision)) return
     if (force) held.current = undefined
@@ -553,6 +574,10 @@ export function useDirector(pendingBp: () => string) {
       }
       if (key === 'shortcut-remapped') {
         notify('这个快捷键已重新编排，本次未执行。请等主台就绪后核对动作再试。')
+        return
+      }
+      if (key === 'shortcut-busy') {
+        notify('正在执行其他动作，快捷键未执行。请稍后重试，或按紧急停止。')
         return
       }
       if (key === 'shortcut-uncertain') {

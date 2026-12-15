@@ -129,7 +129,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify, isCurre
     }
     if (active) {
       if (active.action === action && isDeepStrictEqual(active.payload, payload)) return active.promise;
-      throw new Error('正在执行其他操作，请稍后再试');
+      throw Object.assign(new Error('正在执行其他操作，请稍后再试'), { code: 'ACTION_BUSY' });
     }
     obs.reconcile();
     const config = structuredClone(getConfig());
