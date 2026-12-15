@@ -109,7 +109,7 @@ export function Connection(props: ConnectionProps) {
     }
   }
 
-  return <div className="bcast-stack">
+  return <div className="bcast-stack" data-entry="password" data-unsaved={!!password} data-saving-password={saving}>
     <div className="bcast-row">
       <strong className="bcast-title bcast-grow">OBS 联动</strong>
       <span role="status">{!config.enabled ? '已关闭' : connected ? '已连接' : '未连接'}</span>
@@ -117,7 +117,6 @@ export function Connection(props: ConnectionProps) {
         <input type="checkbox" checked={config.enabled} disabled={saving} onChange={event => {
           const enabled = event.target.checked;
           if (!enabled) {
-            setPassword('');
             setClearing(false);
             void execute('obs:disconnect');
           }
@@ -125,6 +124,10 @@ export function Connection(props: ConnectionProps) {
         }} />启用联动
       </label>
     </div>
+    {!config.enabled && password && <div className="bcast-row">
+      <span>密码尚未保存，仅保留在本窗口。重新启用联动可继续编辑。</span>
+      <button type="button" disabled={saving} onClick={() => setPassword('')}>放弃密码输入</button>
+    </div>}
     {!config.enabled ? <p>默认动作仅在本地执行。开启后可连接本机 OBS WebSocket 5.x。</p> : <>
       <div className="bcast-fields">
         <label>本机地址

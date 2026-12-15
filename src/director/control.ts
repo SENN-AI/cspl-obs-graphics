@@ -139,6 +139,10 @@ export function useDirector(pendingBp: () => string) {
   const { question, ask, answer } = useQuestion()
   async function leaveEditor() {
     if (committing.current) return false
+    if (document.querySelector('[data-saving-password=true]')) {
+      notify('正在保存 OBS 密码，请稍后再离开')
+      return false
+    }
     const fields = document.querySelectorAll<HTMLElement>(
       '[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled',
     )
@@ -147,7 +151,7 @@ export function useDirector(pendingBp: () => string) {
     if (fields.length > 1) {
       const names: Record<string, string> = {
         action: '动作编排', settings: '快捷键、启动与本机控制设置', event: '赛事设置',
-        schedule: '尚未合并的赛程', bp: '尚未导入的 BP',
+        schedule: '尚未合并的赛程', bp: '尚未导入的 BP', password: '未保存的 OBS 密码',
       }
       const inputs = Array.from(fields, (el) => names[el.dataset.entry ?? ''] ?? '素材修改')
       return confirmEdit({
@@ -158,6 +162,13 @@ export function useDirector(pendingBp: () => string) {
       })
     }
     const kind = field.dataset.entry
+    if (kind === 'password')
+      return confirmEdit({
+        title: '放弃未保存的 OBS 密码？',
+        message: '离开会清空本次输入，已保存的密码保持不变。取消可继续编辑。',
+        action: '放弃输入',
+        danger: true,
+      })
     if (kind === 'schedule' || kind === 'bp') {
       const what = kind === 'schedule' ? '赛程还没有合并' : 'BP 还没有导入'
       return confirmEdit({

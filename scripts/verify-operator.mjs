@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { fixture, launch, seed, until } from './desktop-harness.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -95,6 +96,107 @@ async function localSettings(w, editor) {
   assert((await info()).startAtLogin)
 }
 
+async function failedPrograms({ action, call, monitor, raw, log }, editor) {
+  const { revision, studio } = await call('studio')
+  const profile = studio.book.events[0].profile
+  const tests = ['hide', 'victory', 'ending']
+  for (const key of tests) {
+    profile.actions.push({
+      id: 'custom:' + key, label: '联动 ' + key,
+      steps: [
+        { kind: 'scene', scene: '隔离场景', delayMs: 0 },
+        { kind: 'local', action: key, delayMs: 0 },
+        { kind: 'local', action: 'show', delayMs: 0 },
+      ],
+    })
+  }
+  await call('studio', { revision, studio }, 'PUT')
+  const failed = async (key) => {
+    const failure = await raw('action', { action: 'custom:' + key })
+    assert.equal(failure.status, 422)
+    assert.match(failure.data.error, /联动未开启/)
+    const m = await monitor()
+    assert(m.obs.canRetry && m.obs.canLocal)
+    return m
+  }
+  for (const key of tests) {
+    await action('opening')
+    await action('ending')
+    const original = await failed(key)
+    const response = await raw('action', {
+      action: 'restore', payload: { expected: original.previous },
+    }, 'POST', editor)
+    assert.equal(response.status, 200)
+    const restored = await monitor()
+    assert(restored.live.visible && restored.live.card === 'opening')
+    assert(restored.epoch > original.epoch && !restored.obs.canLocal && !restored.obs.canRetry)
+    assert.equal(restored.obs.recoveryId, undefined)
+    const payload = { recoveryId: original.obs.recoveryId }
+    for (const mode of ['local-only', 'retry']) {
+      const result = await raw('action', { action: mode, payload })
+      assert.equal(result.status, 422)
+      assert.match(result.data.error, /没有可恢复的动作/)
+      const after = await monitor()
+      assert.equal(after.signal, restored.signal)
+      assert.deepEqual(after.live, restored.live)
+      assert.deepEqual(after.media, restored.media)
+    }
+    const stale = { epoch: original.epoch }
+    assert.equal((await raw('action', { action: 'ending', payload: stale })).status, 409)
+    assert.deepEqual((await monitor()).live, restored.live)
+    if (key === 'hide') {
+      assert.equal((await raw('action', { action: 'hide', payload: stale })).status, 200)
+      assert(!(await monitor()).live.visible)
+    }
+  }
+  const previous = await failed('victory')
+  const saved = await call('studio')
+  saved.studio.book.events[0].matches[0].note = '另一窗口修改'
+  await call('studio', { revision: saved.revision, studio: saved.studio }, 'PUT', editor)
+  const stale = await raw('action', { action: 'local-only', payload: { recoveryId: previous.obs.recoveryId } })
+  assert.equal(stale.status, 422)
+  assert.equal((await monitor()).signal, previous.signal)
+  const current = await failed('hide')
+  const retry = await raw('action', { action: 'retry', payload: { recoveryId: current.obs.recoveryId } })
+  assert.equal(retry.status, 422)
+  assert.match(retry.data.error, /联动未开启/)
+  const next = await monitor()
+  assert(next.obs.canLocal && next.obs.recoveryId !== current.obs.recoveryId)
+  await action('local-only', { recoveryId: next.obs.recoveryId })
+  const resumed = await monitor()
+  assert(resumed.live.visible && resumed.signal > next.signal && !resumed.obs.canLocal)
+  await action('emergency')
+  await log('receipts', { rejectedAfterRestore: tests, staleDraft: true, validRecovery: true })
+}
+
+async function pendingPassword({ w, call, log }) {
+  await button(w, '设置').click()
+  const linked = w.getByLabel('启用联动')
+  const password = w.locator('input[type=password]')
+  const prompt = w.getByRole('alertdialog')
+  const text = randomUUID()
+  await linked.check()
+  await password.fill(text)
+  await linked.uncheck()
+  await w.getByText(/密码尚未保存，仅保留在本窗口/).waitFor()
+  await linked.check()
+  assert(await password.inputValue() === text)
+  await button(w, '直播台').click()
+  await prompt.getByText('放弃未保存的 OBS 密码？').waitFor()
+  assert(!(await prompt.innerText()).includes(text))
+  await button(prompt, '取消').click()
+  assert(await password.inputValue() === text)
+  await button(w, '直播台').click()
+  await button(prompt, '放弃输入').click()
+  await w.locator('.live-grid').waitFor()
+  await button(w, '设置').click()
+  assert.equal(await password.inputValue(), '')
+  assert(!(await command(w, 'info')).passwordSet)
+  assert(!JSON.stringify(await call('studio')).includes(text))
+  await linked.uncheck()
+  await log('pendingPassword', { retained: true, discarded: true, persisted: false })
+}
+
 export async function verifyOperator(port, exe) {
   const root = await fixture()
   await seed(root)
@@ -107,6 +209,8 @@ export async function verifyOperator(port, exe) {
     await staleDisplay(a, editor)
     await localSettings(a.w, editor)
     await a.log('operator', { pin: true, custom: true, sharedKeys: true, conflict: true, bothForms: true })
+    await failedPrograms(a, editor)
+    await pendingPassword(a)
   } catch (error) {
     console.error('跨窗口操作验收失败', error)
     throw error

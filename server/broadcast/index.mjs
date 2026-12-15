@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createObs, diagnostics } from './obs.mjs';
 import { execute, plan, selectSteps } from './plan.mjs';
 
-export function createBroadcast({ getConfig, getPassword, local, notify }) {
+export function createBroadcast({ getConfig, getPassword, local, notify, isCurrent = () => true }) {
   let closed = false;
   let active;
   let recovery;
@@ -18,7 +18,13 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
 
   function status() {
     obs.reconcile();
+    if (recovery && !isCurrent(recovery.payload)) clearRecovery();
     return structuredClone(state);
+  }
+
+  function clearRecovery() {
+    recovery = undefined;
+    publish({ recoveryId: undefined, canRetry: false, canLocal: false, receipt: undefined });
   }
 
   function cancel(reason) {
@@ -68,14 +74,18 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
     if (resume && payload.recoveryId !== undefined && payload.recoveryId !== recoveryId)
       throw new Error('动作回执已变化，请重新核对失败步骤');
     const job = resume ? recovery : plan(action, payload, config);
-    if (!job) throw new Error('没有待恢复的动作');
+    if (!job) throw new Error('没有可恢复的动作，请核对最新画面和动作回执。');
+    if (resume && !isCurrent(job.payload)) {
+      clearRecovery();
+      throw new Error('比赛资料或输出已变化，原动作已取消。请核对后重新执行。');
+    }
     const indices = selectSteps(job, action);
     if (!indices.length) throw new Error('没有符合条件的失败或未执行步骤');
     task.usesObs = indices.some(i => job.steps[i].kind !== 'local');
     recovery = undefined;
     last = undefined;
     try {
-      const result = await execute(job, indices, config, signal, obs, local, publish);
+      const result = await execute(job, indices, config, signal, obs, local, publish, isCurrent);
       signal.throwIfAborted();
       if (!resume && !job.steps.some(step => step.action === 'replay')) {
         last = { action, payload: job.payload, result, time: performance.now(), config };
@@ -85,11 +95,13 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
       if (!signal.aborted) {
         const canRetry = selectSteps(job, 'retry').length > 0;
         const canLocal = selectSteps(job, 'local-only').length > 0;
-        if (canRetry || canLocal) {
+        const valid = isCurrent(job.payload);
+        if (valid && (canRetry || canLocal)) {
           recovery = job;
           recoveryId++;
         }
-        publish({ canRetry, canLocal, recoveryId });
+        if (valid) publish({ canRetry, canLocal, recoveryId });
+        else clearRecovery();
       }
     }
   }
@@ -156,7 +168,7 @@ export function createBroadcast({ getConfig, getPassword, local, notify }) {
 
   function cancelActive(reason) {
     cancel(reason)
-    publish({busy:'',canRetry:false,canLocal:false,receipt:undefined})
+    publish({busy:'',canRetry:false,canLocal:false,receipt:undefined,recoveryId:undefined})
   }
   return { run, status, close, cancelActive };
 }

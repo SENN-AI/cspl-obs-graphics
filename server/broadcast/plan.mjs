@@ -57,7 +57,7 @@ export function selectSteps(job, mode) {
   });
 }
 
-export async function execute(job, indices, config, signal, obs, local, publish) {
+export async function execute(job, indices, config, signal, obs, local, publish, isCurrent) {
   const { steps, payload, receipt } = job;
   const results = receipt.steps;
   const mapped = indices.filter(i => steps[i].kind !== 'local');
@@ -86,6 +86,7 @@ export async function execute(job, indices, config, signal, obs, local, publish)
       publish({ receipt });
       if (step.delayMs) await wait(step.delayMs, undefined, { signal: connected });
       connected.throwIfAborted();
+      if (!isCurrent(payload)) throw new Error('比赛资料或输出已变化，已取消后续步骤');
       result = step.kind === 'local'
         ? await local(step.action, payload)
         : await commands.get(i)();

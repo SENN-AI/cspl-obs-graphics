@@ -200,9 +200,13 @@ export function installDirector(ctx) {
     }
     changed()
   }
+  function currentProgram(payload) {
+    const s = get()
+    return payload.epoch === epoch && payload.revision === s.studioRevision && payload.liveRevision === s.live.revision
+  }
   async function local(action, payload) {
     const s = get()
-    if (action !== 'emergency' && (payload.epoch !== epoch || payload.revision !== s.studioRevision))
+    if (action !== 'emergency' && !currentProgram(payload))
       throw Error('比赛资料或输出已变化，已取消这次操作')
     if (Object.hasOwn(scenes, action)) {
       publish(action, payload)
@@ -229,7 +233,6 @@ export function installDirector(ctx) {
       return
     }
     if (action === 'show' || action === 'replay') {
-      if (s.live.revision !== payload.liveRevision) throw Error('已同步画面已变化，请重新核对后操作')
       if (action === 'replay' && s.live.template !== 'bp') throw Error('当前播出版本不是 BP')
       if (!s.live.revision) throw Error('还没有已同步版本')
       if (s.live.visible && action === 'show') return
@@ -262,6 +265,7 @@ export function installDirector(ctx) {
   const broadcast = createBroadcast({
     getConfig: configuration,
     getPassword: () => password,
+    isCurrent: currentProgram,
     local,
     notify: () => {},
   })
@@ -328,6 +332,8 @@ export function installDirector(ctx) {
     if (typeof action !== 'string' || (remote && /^(obs:|retry|local-only|restore)/.test(action)))
       return res.status(403).end()
     const payload = remote ? {} : { ...req.body.payload }
+    if (['retry', 'local-only'].includes(action) && !Number.isSafeInteger(payload.recoveryId))
+      return res.status(409).json({ error: '请从最新的动作回执重试' })
     if (
       !immediateStop(get().studio, action) &&
       ((payload.liveRevision !== undefined && payload.liveRevision !== get().live.revision) ||
@@ -363,6 +369,8 @@ export function installDirector(ctx) {
         const restored = forTemplate(playback, media, old.template)
         cancelBp()
         commit({ previousLive: null, previousMedia: null, liveMedia: media, live })
+        epoch++
+        broadcast.cancelActive('已恢复上一版，原动作回执已失效')
         playback = restored
         command('stop:bp')
         command('stop:holding')
