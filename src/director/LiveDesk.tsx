@@ -55,7 +55,7 @@ function ClockValue({ s, c, dial }: Props & { dial?: boolean }) {
   if (!dial) return value
   const fraction = Math.min(1, left / Math.max(1, clock.configuredSeconds))
   return (
-    <span className="clock-readout" style={{ '--remaining': fraction + 'turn' } as CSSProperties}>
+    <span className="clock-readout" data-running={running} style={{ '--remaining': fraction + 'turn' } as CSSProperties}>
       <span>{running ? '中场剩余' : clock.status === 'paused' ? '计时暂停' : '中场计时'}</span>
       <strong>
         {value.includes(':') ? (
@@ -408,11 +408,7 @@ export function LiveDesk({
                       </span>
                       <Icon />
                       {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
-                      <span
-                        className="pin-status"
-                        key={live ? 'live' : preview ? 'preview' : 'idle'}
-                        aria-hidden="true"
-                      >
+                      <span className="pin-status" aria-hidden="true">
                         {live ? '播出中' : preview ? '预览中' : ''}
                         {live ? <Radio /> : <ChevronRight />}
                       </span>

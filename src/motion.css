@@ -44,16 +44,17 @@
   animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle);
 }
 .director .desk-switch button { transition-property: opacity, scale; }
-.director .desk-switch button[aria-pressed=true] svg,
-.director :is(.live-grid, .match-identity, .pin-status, .air-info span, .issue, .ss-diffs, .cspl-media-message,
+/* Revealing a hidden tool would replay entry animations on every unchanged indicator. */
+.director :is(.live-grid, .match-identity, .air-info span, .issue, .ss-diffs, .cspl-media-message,
   .cspl-media-strip .cspl-media-live, .bcast-result > span:first-child, [role=alert],
-  .cue-buttons svg, .asset-pick img, .no-bp, .screen .graphic, .settings h3, .notification),
+  .mini .cue-buttons svg, .asset-pick img, .no-bp, .screen .graphic, .settings h3, .notification),
 .director details[open] > :not(summary),
 .product-console :is(.dialog-backdrop, .connection-banner, .preparation-layout .setup-card:not([hidden]), [role=alert]) {
   animation: clarify var(--motion-feedback);
 }
 .director .inline-message { animation: appear var(--motion-feedback); }
-.director .clock-readout strong span { display: inline-block; animation: var(--motion-quick) var(--motion-out) var(--clock-entry, tick); }
+.director .clock-readout strong span { display: inline-block; }
+.director .clock-readout[data-running=true] strong span { animation: var(--motion-quick) var(--motion-out) var(--clock-entry, tick); }
 .director .clock-readout i::after { transition: transform var(--motion-feedback); }
 .director .cspl-media-row[data-dragging=true] { transition: none; }
 

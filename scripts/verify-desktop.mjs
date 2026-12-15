@@ -177,7 +177,13 @@ async function switchTools({ w, monitor }) {
   const beforeTools = (await monitor()).live
   for (const [name, content] of [['中场计时', '开始计时'], ['混音器', '混音器'], ['现场', '一键播出']]) {
     await w.getByRole('button', { name, exact: true }).click()
-    await w.locator('.desk-content:visible').getByText(content, { exact: true }).waitFor()
+    const tool = w.locator('.desk-content:visible')
+    await tool.getByText(content, { exact: true }).waitFor()
+    const indicators = tool.locator('.pin-status, .cue-buttons svg, .clock-readout strong span')
+    const replayed = await indicators.evaluateAll((items) =>
+      items.flatMap((item) => item.getAnimations().filter((a) => a instanceof CSSAnimation).map((a) => a.animationName)),
+    )
+    assert.deepEqual(replayed, [], '仅切换工具时不重播未改变的状态')
     assert.deepEqual(await frame.boundingBox(), bounds)
     assert.deepEqual((await monitor()).live, beforeTools)
   }
