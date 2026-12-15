@@ -551,6 +551,10 @@ export function useDirector(pendingBp: () => string) {
         notify('主台尚未就绪，快捷键未执行。请核对画面和场次后再按一次。')
         return
       }
+      if (key === 'shortcut-remapped') {
+        notify('这个快捷键已重新编排，本次未执行。请等主台就绪后核对动作再试。')
+        return
+      }
       if (key === 'shortcut-uncertain') {
         notify('无法确认快捷键的执行结果。请先核对画面、声音和动作设置。')
         return

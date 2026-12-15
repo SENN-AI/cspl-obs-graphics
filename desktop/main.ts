@@ -120,13 +120,14 @@ function openWindow(small: boolean, editing = false, background = false) {
   return win
 }
 
-async function post(route: string, body: unknown) {
+async function post(route: string, body: unknown, onConflict?: () => void) {
   const response = await fetch(origin + '/api/' + route, {
     method: 'POST',
     headers: { 'x-cspl-token': token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(4000),
   })
+  if (response.status === 409 && onConflict) return onConflict()
   if (!response.ok) throw Error('本机服务未能完成请求')
 }
 function trigger(action: string) {
@@ -138,9 +139,11 @@ function trigger(action: string) {
   const uncertain = () => request(openWindow(false), 'shortcut-uncertain')
   // Never queue a broadcast command for a snapshot that hasn't been loaded yet.
   if (!acceptsShortcuts(main)) {
-    if (['hide', 'stop', 'mute'].includes(action))
-      void post('action', { action, payload: { immediateOnly: true } }).catch(uncertain)
-    else void request(openWindow(false), 'shortcut-unavailable')
+    if (['hide', 'stop', 'mute'].includes(action)) {
+      void post('action', { action, payload: { immediateOnly: true } }, () => {
+        void request(openWindow(false), 'shortcut-remapped')
+      }).catch(uncertain)
+    } else void request(openWindow(false), 'shortcut-unavailable')
     return
   }
   void request(main, action).then((ok) => {

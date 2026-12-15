@@ -384,7 +384,19 @@ async function exerciseShortcuts({ w, app, action, call, monitor, log }, editor,
     assert.equal(latest.live.card, action === 'ending' ? 'ending' : 'opening')
     assert(!latest.live.visible)
   }
-  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, interrupted })
+  const next = await call('studio', undefined, 'GET', editor)
+  next.studio.book.events[0].profile.actions = [
+    { id: 'hide', label: '改成显示', steps: [{ kind: 'local', action: 'show', delayMs: 0 }] },
+  ]
+  await call('studio', { revision: next.revision, studio: next.studio }, 'PUT', editor)
+  const before = await read()
+  await wakeWith('hide')
+  const active = await until(main, '等待改编动作的提示')
+  await active.locator('.live-grid').waitFor()
+  await active.getByText(/快捷键已重新编排，本次未执行/).waitFor()
+  assert.equal((await read()).signal, before.signal)
+  assert(!(await read()).live.visible)
+  await log('mappedShortcuts', { mute: true, hide: true, cancel: true, emergency: true, stale: true, wake: true, interrupted, remappedRejected: true })
 }
 
 export async function verifyOperator(port, exe) {
