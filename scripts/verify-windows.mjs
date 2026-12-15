@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './desktop-harness.mjs'
 
-async function editDuringReload(page) {
+async function editDuringReload(app, page) {
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   await click('导入赛程')
   await click('载入最新草稿')
@@ -33,6 +33,23 @@ async function editDuringReload(page) {
   const canvas = await page.locator('.canvas').boundingBox()
   assert(banner.y + banner.height <= canvas.y, '冲突提示不能遮挡文件选择和赛程预检')
   assert(await page.locator('.transport .panic').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))
+  const appearance = await page.locator('.director').getAttribute('data-appearance')
+  const window = await app.browserWindow(page)
+  const size = await window.evaluate((win) => win.getContentSize())
+  try {
+    await window.evaluate((win) => win.setContentSize(1306, 784))
+    await page.waitForFunction(() => innerWidth >= 1180 && innerHeight >= 630)
+    await page.locator('[data-option=jade]').click()
+    await page.locator('.director[data-appearance=jade]').waitFor()
+    const nav = await page.locator('.top nav').boundingBox()
+    const message = await page.locator('.conflict > span').boundingBox()
+    assert(nav.x + nav.width <= message.x, '宽窗侧栏不能压住冲突提示文字')
+  } finally {
+    await page.locator(`[data-option="${appearance}"]`).click()
+    await page.locator(`.director[data-appearance="${appearance}"]`).waitFor()
+    await window.evaluate((win, previous) => win.setContentSize(...previous), size)
+    await window.dispose()
+  }
   await click('返回')
   await page.getByRole('alertdialog').getByRole('button', { name: '放弃输入' }).click()
   await field.waitFor({ state: 'detached' })
@@ -78,7 +95,7 @@ export async function windows(a) {
   await conflicted.getByText('载入最新草稿').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal(await stage(conflicted).inputValue(), intended)
-  await editDuringReload(conflicted)
+  await editDuringReload(app, conflicted)
   assert.equal(await stage(conflicted).inputValue(), intended)
   const beforeExit = (await a.monitor()).live
   await w.evaluate(() => window.director.command('quit'))
