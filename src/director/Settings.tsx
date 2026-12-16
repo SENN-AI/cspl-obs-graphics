@@ -5,6 +5,7 @@ import { BroadcastPanel, listActions } from '../broadcast'
 import { mergeSettings, sameShortcuts, type LocalSettings } from '../shared/desktop'
 import { profile, type Profile, type Snapshot } from './model'
 import { desktop, type Machine, type Control } from './control'
+import { RemoteSettings } from './RemoteSettings'
 
 type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
 export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: (saved?: Machine) => void }) {
@@ -55,7 +56,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
   return (
     <div className="subpage settings">
       <nav aria-label="设置分区">
-        {['开播检查', 'OBS 连接', '常用操作', '快捷键与启动', '资料与备份', '版本与更新'].map((title, i) => (
+        {['开播检查', 'OBS 连接', '常用操作', '快捷键与启动', '资料与备份', '版本与更新', '手机遥控'].map((title, i) => (
           <button
             key={title}
             onClick={() => {
@@ -109,6 +110,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               <p key={item}>{item}</p>
             ))}
         </details>
+        <RemoteSettings c={c} />
         <details id="setting-1" open>
           <summary>OBS 连接与自动动作</summary>
           <BroadcastPanel

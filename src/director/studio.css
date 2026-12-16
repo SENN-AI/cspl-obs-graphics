@@ -163,6 +163,12 @@ body{background:#080808}
 .settings details summary{font-size:16px;font-weight:600}
 .settings .inline{margin:10px 0;border:0;padding:0}
 .settings pre{white-space:pre-wrap}
+.settings .remote-access{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+.settings .remote-access svg{width:192px;height:192px}
+.settings .remote-access strong{font:700 36px/1.2 Arial;letter-spacing:.12em}
+.settings .remote-scope{padding:12px 0;border-top:1px solid var(--rule);margin-top:14px;overflow-wrap:anywhere}
+.settings .remote-scope p{margin:5px 0;color:var(--sub)}
+.settings .remote-scope summary{font-size:14px;color:var(--warning)}
 .canvas>.ss-panel:not(:has(.ss-workspace)){padding-top:16px}
 .shade{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;background:none;color:inherit;place-items:center;padding:12px 12px 62px}
 .shade[open]{display:grid}

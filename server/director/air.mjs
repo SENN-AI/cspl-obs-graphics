@@ -1,6 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { createDefaultState } from '../../src/shared/state.ts'
-import { createMediaConfig } from '../../src/media/model.ts'
+import { available, createMediaConfig } from '../../src/media/model.ts'
+import { contentFingerprint } from '../../src/shared/draft-content.mjs'
+
+export function templateChannels(template, media) {
+  if (template === 'bp') return ['bp']
+  if (template !== 'holding') return []
+  return media.holdingSource === 'music' ? ['video', 'holding'] : ['video']
+}
+
+export function programFingerprint(draft, media) {
+  const template = draft.template
+  const content = contentFingerprint(draft)
+  if (!media || !['bp', 'holding'].includes(template)) return content
+  const channels = templateChannels(template, media).map(kind => [media.channels[kind], available(media, kind)])
+  const selection = template === 'holding' ? [media.videoGroup, media.holdingSource] : []
+  return JSON.stringify([content, selection, channels])
+}
 
 export function program(live) {
   const { visible, template, revision, card, brand, season, dayLabel } = live
@@ -92,14 +108,15 @@ export function outputs(io, get, config) {
   const clients = new Map()
   let signal = 0,
     commandAt = 0
+  let notify = () => {}
   const air = () => ({ live: program(get().live), clock: get().holdingCountdown, config: config(), signal })
   io.use((socket, next) =>
     next(socket.handshake.auth?.role === 'output' ? undefined : Error('仅接受本机输出页')),
   )
   io.on('connection', (socket) => {
-    const client = { receipt: null, media: null }
+    const client = { receipt: null, media: null, command: null, applied: false }
     clients.set(socket.id, client)
-    socket.on('disconnect', () => clients.delete(socket.id))
+    socket.on('disconnect', () => { clients.delete(socket.id); notify() })
     socket.emit('air', air())
     socket.on('acknowledged', (info) => {
       if (info?.signal !== signal || !Number.isFinite(info.fps)) return
@@ -113,20 +130,40 @@ export function outputs(io, get, config) {
         revision: get().live.revision,
         error: String(info.error || '').slice(0, 180),
       }
+      client.applied = info.command === client.command
+      notify()
     })
     socket.on('media:status', (status) => {
-      if (status?.channels && typeof status.channels === 'object' && Object.keys(status.channels).length <= 6)
-        client.media = status
+      if (!status?.channels || typeof status.channels !== 'object' || Object.keys(status.channels).length > 6) return
+      const before = client.media
+      client.media = status
+      if (client.applied && ['pause','victory'].some(k=>before?.channels[k]?.state!==status.channels[k]?.state)) notify()
     })
   })
   return {
+    onReceipt(callback) { notify = callback },
+    channels() { return config().channels },
+    itemMuted(kind, id) {
+      return !!config().playlists[kind]?.find(item => item.id === id)?.muted
+    },
+    confirmed(mediaReady) {
+      const now = Date.now()
+      return clients.size > 0 && [...clients.values()].every(c =>
+        c.applied && c.receipt?.signal === signal && !c.receipt.error && now - c.receipt.at < 2000 &&
+        c.media && mediaReady(c.media))
+    },
     changed() {
       signal++
       commandAt = Date.now()
       io.emit('air', air())
     },
     command(action, value) {
-      io.emit('media:command', { id: randomUUID(), action, value })
+      const id = randomUUID()
+      for (const client of clients.values()) {
+        client.applied = false
+        client.command = id
+      }
+      io.emit('media:command', { id, action, value })
     },
     status() {
       const primary = clients.values().next().value

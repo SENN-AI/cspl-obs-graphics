@@ -188,6 +188,7 @@ async function quit(owner?: BrowserWindow, interactive = true) {
         })
       return
     }
+    await post('remote', { action: 'disable' })
     await post('action', { action: 'emergency' })
     await post('service/stop', {})
     quitting = true

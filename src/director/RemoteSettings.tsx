@@ -1,0 +1,190 @@
+import { useEffect, useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { api, type Control } from './control'
+import { pair, detail, titles, type Slot } from '../remote/model'
+
+type Status = {
+  version: number
+  revision: number
+  enabled: boolean
+  starting: boolean
+  origin: string
+  qr?: string
+  seconds: number
+  phone?: { id: string; code?: string; online: boolean; approved: boolean }
+  approved: boolean
+  allowed: boolean
+  current: Slot
+  next?: Slot
+  last: string
+}
+function Scope({ label, slot }: { label: string; slot: Slot }) {
+  return (
+    <div className="remote-scope">
+      <b>
+        {label}　{pair(slot.fixture)}
+      </b>
+      　{detail(slot.fixture)}
+      <p>{[...slot.actions, ...slot.cues].map((k) => titles[k]).join(' · ')} · 进入比赛 · 急停</p>
+      {!!slot.notes.length && (
+        <details>
+          <summary>素材与画面提醒（{slot.notes.length}）</summary>
+          {slot.notes.map((note, i) => (
+            <p key={i}>{note}</p>
+          ))}
+        </details>
+      )}
+    </div>
+  )
+}
+
+export function RemoteSettings({ c }: { c: Control }) {
+  const [open, setOpen] = useState(false)
+  const [state, set] = useState<Status>()
+  const [busy, lock] = useState(false)
+  const [error, warn] = useState('')
+  const order = useRef(0)
+  useEffect(() => {
+    if (!open || busy) return
+    const id = ++order.current
+    let timer: number
+    async function read() {
+      try {
+        const fresh = await api<Status>('remote')
+        if (order.current === id) set(fresh)
+      } catch {
+        if (order.current === id) set(undefined)
+      }
+      if (order.current === id) timer = window.setTimeout(read, 750)
+    }
+    void read()
+    return () => {
+      order.current++
+      clearTimeout(timer)
+    }
+  }, [open, busy])
+  async function act(action: string, slot?: Slot) {
+    if (busy) return
+    ++order.current
+    lock(true)
+    warn('')
+    try {
+      if (slot) await c.flush()
+      set(
+        await api<Status>('remote', {
+          action,
+          version: state?.version,
+          id: state?.phone?.id,
+          revision: state?.revision,
+          scope: slot?.scope,
+        }),
+      )
+    } catch (e) {
+      warn(e instanceof Error ? e.message : '请检查本机服务')
+    } finally {
+      lock(false)
+    }
+  }
+  const phone = state?.phone
+  return (
+    <details
+      id="setting-6"
+      onToggle={(e) => {
+        if (e.target === e.currentTarget) setOpen(e.currentTarget.open)
+      }}
+    >
+      <summary>手机遥控</summary>
+      <p>仅限同一可信局域网的一台手机。退出应用或关闭遥控即撤权，不控制 OBS 场景、推流或录制。</p>
+      {error && <p role="alert">{error}</p>}
+      {!state ? (
+        <p>正在连接本机服务…</p>
+      ) : !state.enabled ? (
+        <button disabled={busy || state.starting} onClick={() => act('enable')}>
+          {busy || state.starting ? '检查网络与证书…' : '开启手机遥控'}
+        </button>
+      ) : (
+        <>
+          <div className="inline">
+            <b>
+              {phone?.approved
+                ? phone.online
+                  ? '已授权 1 台手机'
+                  : '已授权 · 手机离线'
+                : phone
+                  ? '核对配对码'
+                  : '等待扫码'}
+            </b>
+            {phone?.approved && (
+              <button onClick={() => act('revoke')} disabled={busy}>
+                收回控制权
+              </button>
+            )}
+            <button onClick={() => act('disable')} disabled={busy}>
+              关闭手机遥控
+            </button>
+          </div>
+          <div className="remote-access">
+            {state.qr && (
+              <QRCodeSVG value={state.qr} size={192} marginSize={4} title="手机遥控一次性二维码" />
+            )}
+            <div>
+              {!phone?.approved && (
+                <>
+                  {phone ? (
+                    <>
+                      <p>核对手机上的数字，一致后再允许控制。</p>
+                      <strong>
+                        {phone.code?.slice(0, 3)} {phone.code?.slice(3)}
+                      </strong>
+                    </>
+                  ) : (
+                    <p>
+                      {state.qr
+                        ? '用系统相机扫码，出现证书警告请停止并改用电脑。'
+                        : '二维码已失效，请刷新后重新扫码。'}
+                    </p>
+                  )}
+                  <div className="inline">
+                    {(phone || state.qr) && <span>剩余 {state.seconds} 秒</span>}
+                    <button disabled={busy} onClick={() => act('refresh')}>
+                      刷新二维码
+                    </button>
+                  </div>
+                </>
+              )}
+              <small>{state.origin}　·　手机打不开时请核对同网、证书信任与网络隔离。</small>
+            </div>
+          </div>
+          {phone?.approved && !state.approved ? (
+            <p role="alert">资料已变化，只保留急停。请收回控制权后重新配对。</p>
+          ) : (
+            <>
+              <Scope label={state.approved ? '手机本场' : '允许范围'} slot={state.current} />
+              {phone && !phone.approved && (
+                <button
+                  className="primary"
+                  disabled={busy || !phone.online || !state.current.actions.includes('matchup')}
+                  onClick={() => act('approve', state.current)}
+                >
+                  允许本场控制
+                </button>
+              )}
+              {state.next && (
+                <>
+                  <Scope label="下一场" slot={state.next} />
+                  <button
+                    disabled={busy || (!state.allowed && !state.next.actions.includes('matchup'))}
+                    onClick={() => (state.allowed ? act('withdraw') : act('next', state.next))}
+                  >
+                    {state.allowed ? '收回下一场' : '放行下一场'}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          {state.last && <p>手机最近操作　{state.last}　·　请在 OBS 核实画面与声音</p>}
+        </>
+      )}
+    </details>
+  )
+}

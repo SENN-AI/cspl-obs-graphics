@@ -797,6 +797,8 @@ if (!legacy) {
         const n=Math.max(0, Math.min(604800, getHoldingRemainingSeconds(c)+delta));
         next={...c,status:n===0?'complete':c.status==='complete'?'running':c.status,remainingSeconds:n,revision:c.revision+1};
         next.endsAt=next.status==='running'?Date.now()+n*1000:0;
+      } else if (action==='prepare' && ['idle','complete'].includes(c.status) && Number.isInteger(delta) && delta>=0 && delta<=604800) {
+        next={...c,status:delta?'idle':'complete',remainingSeconds:delta,endsAt:0,revision:c.revision+1};
       } else if (action==='start'&&Number.isInteger(delta)&&delta>0&&delta<=604800) next=startHoldingCountdown(c,delta);
       else if (action==='pause' && c.status==='running') next=pauseHoldingCountdown(c);
       else if (action==='resume' && c.status==='paused') next=resumeHoldingCountdown(c);

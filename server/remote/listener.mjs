@@ -1,0 +1,132 @@
+import { readFileSync, existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { isIPv4 } from 'node:net'
+import { networkInterfaces } from 'node:os'
+import { lookup } from 'node:dns/promises'
+import { createServer } from 'node:https'
+import { connect } from 'node:tls'
+import { once } from 'node:events'
+import { WebSocketServer } from 'ws'
+
+const html =
+  '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>SENN Remote</title><link rel="stylesheet" href="/remote.css"><script defer src="/remote.js"></script></head><body><main id="root"></main></body></html>'
+const privateIP = (ip) => isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
+
+export function sameNetwork({ address, netmask }, peer) {
+  if (address === '127.0.0.1') return peer === address
+  if (!privateIP(peer)) return false
+  const bits = (ip) => ip.split('.').reduce((n, v) => (n << 8) | Number(v), 0)
+  return ((bits(address) ^ bits(peer)) & bits(netmask)) === 0
+}
+
+async function endpoint(dir, isolated) {
+  const host = readFileSync(resolve(dir, 'host.txt'), 'utf8').trim().toLowerCase()
+  if (isolated) {
+    if (host !== '127.0.0.1') throw Error('隔离验收只允许回环地址')
+    return { host, address: host }
+  }
+  const interfaces = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && !i.internal && privateIP(i.address))
+  if (!interfaces.length) throw Error('没有可用的局域网 IPv4，请连接现场专网')
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw Error('请检查 host.txt 中的证书主机名')
+  const answers = await lookup(host, { all: true }).catch(() => [])
+  const nic = answers.length === 1 && interfaces.find((i) => i.address === answers[0].address)
+  if (!nic) throw Error('证书主机名须只解析到本机一个局域网 IPv4，请检查现场 DNS')
+  return { host, address: nic.address, netmask: nic.netmask }
+}
+
+export async function listenRemote(onPhone) {
+  const dir = process.env.CSPL_REMOTE_DIR
+  if (!dir || !['host.txt', 'fullchain.pem', 'key.pem'].every((name) => existsSync(resolve(dir, name))))
+    throw Error(
+      '未配置可信 HTTPS。请在启动前设置 CSPL_REMOTE_DIR，目录内需有 host.txt、fullchain.pem 和 key.pem。',
+    )
+  const nic = await endpoint(dir, process.env.CSPL_ACCEPTANCE === '1')
+  const files = new Map([
+    ['/', ['text/html', html]],
+    ...['js', 'css'].map((ext) => {
+      const name = 'remote.' + ext
+      return [
+        '/' + name,
+        [ext === 'js' ? 'text/javascript' : 'text/css', readFileSync(new URL(name, import.meta.url))],
+      ]
+    }),
+  ])
+  let server
+  try {
+    server = createServer({
+      cert: readFileSync(resolve(dir, 'fullchain.pem')),
+      key: readFileSync(resolve(dir, 'key.pem')),
+      minVersion: 'TLSv1.2',
+      handshakeTimeout: 5000,
+    })
+  } catch {
+    throw Error('HTTPS 证书或私钥无法读取、不匹配或格式错误')
+  }
+  const ws = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false })
+  const clients = new Set()
+  const close = () => {
+    server.close()
+    for (const socket of clients) socket.destroy()
+    ws.close()
+  }
+  server.maxConnections = 24
+  server.headersTimeout = 5000
+  server.setTimeout(6000, (socket) => socket.destroy())
+  server.on('connection', (socket) => {
+    if (!sameNetwork(nic, socket.remoteAddress)) return socket.destroy()
+    clients.add(socket)
+    socket.once('close', () => clients.delete(socket))
+  })
+  try {
+    server.listen(0, nic.address)
+    await once(server, 'listening')
+    const port = server.address().port
+    const authority = nic.host + ':' + port
+    const origin = 'https://' + authority
+    const permitted = (req) => req.headers.host === authority && sameNetwork(nic, req.socket.remoteAddress)
+    server.on('request', (req, res) => {
+      const file = files.get(req.url)
+      if (!permitted(req) || req.method !== 'GET' || !file) return res.writeHead(404).end()
+      res.writeHead(200, {
+        'Content-Type': file[0] + '; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'self'; style-src 'self'; connect-src wss://" +
+          authority +
+          "; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      })
+      res.end(file[1])
+    })
+    server.on('upgrade', (req, socket, head) => {
+      if (!permitted(req) || req.url !== '/control' || req.headers.origin !== origin || ws.clients.size >= 6)
+        return socket.destroy()
+      ws.handleUpgrade(req, socket, head, onPhone)
+    })
+    // Verify the served chain and hostname before creating a pairing capability.
+    const ca = resolve(dir, 'ca.pem')
+    const probe = connect({
+      host: nic.address,
+      port,
+      ...(!isIPv4(nic.host) && { servername: nic.host }),
+      ...(existsSync(ca) && { ca: readFileSync(ca) }),
+    })
+    probe.setTimeout(4000, () => probe.destroy(Error('timeout')))
+    try {
+      await once(probe, 'secureConnect')
+    } finally {
+      probe.destroy()
+    }
+    return { origin, close }
+  } catch (e) {
+    close()
+    throw Error(
+      e.code === 'EADDRNOTAVAIL'
+        ? '局域网已变化，请重试'
+        : 'HTTPS 自检失败，请检查证书信任链、有效期、主机名和本机网络',
+    )
+  }
+}

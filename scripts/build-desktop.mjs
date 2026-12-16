@@ -25,3 +25,7 @@ await build({
   define: { 'import.meta.env.MODE': '"production"' },
 })
 await copyFile('desktop/icon.ico', 'build/icon.ico')
+await build({
+  entryPoints: ['src/remote/Phone.tsx'], bundle: true, minify: true,
+  target: ['safari16', 'chrome108'], outfile: 'build/remote.js',
+})

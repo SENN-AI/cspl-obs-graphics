@@ -7,9 +7,11 @@ import { activeEvent, chooseCurrent, nextMatchId } from '../../src/season/model.
 import { scene, matchProfile as profile, scenes, validateScene, outputLabel, differentOutput, immediateStop } from '../../src/director/model.ts'
 import { contentFingerprint } from '../../src/shared/draft-content.mjs'
 import { createDefaultBpPlayback } from '../../src/shared/state.ts'
-import { outputs, emptyPlayback, forTemplate, forMixer, program } from './air.mjs'
+import { outputs, emptyPlayback, forTemplate, forMixer, program, programFingerprint } from './air.mjs'
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
+import { installPairing } from '../remote/pairing.mjs'
+import { remoteDesk } from '../remote/desk.mjs'
 
 function staticBp(live) {
   return {
@@ -104,8 +106,9 @@ export function installDirector(ctx) {
         : { title: '重播另一场 BP？', action: '重播已同步 BP' },
     }
   }
-  function publication(old, draft, hidden) {
-    const same = contentFingerprint(old) === contentFingerprint(draft) && old.eventId === draft.eventId
+  function publication(old, draft, hidden, selectedMedia) {
+    const same = old.eventId === draft.eventId &&
+      programFingerprint(old, selectedMedia && get().liveMedia) === programFingerprint(draft, selectedMedia)
     if (same && old.visible && !hidden) return { same, live: old }
     return { same, live: { ...draft, revision: old.revision + 1, visible: !hidden } }
   }
@@ -150,14 +153,15 @@ export function installDirector(ctx) {
     }
     return checks
   }
-  function publish(action, payload) {
-    const { draft, errors, warnings, proof } = check(action)
+  function publish(action, payload, approvedStudio) {
+    const studio = approvedStudio ?? get().studio
+    const { draft, errors, warnings, proof } = check(action, { ...get(), studio })
     if (errors.length) throw Error(errors.join('，'))
     if (warnings.length && !payload.approved?.includes(proof)) throw Error('内容已变化，请重新核对素材和场次')
     const old = get().live
-    const { same, live: planned } = publication(old, draft, payload.hidden)
+    const media = profile(studio).media
+    const { same, live: planned } = publication(old, draft, payload.hidden, approvedStudio && media)
     if (planned === old) return
-    const media = profile(get().studio).media
     const live = {
       ...structuredClone(planned),
       bpPlayback: { ...createDefaultBpPlayback(), runId: old.bpPlayback?.runId || 0 },
@@ -270,11 +274,48 @@ export function installDirector(ctx) {
     local,
     notify: () => {},
   })
+  function remoteMix(action, media, volume) {
+    if (action === 'stop:pause' || action === 'stop:victory') {
+      command(action)
+      changed()
+      return
+    }
+    if (action !== 'volume') {
+      command('stop:pause')
+      command('stop:victory')
+    }
+    if (action === 'game') command('game')
+    else if (media && action !== 'stop') {
+      if (action !== 'volume') playback = forMixer(playback, media, action)
+      if (volume !== undefined) {
+        const channels = { ...playback.channels }
+        for (const key of ['pause', 'victory']) channels[key] = { ...channels[key], volume }
+        playback = { ...playback, channels }
+      }
+    }
+    changed()
+    if (action === 'pause' || action === 'victory') command(action)
+  }
+  const desk = remoteDesk({
+    get, check, output, clock, broadcast, hide, exists, failed: () => !!storageError,
+    mix: remoteMix,
+    publish(action, studio) {
+      const { proof } = check(action, { ...get(), studio })
+      publish(action, { approved: [proof] }, studio)
+    },
+  })
+  const phones = installPairing(app, desk)
+  output.onReceipt(phones.update)
+  function desktop(action) {
+    desk.desktop(action)
+    phones.update()
+  }
   app.get('/api/studio', (_req, res) => res.json(snapshot()))
   app.put('/api/studio', (req, res) => {
     try {
       store.change(req.body.revision, req.body.studio, req.body.resolveAt, req.body.importEvent)
       storageError = ''
+      desktop('save')
       res.json(snapshot())
     } catch (error) {
       const disk = !!error.syscall
@@ -317,11 +358,13 @@ export function installDirector(ctx) {
     playback = forMixer(playback, profile(get().studio).media, action, value)
     changed()
     if (action !== 'configure') command(action, value)
+    desktop('mixer')
     res.json({ ok: true })
   })
   app.post('/api/clock', (req, res) => {
     try {
       clock(req.body)
+      desktop('clock')
       res.json(get().holdingCountdown)
     } catch (error) {
       res.status(422).json({ error: error.message })
@@ -384,6 +427,7 @@ export function installDirector(ctx) {
         command('stop:video')
         changed()
         if (visible && old.template === 'holding') command('break', revision + 1)
+        desktop('restore')
       } else {
         // Synchronizing a preview must never execute mapped show, replay or OBS steps.
         const syncOnly = action !== 'emergency' && !!payload.hidden
@@ -410,7 +454,10 @@ export function installDirector(ctx) {
         }
         Object.assign(payload, { epoch, revision: get().studioRevision, liveRevision: get().live.revision })
         if (action.startsWith('obs:')) payload.outputUrl = outputUrl
-        const result = await broadcast.run(action, payload, res, syncOnly || nativeDisplay)
+        const running = broadcast.run(action, payload, res, syncOnly || nativeDisplay)
+        desktop(action)
+        const result = await running
+        phones.update()
         audit(true)
         return res.json(result ?? { ok: true })
       }
@@ -433,6 +480,7 @@ export function installDirector(ctx) {
     changed,
     storageFailure,
     stop: () => {
+      phones.disable()
       broadcast.close()
       command('emergency')
     },
