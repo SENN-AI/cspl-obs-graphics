@@ -42,6 +42,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "@peculiar/x509": "1.14.3",
     "@types/express": "^5.0.3",
     "@types/multer": "^2.0.0",
     "@types/node": "24.19.5",
@@ -56,6 +57,7 @@
     "playwright": "^1.55.0",
     "pngjs": "^7.0.0",
     "prettier": "3.10.2",
+    "reflect-metadata": "0.2.2",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "typescript-eslint": "8.75.0",

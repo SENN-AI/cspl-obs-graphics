@@ -1,9 +1,8 @@
 import { firefox } from 'playwright'
 import { PNG } from 'pngjs'
 import jsQR from 'jsqr'
-import { readFile, mkdtemp } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
+import { lab } from './remote-lab.mjs'
+import { unlink } from 'node:fs/promises'
 import { get } from 'node:https'
 import { once } from 'node:events'
 import { WebSocket } from 'ws'
@@ -14,12 +13,15 @@ import { fixture, seed, launch, freePort, until } from './desktop-harness.mjs'
 
 const root = await fixture()
 console.log('evidence', root)
-const temp = await mkdtemp(path.join(tmpdir(), 'senn-remote-'))
-const cert = path.join(temp, 'tls')
-const executablePath = process.env.CSPL_TEST_FIREFOX || firefox.executablePath()
-execFileSync('py', ['scripts/remote-test-ca.py', cert, executablePath], { stdio: 'inherit' })
-const ca = await readFile(path.join(cert, 'ca.pem'))
-process.env.CSPL_REMOTE_DIR = cert
+const auto = process.argv.includes('--auto')
+const { cert, ca, executablePath, loopback, stats, close } = await lab(auto)
+try {
+  await verify()
+} finally {
+  await close()
+  if (auto) await unlink(root + '.profile/remote-identity.json').catch(e => { if (e.code !== 'ENOENT') throw e })
+}
+async function verify() {
 await seed(root)
 const a = await launch(root, await freePort(), process.env.CSPL_TEST_EXECUTABLE)
 const { w, log, call, monitor, action } = a
@@ -37,18 +39,19 @@ async function scan() {
   const image = PNG.sync.read(await screenshot(w, 'desktop-pair'))
   const url = jsQR(new Uint8ClampedArray(image.data), image.width, image.height)?.data
   assert(url && url === (await remote()).qr)
-  assert.equal(new URL(url).hostname, '127.0.0.1')
+  if (auto) assert.match(new URL(url).hostname, /^[a-f0-9]{32}\.senn\.test$/)
+  else assert.equal(new URL(url).hostname, '127.0.0.1')
   return url
 }
 const request = (url, anchor) =>
   new Promise((resolve, reject) => {
-    get(url, { ca: anchor }, (res) => {
+    get(url, { ca: anchor, ...loopback }, (res) => {
       res.resume()
       resolve(res.statusCode)
     }).on('error', reject)
   })
 async function join(url, auth, origin = new URL(url).origin) {
-  const ws = new WebSocket(origin.replace('https:', 'wss:') + '/control', { origin, ca })
+  const ws = new WebSocket(origin.replace('https:', 'wss:') + '/control', { origin, ca, ...loopback })
   await once(ws, 'open')
   ws.send(JSON.stringify(auth))
   return ws
@@ -60,6 +63,10 @@ async function protocol() {
   await once(denied, 'message')
   denied.send(JSON.stringify({ seq: 1, action: 'matchup' }))
   assert.equal((await once(denied, 'close'))[0], 4003)
+  const pending = await remote()
+  assert.equal((await a.raw('remote', { action: 'refresh', version: pending.version })).status, 409)
+  assert.equal((await remote()).phone.id, pending.phone.id)
+  await call('remote', { action: 'revoke', version: pending.version, id: pending.phone.id })
   const fresh = await call('remote', { action: 'refresh', version: (await remote()).version })
   const phone = await join(fresh.qr, { claim: new URL(fresh.qr).hash.slice(1) })
   const inbox = []
@@ -158,17 +165,24 @@ async function test() {
   await until(
     async () => {
       const r = await remote()
-      if (!r.enabled) console.log((await w.locator('#setting-6').innerText()).slice(0, 160))
+      if (!r.enabled && !r.starting) console.log((await w.locator('#setting-6').innerText()).slice(0, 160))
       return r.enabled
     },
     'HTTPS 启动',
-    3500,
+    auto ? 45000 : 3500,
   )
   const old = await scan()
   await pc('刷新二维码')
   await until(async () => (await remote()).qr !== old, '刷新')
   const url = await scan()
   const { origin, hash } = new URL(url)
+  if (auto) {
+    const s = await stats()
+    assert.equal(s.issued, 1)
+    assert.equal(s.validated, 1)
+    assert.deepEqual(s.dns.map(row => row.type), ['A'])
+    await log('automatic', s)
+  }
   await assert.rejects(request(origin), /certificate|issuer|verify/i)
   for (const route of [
     '/api/studio',
@@ -184,6 +198,7 @@ async function test() {
   assert.equal((await once(invalid, 'close'))[0], 4001)
   const bad = new WebSocket(origin.replace('https:', 'wss:') + '/control', {
     origin: 'https://localhost',
+    ...loopback,
     ca,
   })
   await assert.rejects(once(bad, 'open'))
@@ -196,6 +211,8 @@ async function test() {
   })
   const ctx = await firefox.launchPersistentContext(path.join(cert, 'profile'), {
     executablePath,
+    firefoxUserPrefs: auto ? { 'network.dns.localDomains': new URL(url).hostname, 'network.trr.mode': 5,
+      'network.proxy.type': 0, 'network.dns.disableIPv6': true } : {},
     viewport: { width: 390, height: 844 },
     hasTouch: true,
   })
@@ -504,3 +521,4 @@ async function test() {
   }
 }
 await a.run(test)
+}

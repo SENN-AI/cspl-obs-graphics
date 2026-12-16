@@ -21,6 +21,7 @@ def run(*args):
     "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n", encoding="ascii")
 key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
 run("req", "-new", "-x509", *key, "-days", "1", "-subj", "/CN=SENN isolated test",
+    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
     "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", "root.key", "-out", "ca.pem")
 run("req", "-new", *key, "-subj", "/CN=127.0.0.1", "-keyout", "key.pem", "-out", "request")
 run("x509", "-req", "-in", "request", "-CA", "ca.pem", "-CAkey", "root.key", "-days", "1",

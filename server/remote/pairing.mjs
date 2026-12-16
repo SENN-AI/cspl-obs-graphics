@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { listenRemote } from './listener.mjs'
+import { automatic } from './automatic.mjs'
 
 const secret = () => randomBytes(24).toString('base64url')
 const send = (socket, data) => {
@@ -11,6 +12,9 @@ export function installPairing(app, desk) {
     ticket,
     phone,
     timer,
+    stopAuto,
+    notice,
+    ready = false,
     starting = false,
     version = 0
   function reset() {
@@ -23,11 +27,30 @@ export function installPairing(app, desk) {
   function disable() {
     reset()
     clearInterval(timer)
-    listener?.close()
+    if (stopAuto) stopAuto()
+    else listener?.close()
+    stopAuto = notice = undefined
+    ready = false
     listener = undefined
+  }
+  function change(service, message, available = false) {
+    notice = message || undefined
+    if (listener !== service) {
+      reset()
+      listener = service
+      if (available) ticket = { key: secret(), until: Date.now() + 60000 }
+    }
+    ready = available
+    if (!ready) ticket = undefined
   }
   function expire() {
     const now = Date.now()
+    if (listener && listener.expires <= now) {
+      if (!stopAuto) {
+        disable()
+        notice = '证书已过期，请更换证书后重新开启'
+      } else change(undefined, '证书已过期，正在重新申请…')
+    }
     if (ticket && ticket.until <= now) ticket = undefined
     if (phone && now >= phone.until) reset()
     if (phone?.socket && now - phone.seen > 2000) phone.socket.terminate()
@@ -72,7 +95,7 @@ export function installPairing(app, desk) {
       }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return socket.terminate()
       if (!joined) {
-        if (ticket && msg.claim === ticket.key) {
+        if (ready && ticket && msg.claim === ticket.key) {
           phone = {
             id: secret(),
             key: secret(),
@@ -106,9 +129,11 @@ export function installPairing(app, desk) {
   }
   function status() {
     expire()
-    if (!listener) return { enabled: false, starting }
+    if (!listener) return { enabled: false, starting: starting || !!stopAuto, notice }
     return {
       enabled: true,
+      notice,
+      ready,
       origin: listener.origin,
       version,
       qr: ticket && listener.origin + '/#' + ticket.key,
@@ -128,15 +153,16 @@ export function installPairing(app, desk) {
     expire()
     try {
       if (action === 'disable') disable()
-      else if (action === 'enable' && !listener && !starting) {
+      else if (action === 'enable' && !listener && !starting && !stopAuto) {
         starting = true
         const attempt = ++version
         try {
-          const service = await listenRemote(connect)
-          if (attempt !== version) service.close()
-          else {
-            listener = service
-            ticket = { key: secret(), until: Date.now() + 60000 }
+          if (process.env.CSPL_REMOTE_DIR) {
+            const service = await listenRemote(connect)
+            if (attempt !== version) service.close()
+            else change(service, '', true)
+          } else stopAuto = automatic(connect, change)
+          if (listener || stopAuto) {
             timer = setInterval(() => {
               expire()
               update()
@@ -146,7 +172,7 @@ export function installPairing(app, desk) {
           starting = false
         }
       } else if (!listener || req.body.version !== version) throw Error('遥控状态已改变，请重新核对')
-      else if (action === 'refresh' && !phone?.approved) {
+      else if (action === 'refresh' && !phone && ready) {
         reset()
         ticket = { key: secret(), until: Date.now() + 60000 }
       } else if (!phone || id !== phone.id) throw Error('配对已失效，请刷新二维码')

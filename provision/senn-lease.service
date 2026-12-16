@@ -1,0 +1,23 @@
+[Unit]
+Description=SENN remote DNS and ACME lease service
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/senn-lease
+ExecStart=/opt/senn-lease/venv/bin/python -B broker.py
+EnvironmentFile=/etc/senn-lease/production.env
+LoadCredential=cf:/etc/senn-lease/cloudflare
+StateDirectory=senn-lease
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitNOFILE=512
+
+[Install]
+WantedBy=multi-user.target

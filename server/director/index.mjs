@@ -11,6 +11,7 @@ import { outputs, emptyPlayback, forTemplate, forMixer, program, programFingerpr
 import { canRestore } from '../state-format.mjs'
 import { createStore } from './store.mjs'
 import { installPairing } from '../remote/pairing.mjs'
+export { remoteDeployment } from '../remote/automatic.mjs'
 import { remoteDesk } from '../remote/desk.mjs'
 
 function staticBp(live) {
@@ -44,6 +45,7 @@ export function installDirector(ctx) {
   const { changed, command } = output
   const outputUrl = 'http://127.0.0.1:' + port + '/render/live'
   process.parentPort?.on('message', ({ data }) => {
+    if (data.type === 'remote-identity') return
     password = data.password
     externalKey = data.key
   })

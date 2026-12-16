@@ -7,6 +7,7 @@ import { preferences } from './settings'
 import { exportPng } from './capture'
 import { acceptsShortcuts, controlsLoaded, interruptShortcuts, request, watchRequests } from './requests'
 import { showFailure } from './failure'
+import { remoteIdentity } from './remote-identity'
 import type { Question } from '../src/shared/desktop'
 
 const isolated = process.env.CSPL_INSTALL_ROOT
@@ -240,6 +241,13 @@ function launch() {
   let ready = false
   service = child
   child.on('message', async (message) => {
+    if (message?.type === 'remote-identity') {
+      const result = await serializeCredentials(() =>
+        remoteIdentity(profile, message.suffix, message.cert),
+      ).catch(() => null)
+      if (service === child) child.postMessage({ type: message.type, id: message.id, result })
+      return
+    }
     if (message?.type === 'ready') {
       try {
         prefs.activate()

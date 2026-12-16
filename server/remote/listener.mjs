@@ -5,12 +5,13 @@ import { networkInterfaces } from 'node:os'
 import { lookup } from 'node:dns/promises'
 import { createServer } from 'node:https'
 import { connect } from 'node:tls'
+import { X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { WebSocketServer } from 'ws'
 
 const html =
   '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>SENN Remote</title><link rel="stylesheet" href="/remote.css"><script defer src="/remote.js"></script></head><body><main id="root"></main></body></html>'
-const privateIP = (ip) => isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
+export const privateIP = (ip) => isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
 
 export function sameNetwork({ address, netmask }, peer) {
   if (address === '127.0.0.1') return peer === address
@@ -43,6 +44,15 @@ export async function listenRemote(onPhone) {
       '未配置可信 HTTPS。请在启动前设置 CSPL_REMOTE_DIR，目录内需有 host.txt、fullchain.pem 和 key.pem。',
     )
   const nic = await endpoint(dir, process.env.CSPL_ACCEPTANCE === '1')
+  const ca = resolve(dir, 'ca.pem')
+  return openListener(nic, {
+    cert: readFileSync(resolve(dir, 'fullchain.pem')),
+    key: readFileSync(resolve(dir, 'key.pem')),
+    ca: existsSync(ca) ? readFileSync(ca) : undefined,
+  }, onPhone)
+}
+
+export async function openListener(nic, { cert, key, ca }, onPhone) {
   const files = new Map([
     ['/', ['text/html', html]],
     ...['js', 'css'].map((ext) => {
@@ -56,8 +66,7 @@ export async function listenRemote(onPhone) {
   let server
   try {
     server = createServer({
-      cert: readFileSync(resolve(dir, 'fullchain.pem')),
-      key: readFileSync(resolve(dir, 'key.pem')),
+      cert, key,
       minVersion: 'TLSv1.2',
       handshakeTimeout: 5000,
     })
@@ -107,12 +116,11 @@ export async function listenRemote(onPhone) {
       ws.handleUpgrade(req, socket, head, onPhone)
     })
     // Verify the served chain and hostname before creating a pairing capability.
-    const ca = resolve(dir, 'ca.pem')
     const probe = connect({
       host: nic.address,
       port,
       ...(!isIPv4(nic.host) && { servername: nic.host }),
-      ...(existsSync(ca) && { ca: readFileSync(ca) }),
+      ca, rejectUnauthorized: true,
     })
     probe.setTimeout(4000, () => probe.destroy(Error('timeout')))
     try {
@@ -120,7 +128,14 @@ export async function listenRemote(onPhone) {
     } finally {
       probe.destroy()
     }
-    return { origin, close }
+    return {
+      origin, close, cert, expires: Date.parse(new X509Certificate(cert).validTo),
+      renew(checked) {
+        server.setSecureContext({ cert: checked.cert, key, minVersion: 'TLSv1.2' })
+        this.cert = checked.cert
+        this.expires = checked.expires
+      },
+    }
   } catch (e) {
     close()
     throw Error(

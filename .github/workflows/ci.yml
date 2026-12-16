@@ -43,6 +43,9 @@ jobs:
 
       - name: Build the Windows application
         if: runner.os == 'Windows'
+        env:
+          SENN_REMOTE_BROKER: ${{ vars.SENN_REMOTE_BROKER }}
+          SENN_REMOTE_SUFFIX: ${{ vars.SENN_REMOTE_SUFFIX }}
         run: npm run dist:win
 
       - name: Exercise the packaged desktop app

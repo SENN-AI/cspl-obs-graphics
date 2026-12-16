@@ -1,8 +1,22 @@
 import { expect, it } from 'vitest'
 import { sameNetwork } from '../server/remote/listener.mjs'
+import { chooseNetwork } from '../server/remote/automatic.mjs'
 import { programFingerprint } from '../server/director/air.mjs'
 import { createReadyState } from './fixtures'
 import { createMediaConfig } from '../src/media/model'
+
+it('自动遥控选择可连接手机的私网接口，排除回环、隧道和公网', () => {
+  const nic = (address: string, prefix = 24) => ({ address, cidr: address + '/' + prefix })
+  const rejected = {
+    VPN: [nic('10.1.1.1')],
+    vEthernet: [nic('192.168.22.1')],
+    LAN: [nic('127.0.0.1'), nic('8.8.8.8'), nic('169.254.5.12'), nic('10.0.0.1', 32)],
+  }
+  expect(chooseNetwork(rejected)).toBeUndefined()
+  const Ethernet = [nic('172.20.10.12')]
+  expect(chooseNetwork({ ...rejected, Ethernet })?.address).toBe('172.20.10.12')
+  expect(chooseNetwork({ Ethernet, 'Wi-Fi': [nic('192.168.3.24')] })?.address).toBe('192.168.3.24')
+})
 
 it('中场放行版本包括实际视频分组和曲目，不混入独立提示音', () => {
   const { draft, audioCues } = createReadyState()

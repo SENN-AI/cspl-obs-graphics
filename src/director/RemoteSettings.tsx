@@ -8,6 +8,8 @@ type Status = {
   revision: number
   enabled: boolean
   starting: boolean
+  notice?: string
+  ready: boolean
   origin: string
   qr?: string
   seconds: number
@@ -95,9 +97,17 @@ export function RemoteSettings({ c }: { c: Control }) {
     >
       <summary>手机遥控</summary>
       <p>仅限同一可信局域网的一台手机。退出应用或关闭遥控即撤权，不控制 OBS 场景、推流或录制。</p>
+      {!state?.enabled && !state?.starting && (
+        <p>自动模式会联网申请证书，公开随机域名和局域网地址。比赛资料与控制只在本地传输。</p>
+      )}
       {error && <p role="alert">{error}</p>}
+      {state?.notice && <p role="status">{state.notice}</p>}
       {!state ? (
         <p>正在连接本机服务…</p>
+      ) : !state.enabled && state.starting ? (
+        <button disabled={busy} onClick={() => act('disable')}>
+          取消开启
+        </button>
       ) : !state.enabled ? (
         <button disabled={busy || state.starting} onClick={() => act('enable')}>
           {busy || state.starting ? '检查网络与证书…' : '开启手机遥控'}
@@ -112,7 +122,11 @@ export function RemoteSettings({ c }: { c: Control }) {
                   : '已授权 · 手机离线'
                 : phone
                   ? '核对配对码'
-                  : '等待扫码'}
+                  : state.qr
+                    ? '等待扫码'
+                    : state.ready
+                      ? '等待刷新二维码'
+                      : '暂时无法配对'}
             </b>
             {phone?.approved && (
               <button onClick={() => act('revoke')} disabled={busy}>
@@ -138,17 +152,27 @@ export function RemoteSettings({ c }: { c: Control }) {
                       </strong>
                     </>
                   ) : (
-                    <p>
-                      {state.qr
-                        ? '用系统相机扫码，出现证书警告请停止并改用电脑。'
-                        : '二维码已失效，请刷新后重新扫码。'}
-                    </p>
+                    state.ready && (
+                      <p>
+                        {state.qr
+                          ? '用系统相机扫码，出现证书警告请停止并改用电脑。'
+                          : '二维码已失效，请刷新后重新扫码。'}
+                      </p>
+                    )
                   )}
                   <div className="inline">
                     {(phone || state.qr) && <span>剩余 {state.seconds} 秒</span>}
-                    <button disabled={busy} onClick={() => act('refresh')}>
-                      刷新二维码
-                    </button>
+                    {phone ? (
+                      <button disabled={busy} onClick={() => act('revoke')}>
+                        拒绝配对
+                      </button>
+                    ) : (
+                      state.ready && (
+                        <button disabled={busy} onClick={() => act('refresh')}>
+                          刷新二维码
+                        </button>
+                      )
+                    )}
                   </div>
                 </>
               )}
