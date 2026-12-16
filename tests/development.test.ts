@@ -1,0 +1,41 @@
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { npmCommand, requireWindowsPack } from '../scripts/dev-platform.mjs'
+
+it('Mac 直接调用 npm，安装程序只允许 Windows x64 构建', () => {
+  expect(npmCommand('darwin')).toEqual(['npm'])
+  expect(npmCommand('win32')).toEqual(['cmd.exe', '/d', '/c', 'npm.cmd'])
+  for (const arch of ['arm64', 'x64']) expect(() => requireWindowsPack('darwin', arch)).toThrow(/Windows x64/)
+  expect(() => requireWindowsPack('win32', 'x64')).not.toThrow()
+})
+
+it('新工作区不依赖已装模块，拒绝额外参数和共享依赖目录', () => {
+  const root = mkdtempSync(join(tmpdir(), 'senn 测试 '))
+  try {
+    mkdirSync(join(root, 'scripts'))
+    for (const name of ['senn.js', 'package.json', 'scripts/dev-platform.mjs'])
+      copyFileSync(new URL('../' + name, import.meta.url), join(root, name))
+    const run = (...args: string[]) => spawnSync(process.execPath, ['senn', ...args], {
+      cwd: root, encoding: 'utf8', timeout: 5000,
+    })
+    const help = run()
+    expect(help.status).toBe(0)
+    expect(help.stdout).toContain('node senn setup')
+    expect(run('dev', '--port=3190').status).toBe(2)
+    expect(run('unknown').status).toBe(2)
+
+    const shared = join(root, 'shared')
+    mkdirSync(shared)
+    writeFileSync(join(shared, 'marker'), 'original')
+    symlinkSync(shared, join(root, 'node_modules'), 'junction')
+    const setup = run('setup')
+    expect(setup.status).toBe(1)
+    expect(setup.stderr).toContain('node_modules 是链接')
+    expect(readFileSync(join(shared, 'marker'), 'utf8')).toBe('original')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

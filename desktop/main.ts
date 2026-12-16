@@ -10,7 +10,9 @@ import { showFailure } from './failure'
 import { remoteIdentity } from './remote-identity'
 import type { Question } from '../src/shared/desktop'
 
-const normalProfile = path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'CSPL-Director')
+const mac = process.platform === 'darwin'
+const localData = process.platform === 'win32' && process.env.LOCALAPPDATA
+const normalProfile = path.join(localData || app.getPath('appData'), 'CSPL-Director')
 const root = process.env.CSPL_INSTALL_ROOT
 const acceptance = process.env.CSPL_ACCEPTANCE === '1'
 const port = Number(process.env.PORT || 3190)
@@ -22,10 +24,10 @@ const profile = isolated ? isolated + '.profile' : normalProfile
 app.commandLine.removeSwitch('user-data-dir')
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
-app.setAppUserModelId('org.cspl.director')
+if (process.platform === 'win32') app.setAppUserModelId('org.cspl.director')
 const origin = 'http://127.0.0.1:' + port
 const token = randomBytes(32).toString('hex')
-const icon = path.join(__dirname, 'icon.ico')
+const icon = path.join(__dirname, mac ? 'icon.png' : 'icon.ico')
 const quiet = !!isolated && acceptance
 let main: BrowserWindow | undefined
 let editor: BrowserWindow | undefined
@@ -102,6 +104,7 @@ function openWindow(small: boolean, editing = false, background = false) {
     minHeight: small ? 300 : 480,
     title: small ? 'CSPL · 迷你台' : 'CSPL 导播台',
     show: false,
+    enableLargerThanScreen: mac && quiet,
     alwaysOnTop: small,
     icon,
     backgroundColor: '#101010',
@@ -439,7 +442,11 @@ async function boot() {
   await prefs.prepare()
   fs.mkdirSync(prefs.root, { recursive: true })
   log('desktop.start')
-  Menu.setApplicationMenu(null)
+  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { role: 'windowMenu' },
+  ]) : null)
   session.defaultSession.setPermissionRequestHandler((_web, _permission, answer) => answer(false))
   session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
     if (new URL(details.url).origin === origin) {
@@ -450,8 +457,10 @@ async function boot() {
   })
   tray = new Tray(icon)
   tray.setToolTip('CSPL 导播台')
-  tray.on('double-click', activateMain)
-  tray.on('balloon-click', activateMain)
+  if (!mac) {
+    tray.on('double-click', activateMain)
+    tray.on('balloon-click', activateMain)
+  }
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开导播台', click: activateMain },

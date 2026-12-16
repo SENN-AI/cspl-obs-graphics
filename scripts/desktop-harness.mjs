@@ -8,6 +8,11 @@ import assert from 'node:assert/strict'
 import { cleanupOnFailure, withCleanup } from './desktop-lifecycle.mjs'
 import { createReadyState } from '../tests/fixtures.ts'
 
+// macOS lacks physical key codes for F21–F24. Keep the Windows test bindings intact.
+export function testShortcut(number) {
+  return 'Ctrl+Alt+Shift+F' + (process.platform === 'darwin' ? number - 8 : number)
+}
+
 async function freePort() {
   const probe = createServer().listen(0, '127.0.0.1')
   await once(probe, 'listening')

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { fixture, launch, seed, until } from './desktop-harness.mjs'
+import { fixture, launch, seed, testShortcut, until } from './desktop-harness.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const key = (page, name) => page.locator('#setting-3').getByLabel(name, { exact: true })
@@ -48,8 +48,8 @@ async function staleDisplay({ w, action, raw, call, monitor }, editor) {
 async function localSettings(w, editor) {
   const info = () => command(w, 'info')
   const save = (page) => button(page, '保存本机设置')
-  const first = 'Ctrl+Alt+Shift+F21'
-  const second = 'Ctrl+Alt+Shift+F22'
+  const first = testShortcut(21)
+  const second = testShortcut(22)
   const base = await info()
   const initial = { ...base, enabled: true, keys: { emergency: second, victory: first } }
   await command(editor, 'settings', { base, edit: initial })
@@ -272,7 +272,7 @@ async function pendingPassword({ w, call, raw, monitor, log }) {
 async function mappedShortcuts(a, editor) {
   const { w, app } = a
   const keys = {
-    emergency: 'Ctrl+Alt+Shift+F23', mute: 'Ctrl+Alt+Shift+F21', hide: 'Ctrl+Alt+Shift+F22', show: 'Ctrl+Alt+Shift+F24',
+    emergency: testShortcut(23), mute: testShortcut(21), hide: testShortcut(22), show: testShortcut(24),
   }
   const base = await command(w, 'info')
   // Keep native registration. Invoke the exact registered callback without sending keys to other apps.

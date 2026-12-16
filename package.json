@@ -7,7 +7,7 @@
   "license": "MIT",
   "author": "CSPL",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "npm run build && electron .",
@@ -22,7 +22,7 @@
     "setup": "npm run build",
     "test:e2e": "tsx scripts/verify-desktop.mjs",
     "test:remote": "tsx scripts/verify-remote.mjs",
-    "lint": "eslint src desktop server tests scripts vite.config.ts",
+    "lint": "eslint src desktop server tests scripts vite.config.ts senn.js",
     "test:legacy": "vite build --mode legacy --outDir work/legacy-dist && node scripts/verify-source.mjs",
     "test:soak": "tsx scripts/verify-desktop.mjs --soak",
     "dist:win": "npm run build && install-electron && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist"

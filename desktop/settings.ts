@@ -106,7 +106,7 @@ export function preferences(profile: string, isolated: string | undefined, prote
   }
   const encrypt = async (value: string) => {
     if (!value) return ''
-    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error('Windows 密钥服务不可用')
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error('系统密钥服务不可用')
     return (await safeStorage.encryptStringAsync(value)).toString('base64')
   }
   const decrypt = async (value?: string) => {
@@ -114,7 +114,7 @@ export function preferences(profile: string, isolated: string | undefined, prote
     try {
       return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result
     } catch {
-      secretWarning = 'Windows 无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。'
+      secretWarning = '系统无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。'
       return ''
     }
   }

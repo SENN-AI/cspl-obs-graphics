@@ -150,6 +150,7 @@ async function resolves(settings, host, address) {
 export function automatic(connect, change) {
   const settings = config()
   if (!settings) throw Error('此版本未接入自动证书服务，请使用已配置的版本或联系管理员设置高级 HTTPS')
+  if (process.platform !== 'win32') throw Error('自动证书服务需要 Windows 网络配置，请使用高级 HTTPS')
   const monitor = networkProfiles(() => tick(false), settings.lab)
   let candidate,
     unsaved = false

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { until } from './desktop-harness.mjs'
+import { testShortcut, until } from './desktop-harness.mjs'
 
 async function editDuringReload(app, page) {
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
@@ -160,7 +160,7 @@ export async function shortcuts(a) {
     enabled: true,
     external: true,
     startAtLogin: false,
-    keys: { mute: 'Ctrl+Alt+Shift+F23', stop: 'Ctrl+Alt+Shift+F23' },
+    keys: { mute: testShortcut(23), stop: testShortcut(23) },
   }
   try {
     const saved = await command('settings', { base: await command('info'), edit: settings })
@@ -207,7 +207,7 @@ export async function tray(a) {
     windows: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
   })
   await until(() => app.windows().length === 0, '没有临时输入时释放全部控制窗口')
-  await app.evaluate(({ app }) => app.emit('second-instance'))
+  await app.evaluate(({ app }) => app.emit(process.platform === 'darwin' ? 'activate' : 'second-instance'))
   const main = await until(() => app.windows().find((p) => p.url().endsWith('/studio')), '从托盘重开主台')
   main.setDefaultTimeout(8000)
   await main.locator('.live-grid').waitFor()

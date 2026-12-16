@@ -1,7 +1,7 @@
 import ts from 'typescript-eslint'
 export default [
   {
-    files: ['**/*.{ts,tsx,mjs}'],
+    files: ['**/*.{ts,tsx,mjs}', 'senn.js'],
     languageOptions: { parser: ts.parser, ecmaVersion: 'latest', sourceType: 'module' },
     rules: {
       'no-debugger': 'error',

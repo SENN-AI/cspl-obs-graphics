@@ -39,14 +39,15 @@ RC5 的[手机遥控](docs/operator/REMOTE.md)默认关闭。此安装包未接�
 
 ## 源码与验证
 
-开发环境使用 Windows x64、Node.js 24 和 Git。在仓库根目录运行以下命令，也可使用「首次安装.bat」和「启动 CSPL OBS.bat」。
+Windows x64 和 macOS（Apple 芯片或 Intel）可分别在本机开发。各自安装 Git 和对应架构的 Node.js 24（含 npm），克隆含 `senn.js` 的分支，在仓库根目录执行。首次安装需联网下载依赖、Electron 和 Chromium，之后可独立开发，无需另一台电脑在线。
 
 ```sh
-npm ci
-npm run setup
-npm start
+node senn setup
+node senn dev
 ```
 
-`npm run export:install` 安装自动化测试使用的 Chromium。桌面 PNG 导出使用内置浏览器。运行 `npm run check`、`npm run test:legacy`、`npm run test:e2e` 依次检查类型、静态规则、测试、构建、旧版兼容和桌面流程。`npm run dist:win` 生成本机 x64 安装程序。`npm run test:soak` 运行八小时稳定性测试。
+`setup` 按锁文件重装本机依赖并构建。每次 `dev` 使用新临时库和独立端口，输出地址看终端。请用「设置 → 退出导播台」退出，再运行 `node senn check`。Orca 新工作区可运行仓库的 setup，成功后直接执行 `node senn dev`。详见[隔离开发与验收](CONTRIBUTING.md)。
+
+Windows 仍可使用「首次安装.bat」和「启动 CSPL OBS.bat」或 `npm start` 启动常规资料库。安装包只支持 Windows x64，Mac 仅提供源码开发流程。
 
 详见[维护入口](SOURCE_OF_TRUTH.md)、[贡献指南](CONTRIBUTING.md)、[执行计划](docs/v1-execution.md)、[安全政策](SECURITY.md)及[素材说明](NOTICE.md)。项目代码采用 [MIT 许可](LICENSE)。
