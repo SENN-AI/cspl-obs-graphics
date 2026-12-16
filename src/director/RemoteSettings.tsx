@@ -10,6 +10,7 @@ type Status = {
   starting: boolean
   notice?: string
   ready: boolean
+  canRotate: boolean
   origin: string
   qr?: string
   seconds: number
@@ -46,13 +47,30 @@ export function RemoteSettings({ c }: { c: Control }) {
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
   const order = useRef(0)
+  const panel = useRef<HTMLDivElement>(null)
+  const visible = useRef(false)
+  useEffect(() => {
+    if (!open || !panel.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      visible.current = entry.isIntersecting
+    })
+    observer.observe(panel.current)
+    return () => {
+      observer.disconnect()
+      visible.current = false
+    }
+  }, [open, state?.enabled])
   useEffect(() => {
     if (!open || busy) return
     const id = ++order.current
     let timer: number
     async function read() {
       try {
-        const fresh = await api<Status>('remote')
+        let fresh = await api<Status>('remote')
+        if (order.current !== id) return
+        if (fresh.canRotate && !document.hidden && visible.current && panel.current?.closest('details[open]')) {
+          fresh = await api<Status>('remote', { action: 'rotate', version: fresh.version })
+        }
         if (order.current === id) set(fresh)
       } catch {
         if (order.current === id) set(undefined)
@@ -92,7 +110,9 @@ export function RemoteSettings({ c }: { c: Control }) {
     <details
       id="setting-6"
       onToggle={(e) => {
-        if (e.target === e.currentTarget) setOpen(e.currentTarget.open)
+        if (e.target !== e.currentTarget) return
+        setOpen(e.currentTarget.open)
+        if (!e.currentTarget.open) set(undefined)
       }}
     >
       <summary>手机遥控</summary>
@@ -124,9 +144,11 @@ export function RemoteSettings({ c }: { c: Control }) {
                   ? '核对配对码'
                   : state.qr
                     ? '等待扫码'
-                    : state.ready
-                      ? '等待刷新二维码'
-                      : '暂时无法配对'}
+                    : state.canRotate
+                      ? '正在更新二维码…'
+                      : state.ready
+                        ? '等待刷新二维码'
+                        : '暂时无法配对'}
             </b>
             {phone?.approved && (
               <button onClick={() => act('revoke')} disabled={busy}>
@@ -137,7 +159,7 @@ export function RemoteSettings({ c }: { c: Control }) {
               关闭手机遥控
             </button>
           </div>
-          <div className="remote-access">
+          <div className="remote-access" ref={panel}>
             {state.qr && (
               <QRCodeSVG value={state.qr} size={192} marginSize={4} title="手机遥控一次性二维码" />
             )}
@@ -152,7 +174,7 @@ export function RemoteSettings({ c }: { c: Control }) {
                       </strong>
                     </>
                   ) : (
-                    state.ready && (
+                    state.ready && !state.canRotate && (
                       <p>
                         {state.qr
                           ? '用系统相机扫码，出现证书警告请停止并改用电脑。'

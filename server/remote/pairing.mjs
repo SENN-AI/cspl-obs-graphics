@@ -3,6 +3,7 @@ import { listenRemote } from './listener.mjs'
 import { automatic } from './automatic.mjs'
 
 const secret = () => randomBytes(24).toString('base64url')
+const newTicket = () => ({ key: secret(), until: Date.now() + 60000 })
 const send = (socket, data) => {
   if (socket?.readyState === 1 && socket.bufferedAmount < 16384) socket.send(JSON.stringify(data))
 }
@@ -14,6 +15,7 @@ export function installPairing(app, desk) {
     timer,
     stopAuto,
     notice,
+    expiredUnused = false,
     ready = false,
     starting = false,
     version = 0
@@ -21,6 +23,7 @@ export function installPairing(app, desk) {
     version++
     const socket = phone?.socket
     phone = ticket = undefined
+    expiredUnused = false
     desk.clear()
     socket?.close(4001, 'revoked')
   }
@@ -38,10 +41,16 @@ export function installPairing(app, desk) {
     if (listener !== service) {
       reset()
       listener = service
-      if (available) ticket = { key: secret(), until: Date.now() + 60000 }
+      if (available) ticket = newTicket()
     }
     ready = available
-    if (!ready) ticket = undefined
+    if (!ready) {
+      ticket = undefined
+      expiredUnused = false
+    }
+  }
+  function canRotate() {
+    return !!stopAuto && ready && !phone && expiredUnused
   }
   function expire() {
     const now = Date.now()
@@ -51,7 +60,10 @@ export function installPairing(app, desk) {
         notice = '证书已过期，请更换证书后重新开启'
       } else change(undefined, '证书已过期，正在重新申请…')
     }
-    if (ticket && ticket.until <= now) ticket = undefined
+    if (ticket && ticket.until <= now) {
+      ticket = undefined
+      expiredUnused = true
+    }
     if (phone && now >= phone.until) reset()
     if (phone?.socket && now - phone.seen > 2000) phone.socket.terminate()
   }
@@ -136,6 +148,7 @@ export function installPairing(app, desk) {
       ready,
       origin: listener.origin,
       version,
+      canRotate: canRotate(),
       qr: ticket && listener.origin + '/#' + ticket.key,
       seconds: Math.max(0, Math.ceil(((ticket?.until ?? phone?.until ?? 0) - Date.now()) / 1000)),
       phone: phone && {
@@ -172,9 +185,10 @@ export function installPairing(app, desk) {
           starting = false
         }
       } else if (!listener || req.body.version !== version) throw Error('遥控状态已改变，请重新核对')
-      else if (action === 'refresh' && !phone && ready) {
-        reset()
-        ticket = { key: secret(), until: Date.now() + 60000 }
+      else if ((action === 'rotate' && canRotate()) || (action === 'refresh' && !phone && ready)) {
+        version++
+        expiredUnused = false
+        ticket = newTicket()
       } else if (!phone || id !== phone.id) throw Error('配对已失效，请刷新二维码')
       else if (action === 'revoke') reset()
       else if (action === 'approve' && phone.socket && !phone.approved) {

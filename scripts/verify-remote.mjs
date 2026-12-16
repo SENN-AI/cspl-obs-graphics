@@ -1,4 +1,5 @@
 import { firefox } from 'playwright'
+import { createHash } from 'node:crypto'
 import { PNG } from 'pngjs'
 import jsQR from 'jsqr'
 import { lab } from './remote-lab.mjs'
@@ -28,20 +29,63 @@ const { w, log, call, monitor, action } = a
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' })
 const pc = (name) => button(w, name).click()
 const remote = () => call('remote')
-const screenshot = async (page, name) =>
-  page.screenshot({ path: path.join(root, name + '.png'), fullPage: page !== w })
-async function scan() {
+const screenshot = (page, name) =>
+  page.screenshot({
+    path: path.join(root, name + '.png'),
+    fullPage: page !== w,
+    mask: page === w ? [w.locator('.remote-access :is(svg,strong,small)')]
+      : ['paired', 'error'].includes(name) ? [page.locator('strong')] : [],
+    maskColor: '#292929',
+  })
+const rejectRotation = async (version) =>
+  assert.equal((await a.raw('remote', { action: 'rotate', version })).status, 409)
+async function scan(name) {
   await w.locator('.remote-access svg').waitFor()
   await w.evaluate(async () => {
     await document.fonts.ready
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
   })
-  const image = PNG.sync.read(await screenshot(w, 'desktop-pair'))
+  const image = PNG.sync.read(await w.screenshot())
   const url = jsQR(new Uint8ClampedArray(image.data), image.width, image.height)?.data
-  assert(url && url === (await remote()).qr)
+  const current = await remote()
+  assert(url && url === current.qr)
   if (auto) assert.match(new URL(url).hostname, /^[a-f0-9]{32}\.senn\.test$/)
   else assert.equal(new URL(url).hostname, '127.0.0.1')
+  await screenshot(w, name)
+  await log('decoded', {
+    name, version: current.version, seconds: current.seconds,
+    sha256: createHash('sha256').update(url).digest('hex'),
+  })
   return url
+}
+async function waitForRotation(initial, old, since, signal) {
+  const operations = []
+  const record = (req) => {
+    if (req.method() === 'POST' && req.url() === a.origin + '/api/remote') {
+      operations.push(req.postDataJSON().action)
+    }
+  }
+  w.on('request', record)
+  try {
+    const fresh = await until(async () => {
+      await sleep(250)
+      const r = await remote()
+      assert(r.enabled && r.ready && !r.phone)
+      if (r.qr && r.qr !== old) return r
+      assert.equal(r.version, initial.version)
+      if (!r.qr) assert(r.canRotate)
+    }, '可见的等待扫码面板自动换码', 70000)
+    const elapsedMs = Date.now() - since
+    assert(elapsedMs >= (initial.seconds - 1) * 1000 && fresh.seconds >= 55)
+    assert.equal(fresh.version, initial.version + 1)
+    assert.deepEqual(operations, ['rotate'])
+    await w.locator('.remote-access span').filter({ hasText: /剩余 (5\d|60) 秒/ }).waitFor()
+    const output = await a.ack('after automatic QR rotation')
+    assert(output.live.visible && output.signal === signal)
+    await log('automaticRotation', { elapsedMs, initialSeconds: initial.seconds, operations, outputSignal: signal })
+  } finally {
+    w.off('request', record)
+  }
 }
 const request = (url, anchor) =>
   new Promise((resolve, reject) => {
@@ -162,22 +206,31 @@ async function test() {
   await pc('设置')
   await pc('手机遥控')
   await pc('开启手机遥控')
-  await until(
+  const initial = await until(
     async () => {
       const r = await remote()
       if (!r.enabled && !r.starting) console.log((await w.locator('#setting-6').innerText()).slice(0, 160))
-      return r.enabled
+      return r.enabled && r.qr && r
     },
     'HTTPS 启动',
     auto ? 45000 : 3500,
   )
-  const old = await scan()
-  await pc('刷新二维码')
-  await until(async () => (await remote()).qr !== old, '刷新')
-  const url = await scan()
+  const since = Date.now()
+  const old = await scan('desktop-first')
+  assert(old === initial.qr && initial.seconds >= 55 && !initial.canRotate)
+  await rejectRotation(initial.version)
+  if (auto) await waitForRotation(initial, old, since, previous.signal)
+  else {
+    await pc('刷新二维码')
+    await until(async () => (await remote()).qr !== old, '刷新')
+  }
+  const url = await scan('desktop-replacement')
+  assert(url !== old)
+  await rejectRotation(initial.version)
   const { origin, hash } = new URL(url)
   if (auto) {
     const s = await stats()
+    assert.equal(s.orders, 1)
     assert.equal(s.issued, 1)
     assert.equal(s.validated, 1)
     assert.deepEqual(s.dns.map(row => row.type), ['A'])
@@ -196,6 +249,7 @@ async function test() {
   assert.equal(await request(origin, ca), 200)
   const invalid = await join(old, { claim: new URL(old).hash.slice(1) })
   assert.equal((await once(invalid, 'close'))[0], 4001)
+  await log('oldTicket', { rejected: 4001, automatic: auto })
   const bad = new WebSocket(origin.replace('https:', 'wss:') + '/control', {
     origin: 'https://localhost',
     ...loopback,
@@ -220,11 +274,17 @@ async function test() {
   page.setDefaultTimeout(5000)
   page.on('pageerror', (e) => a.errors.push(e))
   try {
-    await page.goto(url)
+    await page.goto(url).catch(() => { throw Error('手机浏览器无法打开已解码的地址') })
     await page.getByText('手机已扫码').waitFor()
     assert.equal(new URL(page.url()).hash, '')
     const code = (await page.locator('strong').innerText()).replace(/\s/g, '')
-    assert.equal(code, (await remote()).phone.code)
+    const pending = await remote()
+    assert(/^\d{6}$/.test(code) && code === pending.phone.code)
+    await rejectRotation(pending.version)
+    await sleep(1600)
+    const waiting = await remote()
+    assert(!waiting.qr && !waiting.canRotate && waiting.phone.id === pending.phone.id)
+    assert(waiting.seconds < pending.seconds)
     assert.equal(await page.locator('.deck').count(), 0)
     await screenshot(page, 'paired')
     const replay = await join(url, { claim: hash.slice(1) })
@@ -234,11 +294,14 @@ async function test() {
     const tap = (name) => key(name).tap()
     const ready = async () => page.locator('.screen span').filter({ hasText: '已确认' }).waitFor()
     await page.locator('.screen').waitFor()
+    const approved = await remote()
+    await rejectRotation(approved.version)
+    assert(!approved.qr && !approved.canRotate && approved.phone.approved && approved.phone.id === pending.phone.id)
     await page.getByText('此前版本').waitFor()
     assert.equal((await monitor()).live.match.teamA.name, previous.live.match.teamA.name)
     assert.equal(await page.locator('output').innerText(), '暂停 100% / 胜利 25%')
     await screenshot(page, 'approved')
-    await log('pair', { matched: true, duplicatesDenied: true })
+    await log('pair', { matched: true, duplicatesDenied: true, pendingPreserved: true, approvedPreserved: true })
     await tap('本场对阵')
     await until(async () => (await monitor()).live.match.teamA.name === 'Updated', '上屏')
     await page.getByText('输出已确认', { exact: true }).waitFor()
@@ -504,15 +567,26 @@ async function test() {
     assert.equal(await key('播出下一场对阵').count(), 0)
     await pc('收回控制权')
     await page.getByText('电脑已收回控制权').waitFor()
+    const revoked = await remote()
+    await rejectRotation(revoked.version)
+    await rejectRotation(initial.version)
+    await sleep(1700)
+    const idle = await remote()
+    assert(idle.enabled && !idle.qr && !idle.canRotate && !idle.phone && idle.version === revoked.version)
+    await screenshot(w, 'desktop-revoked')
     await pc('刷新二维码')
     assert.deepEqual((await remote()).current.actions, ['matchup'])
     await log('missingMedia', { bpDenied: true, holdingDenied: true })
     await protocol()
     await pc('关闭手机遥控')
+    await button(w, '开启手机遥控').waitFor()
+    await rejectRotation(initial.version)
+    await sleep(1700)
+    assert.deepEqual(await remote(), { enabled: false, starting: false })
     await assert.rejects(request(origin, ca))
-    await log('revoke', { edit: true, closed: true })
+    await screenshot(w, 'desktop-disabled')
+    await log('revoke', { edit: true, closed: true, noAutomaticRestart: true, staleRotationDenied: true })
   } catch (e) {
-    console.log((await page.locator('body').innerText()).slice(0, 550))
     await screenshot(page, 'error')
     await screenshot(w, 'desktop-error')
     throw e

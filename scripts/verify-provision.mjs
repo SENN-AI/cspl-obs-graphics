@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { readFile, unlink, chmod } from 'node:fs/promises'
 import path from 'node:path'
 import { extractFile } from '@electron/asar'
@@ -74,6 +75,13 @@ try {
     await set('dns-down', null)
     const first = await waitFor(a, (r) => r.qr, 'dns recovery')
     await set('offline', null)
+    const section = (name) => a.w.getByRole('button', { name, exact: true }).click()
+    await section('设置')
+    await section('手机遥控')
+    await a.w.locator('.remote-access svg').waitFor()
+    await section('版本与更新')
+    const panelOffscreen = () => a.w.locator('.remote-access').evaluate((el) => el.getBoundingClientRect().bottom < 0)
+    assert(await panelOffscreen())
     hostname = new URL(first.origin).hostname
     const pem = await readFile(identity, 'utf8')
     assert(!pem.includes('PRIVATE KEY') && JSON.parse(pem).encrypted.length > 120)
@@ -100,10 +108,23 @@ try {
     await set('offline', null)
     await a.log('renewal', { old, renewed, dnsGate: true, keyProtected: true, cacheRetry: true })
     const expired = await waitFor(a, (r) => !r.qr && r.enabled, '60s expiry', 65000)
+    await sleep(1800)
+    const hidden = await a.call('remote')
+    assert(await panelOffscreen())
+    assert(hidden.canRotate && !hidden.qr && hidden.version === first.version)
     const stale = await join(first.qr)
     assert.equal((await once(stale, 'close'))[0], 4001)
-    const fresh = await a.call('remote', { action: 'refresh', version: expired.version })
-    assert.notEqual(fresh.qr, first.qr)
+    await set('dns-down', '1')
+    await waitFor(a, (r) => !r.ready && !r.canRotate && !r.qr, 'rotation blocked by DNS')
+    const late = { action: 'rotate', version: expired.version }
+    assert.equal((await a.raw('remote', late)).status, 409)
+    await set('dns-down', null)
+    const restored = await waitFor(a, (r) => r.ready, 'DNS restored')
+    assert(!restored.qr && !restored.canRotate)
+    assert.equal((await a.raw('remote', late)).status, 409)
+    await a.log('rotationGuard', { offscreenExpired: true, dnsLossInvalidated: true, lateDeniedAfterRecovery: true })
+    const fresh = await a.call('remote', { action: 'refresh', version: restored.version })
+    assert(fresh.qr && fresh.qr !== first.qr)
     const phone = await join(fresh.qr)
     const { key } = JSON.parse(String((await once(phone, 'message'))[0]))
     assert(key)
@@ -133,6 +154,7 @@ try {
       await assert.rejects(leaf(first.origin))
       const moved = await waitFor(a, (r) => r.qr && r.origin !== first.origin, 'same IP other profile')
       assert(!moved.phone)
+      assert.equal((await a.raw('remote', late)).status, 409)
       const resumed = await join(moved.origin, key)
       assert.equal((await once(resumed, 'close'))[0], 4001)
       await set('profile-id', 'delayed')
@@ -177,9 +199,10 @@ try {
     await waitFor(b, (r) => r.notice?.includes('连不上'), 'offline')
     const expired = await waitFor(b, (r) => !r.enabled, 'expired certificate', 110000)
     assert(!expired.qr)
+    assert.equal((await b.raw('remote', { action: 'rotate', version: restarted.version })).status, 409)
     await assert.rejects(leaf(restarted.origin))
     await b.call('remote', { action: 'disable' })
-    await b.log('restart', { cacheReused: true, orders: 2, expiryClosed: true })
+    await b.log('restart', { cacheReused: true, orders: 2, expiryClosed: true, expiredCertificateRotationDenied: true })
   })
 } finally {
   await close()
