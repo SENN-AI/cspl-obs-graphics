@@ -110,6 +110,13 @@ export function chooseCurrent(book: SeasonBook, matchId: string): SeasonBook {
   return updateEvent(book, { ...rest, currentId: matchId });
 }
 
+export function prepareOnlyMatch(book: SeasonBook): SeasonBook {
+  const event = activeEvent(book);
+  if (event.currentId || event.schedule || event.initialPage?.length) return book;
+  const eligible = event.matches.filter(m => m.status !== 'finished' && !m.disposition);
+  return eligible.length === 1 ? chooseCurrent(book, eligible[0].id) : book;
+}
+
 export function nextMatchId(book: SeasonBook): string | undefined {
   const event = activeEvent(book);
   if (!event) return undefined;

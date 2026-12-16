@@ -22,17 +22,21 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react'
-import { activeEvent, chooseCurrent, nextMatchId, schedulePage } from '../season/model'
-import { identity } from '../season/match-editor'
+import {
+  activeEvent, chooseCurrent, emptyMatch, nextMatchId, ordered, prepareOnlyMatch, schedulePage, setMatch,
+  updateEvent, type SeasonMatch,
+} from '../season/model'
+import { fixture, identity, MatchEditor } from '../season/match-editor'
+import { bpProblem } from '../season/projection'
 import { useHoldingSeconds } from '../shared/use-holding-seconds'
 import { getHoldingRemainingSeconds } from '../shared/state'
-import { isDraftSynced } from '../shared/control-workflow'
+import { getLiveActionUiState, isDraftSynced } from '../shared/control-workflow'
 import { PreviewFrame } from '../main'
 import { available as availableTracks } from '../media/model'
 import { Mixer, type MediaPanelProps } from '../media'
 import { listActions } from '../broadcast'
-import { type Control, desktop, api } from './control'
-import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, immediateStop, type Snapshot } from './model'
+import { type Control, desktop } from './control'
+import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, immediateStop, validateScene, type Snapshot, type Profile } from './model'
 
 type Props = { s: Snapshot; c: Control }
 const pinIcons: Record<string, LucideIcon> = {
@@ -90,14 +94,7 @@ export function TimeControls({ s, c }: Props) {
   const next = activeEvent(s.studio.book).matches.find((m) => m.id === nextId)
   const startAt = next?.date && next.time ? +new Date(next.date + 'T' + next.time) : 0
   const untilNext = startAt - Date.now()
-  async function setClock(action: string, seconds?: number) {
-    try {
-      await api('clock', { action, seconds })
-      await c.refresh()
-    } catch (e) {
-      c.notify(String(e))
-    }
-  }
+  const { setClock } = c
   function until() {
     const seconds = Math.ceil((startAt - Date.now()) / 1000)
     if (!(seconds > 0)) return c.notify('下一场时间已过，请检查赛程')
@@ -238,9 +235,7 @@ export function OutputLine({ s, c }: Props) {
         {!c.online ? '最后状态' : air.visible ? '输出显示中' : '输出已隐藏'}
       </span>
       {air.revision > 0 && <b title={outputLabel(air)}>{outputLabel(air)}</b>}
-      {c.online && !!m?.connected && (
-        <small>{ack?.error ? '输出异常' : arrived ? '输出已确认' : '等待回执'}</small>
-      )}
+      {c.online && <small>{!m?.connected ? '未接入 OBS' : ack?.error ? '输出异常' : arrived ? '输出已确认' : '等待回执'}</small>}
     </div>
   )
 }
@@ -251,12 +246,17 @@ export function LiveDesk({
   manage,
   mixer,
   warning,
+  selected,
+  select,
+  patch,
 }: Props & {
   manage: (mode: 'bp' | 'schedule' | 'manage') => void
   mixer: MediaPanelProps
   warning: ReactNode
+  selected: string
+  select: (value: string) => void
+  patch: (value: Partial<Profile>) => void
 }) {
-  const [selected, select] = useState('matchup')
   const [tool, setTool] = useState('现场')
   const [exporting, setExporting] = useState('')
   const [compare, toggle] = useState(false)
@@ -270,13 +270,16 @@ export function LiveDesk({
   const event = activeEvent(studio.book)
   const profileData = profile(studio)
   const active = event.matches.find((m) => m.id === event.currentId)
-  const next = nextMatchId(studio.book)
+  const nextId = nextMatchId(studio.book)
+  const next = event.matches.find((item) => item.id === nextId)
   const page = schedulePage(event)
   const onair = c.monitor?.live ?? s.live
   const outputScene = onair.card || (onair.template === 'holding' ? 'break' : onair.template)
   const clock = c.monitor?.clock ?? s.clock
   const empty = !event.matches.length
-  const prereq = !empty && selected === 'bp' && !active?.bp
+  const needMatch = !active && (selected === 'matchup' || selected === 'bp')
+  const issue = active && bpProblem(active, event, studio.library)
+  const prereq = !empty && selected === 'bp' && !!issue
   const comparing = !empty && compare && onair.revision > 0
   const draft = scene(studio, s.draft, empty ? 'opening' : selected)
   const outputTitle = outputLabel(onair)
@@ -285,37 +288,88 @@ export function LiveDesk({
     c.act(action, { synced: true, liveRevision: onair.revision, epoch: c.monitor?.epoch ?? s.epoch })
   }
   const actions = listActions({ ...studio.obs, actions: profileData.actions })
-  const pins = profileData.pins
+  const pins = profileData.pins.filter((key) => key !== 'bp' || (active && !issue))
   const label = (k: string) => captions[k] ?? actions.find((a) => a.id === k)?.label ?? k
-  async function switchTo(id: string) {
+  function switchTo(id: string) {
     if (event.currentId === id) return
     const match = event.matches.find((item) => item.id === id)
-    if (!match) return
-    if (
-      onair.visible &&
-      event.currentId &&
-      !(await c.confirmEdit({
-        title: '切换当前比赛？',
-        message: [identity(match), '仅切换准备内容，正在播出的画面保持不变。'],
-        action: '切换比赛',
-      }))
-    )
-      return
+    if (!match || match.disposition) return
     c.change({ ...studio, book: chooseCurrent(studio.book, id) })
+    select('matchup')
+    setTool('现场')
+    c.notify('准备 ' + fixture(match) + ' · 播出不变')
+  }
+  function temporaryMatch() {
+    const now = new Date()
+    const date = new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+    const item = { ...emptyMatch(crypto.randomUUID(), date, event.defaultMode, event.defaultStage), temporary: true }
+    const book = updateEvent(studio.book, setMatch(event, item))
+    c.change({ ...studio, book: chooseCurrent(book, item.id) })
+    select('matchup')
+    setTool('调整本场')
+    c.notify('已添加临时场，可撤销 · 播出不变')
+  }
+  function editMatch(match: SeasonMatch) {
+    c.change({ ...studio, book: updateEvent(studio.book, setMatch(event, match)) })
   }
   function launch(key: string) {
-    if (key === 'bp' && !active?.bp) {
+    const template = Object.hasOwn(scenes, key)
+    if (template) select(key)
+    if ((key === 'matchup' || key === 'bp') && !active) {
+      c.notify('请先选择本场比赛')
+      return
+    }
+    if (key === 'bp' && issue) {
       manage('bp')
       return
     }
-    if (Object.hasOwn(scenes, key)) select(key)
-    c.act(key)
+    c.act(key, template ? { liveRevision: onair.revision, liveVisible: onair.visible } : undefined)
   }
   const audio = c.monitor?.media
   const playing = audio && Object.values(audio.channels).find((v) => v?.state === 'playing')
-  const sync = isDraftSynced(draft, onair)
+  const mediaMatches = !['bp', 'holding'].includes(onair.template) ||
+    (!c.saving && !!c.monitor?.liveMediaMatches && c.monitor.revision === s.revision)
+  const sync = onair.revision > 0 && mediaMatches && isDraftSynced(draft, onair)
+  const mapped = profileData.actions.some((action) => action.id === selected)
+  const publish = getLiveActionUiState({
+    connected: c.online,
+    busy: !!c.monitor?.obs.busy,
+    draftSynced: sync && !mapped,
+    liveVisible: onair.visible,
+  })
+  const problem = needMatch ? '请先选择本场比赛' : prereq ? issue :
+    active?.disposition && ['matchup', 'bp'].includes(selected) ? '本场已延期或取消，请调整安排' :
+      validateScene(draft, () => true).errors[0]
+  const events = studio.book.events
+  const eventPicker = events.length > 1 && (
+    <select aria-label="准备赛事" value={event.id} onChange={async (e) => {
+      const book = prepareOnlyMatch({ ...studio.book, activeId: e.target.value })
+      const target = activeEvent(book)
+      if (onair.visible && !(await c.confirmEdit({
+        title: '切换赛事准备区？',
+        message: '将准备「' + target.name + ' ' + target.season + '」。当前播出画面保持不变。',
+        action: '切换赛事',
+      }))) return
+      c.change({ ...studio, book })
+      select(target.currentId ? 'matchup' : 'today')
+      setTool('现场')
+      c.notify('已切换准备赛事 · 播出不变')
+    }}>
+      {events.map((item) => <option key={item.id} value={item.id}>{item.name} {item.season} · {item.matches.length} 场</option>)}
+    </select>
+  )
+  const matchPicker = (
+    <select aria-label="准备场次" value={active?.id ?? ''} onChange={(e) => switchTo(e.target.value)}>
+      {!active && <option value="" disabled>选择本场比赛</option>}
+      {ordered(event.matches).map((m) => (
+        <option key={m.id} value={m.id} disabled={!!m.disposition}>
+          {identity(m)}{m.disposition ? ' · 延期或取消' : m.status === 'finished' ? ' · 已结束' : ''}
+        </option>
+      ))}
+    </select>
+  )
   const outputMatches =
-    onair.visible &&
+    onair.visible && mediaMatches &&
     (selected === outputScene ? sync : isDraftSynced(scene(studio, s.draft, outputScene), onair))
   const previewLabels: Record<string, string> = {
     today: '赛程',
@@ -329,7 +383,7 @@ export function LiveDesk({
   return (
     <div
       className="live-grid"
-      data-keep-awake={!!exporting || compare || selected !== 'matchup' || tool !== '现场'}
+      data-keep-awake={!!exporting || compare || tool !== '现场'}
     >
       <aside className="op-pane" aria-label="现场操作">
         {empty ? (
@@ -337,25 +391,36 @@ export function LiveDesk({
             <small>
               {event.name}　{event.season}
             </small>
-            <h1>准备今天的比赛</h1>
-            <p>粘贴全天的对阵和时间，核对后即可选场。</p>
+            <h1>准备本场比赛</h1>
+            {events.some((item) => item.matches.length) ? (
+              <p>当前赛事还没有场次，可切回已有赛事继续准备。</p>
+            ) : <p>粘贴赛程或 BP，核对后写入草稿。只有一场也可以直接填写。</p>}
+            {eventPicker}
             <div className="inline">
               <button className="primary" onClick={() => manage('schedule')}>
                 导入赛程
                 <ChevronRight />
               </button>
+              <button onClick={() => manage('bp')}>粘贴 BP</button>
+              <button onClick={temporaryMatch}>＋ 临时场</button>
               <button onClick={() => manage('manage')}>管理场次</button>
             </div>
-            <div className="first-source">
-              <span>{c.monitor?.connected ? '输出已接入' : 'OBS 浏览器来源'}</span>
+            {!c.monitor?.connected && <div className="first-source">
+              <span>OBS 浏览器来源</span>
               <button disabled={!c.monitor?.outputUrl} onClick={c.copyOutput}>
                 复制地址
               </button>
               <code>{c.monitor?.outputUrl}</code>
-            </div>
+            </div>}
           </div>
         ) : (
           <>
+            {(events.length > 1 || !active || event.matches.length > 1) && (
+              <div className="desk-pickers">
+                {eventPicker}
+                {(!active || event.matches.length > 1) && matchPicker}
+              </div>
+            )}
             <header className="match-strip">
               <div className="match-identity" key={active?.id}>
                 <h1 title={active && [active.teamA.name || '待定', active.teamB.name || '待定'].join(' VS ')}>
@@ -364,12 +429,19 @@ export function LiveDesk({
                       {active.teamA.name || '待定'} <em>VS</em> {active.teamB.name || '待定'}
                     </>
                   ) : (
-                    '选择本场比赛'
+                    '还未选场'
                   )}
                 </h1>
                 <span>{[active?.time, active?.bestOf, active?.stage].filter(Boolean).join('　')}</span>
               </div>
-              {active && <button onClick={() => manage('bp')}>{active.bp ? '核对 BP' : '粘贴 BP'}</button>}
+              {active ? (
+                <button
+                  aria-expanded={tool === '调整本场'}
+                  onClick={() => setTool(tool === '调整本场' ? '现场' : '调整本场')}
+                >
+                  {tool === '调整本场' ? '返回现场' : '调整本场'}
+                </button>
+              ) : <button onClick={temporaryMatch}>＋ 临时场</button>}
             </header>
 
             <div className="desk-switch" role="group" aria-label="导播工具">
@@ -392,17 +464,51 @@ export function LiveDesk({
                 </button>
               ))}
             </div>
-            <div className="desk-content" hidden={tool !== '现场'}>
+            {active && tool === '调整本场' && (
+              <div className="desk-content desk-edit ss-panel">
+                <MatchEditor
+                  key={event.id + ':' + active.id}
+                  event={event}
+                  match={active}
+                  library={studio.library}
+                  save={editMatch}
+                  bpEntry={<button onClick={() => manage('bp')}>粘贴 BP</button>}
+                  openBp={() => manage('bp')}
+                />
+              </div>
+            )}
+            <div className="desk-content" hidden={tool !== '现场' && (tool !== '调整本场' || !!active)}>
+              <div className="section-line">
+                <b>准备</b>
+                {active && selected !== 'bp' && (
+                  <button onClick={() => active.bp && !issue ? select('bp') : manage('bp')}>
+                    {active.bp && !issue ? '核对 BP' : active.bp ? '修正 BP' : '粘贴 BP'}
+                  </button>
+                )}
+                {next ? (
+                  <button
+                    className="prepare-next"
+                    title={identity(next)}
+                    onKeyDown={(e) => { if (e.repeat) e.preventDefault() }}
+                    onClick={(e) => { if (e.detail < 2) switchTo(next.id) }}
+                  >
+                    {active ? '准备下一场' : '准备首场'} <span>{fixture(next)}</span>
+                    <ChevronRight />
+                  </button>
+                ) : <button onClick={() => desktop.command('quit')}>收工退出…</button>}
+              </div>
               {tool === '现场' && (clock.status === 'running' || clock.status === 'paused') && (
                 <button className="clock-shortcut" onClick={() => setTool('中场计时')}>
                   <ClockValue s={s} c={c} dial />
                 </button>
               )}
               <div className="section-line">
-                <b>一键播出</b>
+                <b>声音</b>
+                <span>{audio?.muted && !audio.cold ? '已静音' : playing?.name}</span>
               </div>
-              <div className="pinned">
-                {!pins.length && <small>可在设置中添加一键播出动作</small>}
+              <Cues s={s} c={c} />
+              {!!pins.length && <div className="section-line"><b>一键播出</b></div>}
+              {!!pins.length && <div className="pinned">
                 {pins.map((key, index) => {
                   const live = outputMatches && outputScene === key
                   const preview = selected === key && !prereq
@@ -410,7 +516,9 @@ export function LiveDesk({
                   return (
                     <button
                       key={key}
-                      aria-label={key === 'bp' && active?.bp ? '一键播出地图 BP' : undefined}
+                      disabled={(!active && (key === 'matchup' || key === 'bp')) || !c.online ||
+                        (live && !profileData.actions.some((action) => action.id === key))}
+                      aria-label={key === 'game' ? '进入比赛' : Object.hasOwn(scenes, key) ? '一键播出' + label(key) : label(key)}
                       data-live={live}
                       data-preview={preview}
                       aria-description={live ? '播出中' : preview ? '预览中' : undefined}
@@ -420,7 +528,7 @@ export function LiveDesk({
                         {String(index + 1).padStart(2, '0')}
                       </span>
                       <Icon />
-                      {key === 'game' ? '进入比赛' : key === 'bp' && !active?.bp ? '导入 BP' : label(key)}
+                      {key === 'game' ? '进入比赛' : label(key)}
                       <span className="pin-status" aria-hidden="true">
                         {live ? '播出中' : preview ? '预览中' : ''}
                         {live ? <Radio /> : <ChevronRight />}
@@ -428,55 +536,12 @@ export function LiveDesk({
                     </button>
                   )
                 })}
-              </div>
-              <div className="section-line">
-                <b>声音</b>
-                <span>{audio?.muted && !audio.cold ? '已静音' : playing?.name}</span>
-              </div>
-              <Cues s={s} c={c} />
-              <div className="section-line">
+              </div>}
+              <div className="section-line desk-schedule">
                 <b>赛程</b>
-                <time dateTime={page.date} title={page.date}>
-                  <span>{page.date.slice(0, -5)}</span>
-                  {page.date.slice(-5)}
-                </time>
-                {(!active || next) && <button onClick={() => manage('manage')}>编辑场次</button>}
-                <button
-                  className={!active ? 'primary' : ''}
-                  onClick={() =>
-                    !active
-                      ? page.matches[0]
-                        ? switchTo(page.matches[0].id)
-                        : manage('manage')
-                      : next
-                        ? switchTo(next)
-                        : manage('manage')
-                  }
-                >
-                  {!active ? '准备首场' : next ? '准备下一场' : '管理场次'}
-                  <ChevronRight />
-                </button>
-              </div>
-              <div className="fixtures">
-                {page.matches.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => switchTo(m.id)}
-                    aria-current={m.id === active?.id ? 'true' : undefined}
-                    className={m.id === active?.id ? 'selected' : ''}
-                  >
-                    <time>{m.time || '待定'}</time>
-                    <b title={[m.teamA.name || '待定', m.teamB.name || '待定'].join(' VS ')}>
-                      {m.teamA.name || '待定'} <em>vs</em> {m.teamB.name || '待定'}
-                    </b>
-                    {m.id === active?.id ? <span>本场</span> : m.status === 'finished' && <span>结束</span>}
-                  </button>
-                ))}
-                {!page.matches.length && (
-                  <button className="empty" onClick={() => manage('manage')}>
-                    粘贴赛程或快速创建一场 <ChevronRight />
-                  </button>
-                )}
+                {active && <button onClick={temporaryMatch}>＋ 临时场</button>}
+                <button onClick={() => manage('schedule')}>导入赛程</button>
+                <button onClick={() => manage('manage')}>管理场次</button>
               </div>
             </div>
             <div className="desk-content" hidden={tool !== '中场计时'}>
@@ -518,9 +583,9 @@ export function LiveDesk({
         </div>
         <div className={'screens' + (comparing ? ' compare' : '')}>
           <div className="screen">
-            {comparing && <span>预览版</span>}
-            {prereq ? (
-              <div className="no-bp">本场还没有 BP，请先导入</div>
+            {comparing && <span>准备 · {previewLabels[selected]}</span>}
+            {!empty && (needMatch || prereq) ? (
+              <div className="no-bp">{problem}</div>
             ) : (
               visible && <PreviewFrame data={{ ...draft, holdingCountdown: clock }} />
             )}
@@ -530,19 +595,42 @@ export function LiveDesk({
               {visible && (
                 <PreviewFrame data={{ ...onair, visible: true, holdingCountdown: c.monitor?.clock }} />
               )}
-              <span>播出版</span>
+              <span>{onair.visible ? '正在显示' : '已同步 · 隐藏'} · {previewLabels[outputScene]}</span>
             </div>
           )}
         </div>
 
-        {!empty && (
+        {(!empty || onair.revision > 0 || c.monitor?.previous != null) && (
           <div className="program-actions">
+            <div className="preview-state">
+              {empty ? <span title={outputTitle}>{outputTitle}</span> : draft.card ? (
+                <label>
+                  {label(selected)}
+                  <input
+                    maxLength={60}
+                    value={profileData.brand[draft.card]}
+                    placeholder="填写画面文案"
+                    onChange={(e) => patch({ brand: { ...profileData.brand, [selected]: e.target.value } })}
+                  />
+                </label>
+              ) : (
+                <span title={problem || outputLabel(draft)} data-warning={!!problem}>
+                  {problem || (selected === 'today'
+                    ? [page.date, page.matches.length + ' 场'].join(' · ')
+                    : outputLabel(draft))}
+                </span>
+              )}
+              {selected === 'bp' && active?.bp && !issue && (
+                <button onClick={() => manage('bp')}>重新导入 BP</button>
+              )}
+              <small>{!c.online ? '服务断开' : empty ? '当前赛事暂无场次' : sync ? onair.visible ? '与输出一致' : '已同步 · 隐藏' : '预览未上播'}</small>
+            </div>
             <div className="inline exports">
-              {(onair.revision > 0 ? ['draft', 'live'] : ['draft']).map((mode) => (
+              {[...(!empty ? ['draft'] : []), ...(onair.revision > 0 ? ['live'] : [])].map((mode) => (
                 <button
                   key={mode}
                   className={mode === 'draft' ? 'export-draft' : undefined}
-                  disabled={!!exporting || (mode === 'draft' && prereq)}
+                  disabled={!!exporting || (mode === 'draft' && (needMatch || prereq))}
                   aria-busy={exporting === mode}
                   onClick={async () => {
                     try {
@@ -580,13 +668,19 @@ export function LiveDesk({
               </button>
             </div>
             <div className="inline publish">
-              {sync && !prereq && onair.revision > 0 && <span>与播出一致</span>}
-              <button disabled={prereq} onClick={() => c.act(selected, { hidden: true })}>
-                同步并隐藏
-              </button>
-              {onair.revision > 0 && !onair.visible && (
+              {!empty && !sync && !problem && (
+                <button
+                  disabled={publish.secondaryDisabled}
+                  onClick={() => c.act(selected, {
+                    hidden: true, liveRevision: onair.revision, liveVisible: onair.visible,
+                  })}
+                >
+                  同步并隐藏
+                </button>
+              )}
+              {onair.revision > 0 && !onair.visible && (empty || !sync || mapped || !!problem) && (
                 <button title={outputTitle} onClick={() => displayOutput('show')}>
-                  {differs ? '显示其他场次…' : '显示已同步画面'}
+                  {differs ? '显示其他场次…' : '显示已同步' + previewLabels[outputScene]}
                 </button>
               )}
               {onair.template === 'bp' && onair.revision > 0 && (
@@ -620,10 +714,25 @@ export function LiveDesk({
                   恢复上一版
                 </button>
               )}
-              <button className="primary" onClick={() => launch(selected)}>
-                <Play />
-                {prereq ? '导入 BP' : '播出' + label(selected)}
-              </button>
+              {empty ? null : problem && !draft.card ? (
+                <button className="primary" onClick={() => {
+                  if (needMatch) document.querySelector<HTMLSelectElement>('.desk-pickers select:last-child')?.focus()
+                  else if (prereq) manage('bp')
+                  else if (active && ['matchup', 'bp'].includes(selected)) setTool('调整本场')
+                  else manage('manage')
+                }}>
+                  {needMatch ? '选择本场' : prereq ? '导入 BP' : active && ['matchup', 'bp'].includes(selected) ? '调整本场' : '检查赛程'}
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={publish.primaryDisabled || !!problem}
+                  onClick={() => sync && !mapped ? displayOutput('show') : launch(selected)}
+                >
+                  <Play />
+                  {sync && !mapped ? onair.visible ? '正在显示' : '显示' + label(selected) : '播出' + label(selected)}
+                </button>
+              )}
             </div>
           </div>
         )}

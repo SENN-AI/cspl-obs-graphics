@@ -42,8 +42,20 @@ body{background:#080808}
 .match-identity{min-width:0}
 .match-strip h1{margin:0 0 4px;font-size:clamp(20px,1.8vw,28px);letter-spacing:-.025em;line-height:1.35;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .match-identity span{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--sub);white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums}
-.match-strip em,.fixtures em{color:var(--sub);font:600 80% var(--font-display);padding-inline:5px}
+.match-strip em{color:var(--sub);font:600 80% var(--font-display);padding-inline:5px}
 .match-strip button{flex-shrink:0}
+.desk-pickers{display:flex;gap:6px;flex-wrap:wrap;padding:var(--inset) var(--inset) 0}
+.desk-pickers select,.desk-setup select{min-width:0;max-width:100%;flex:1 1 150px;text-overflow:ellipsis}
+.desk-setup select{margin-bottom:14px;width:100%}
+.desk-setup .inline,.desk-schedule{flex-wrap:wrap}
+.desk-pickers+.match-strip{padding-block:10px}
+.desk-edit.ss-panel{padding-top:10px}
+.desk-edit .ss-editor{padding:4px 0 10px;background:transparent;gap:12px}
+.desk-edit .ss-status{grid-template-columns:repeat(2,minmax(0,1fr))}
+.desk-edit .ss-status:not(.has-score) label:last-child{grid-column:1/-1}
+.desk-edit .ss-maps{grid-template-columns:repeat(2,minmax(0,1fr))}
+.desk-content .section-line .prepare-next{min-width:0;flex-shrink:1}
+.desk-content .prepare-next span{max-width:10em}
 .desk-switch{display:flex;gap:3px;margin-inline:var(--inset);padding:3px;background:var(--field);border-radius:calc(var(--radius) + 3px)}
 .desk-switch button{flex:1 0 auto;background:transparent;border:0;color:var(--sub);padding:6px}
 .director :is(.desk-switch,.choose) button[aria-pressed=true]{background:var(--pressed);color:var(--ui-text);font-weight:650}
@@ -62,13 +74,6 @@ body{background:#080808}
 .pinned button{flex:1 1 30%;min-width:0;min-height:42px;padding:8px 4px;font-weight:550;overflow-wrap:anywhere}
 .pinned button svg,.cue-buttons button svg{color:var(--sub)}
 .op-pane .section-line:not(:first-child){margin-top:16px;border-top:1px solid var(--rule)}
-.fixtures{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
-.fixtures button{background:transparent;border:0;text-align:left;gap:14px;padding:10px 12px;min-width:0}
-.fixtures b{font-weight:500;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fixtures time{color:var(--sub);font:600 17px var(--font-display);font-variant-numeric:tabular-nums}
-.fixtures button.selected{background:var(--pressed);color:var(--ui-text);box-shadow:inset 3px 0 var(--accent)}
-.fixtures button span{font-size:13px;color:var(--sub)}
-.fixtures button.selected span{color:var(--accent)}
 .cue-buttons{gap:6px}
 .cue-buttons button{flex:auto;padding:9px 6px}
 .timer-tools{display:grid;gap:16px;padding:20px 0}
@@ -94,9 +99,17 @@ body{background:#080808}
 .compare{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .compare .screen>span{position:absolute;z-index:1;top:0;left:0;background:#171717e6;color:#f2f2f0;padding:4px 9px;font-size:12px}
 .program-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-block:clamp(14px,2.6vh,30px)}
-.publish{margin-left:auto;gap:8px;justify-content:flex-end}
+.publish{margin-left:auto;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.preview-state{display:flex;align-items:center;flex:1 1 100%;min-width:0;gap:10px;color:var(--sub);font-size:13px}
+.preview-state small{margin-left:auto;white-space:nowrap;font-size:13px}
+.preview-state span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.preview-state span[data-warning=true]{color:var(--warning)}
+.preview-state label{display:flex;gap:8px;align-items:center;white-space:nowrap;min-width:0;flex:1}
+.preview-state input{flex:1;min-width:0}
+.preview-state button{font-size:13px;flex:none}
 .publish button{min-height:40px;padding-inline:12px}
 .publish .primary{min-width:clamp(136px,12vw,185px);min-height:44px;font-size:16px}
+.director .publish .primary:disabled{background:var(--pressed);color:var(--sub);box-shadow:none}
 .exports{gap:4px}
 .exports button,.publish span{color:var(--sub);font-size:13px}
 .desk-setup{margin-block:auto;overflow:auto;padding:var(--inset);overflow-wrap:anywhere}
@@ -114,7 +127,6 @@ body{background:#080808}
 }
 @container (max-width:345px){
   .pinned button svg,.desk-switch button svg,.section-line time span,.section-line button svg{display:none}
-  .fixtures button{gap:8px;padding-inline:8px}
 }
 @container (max-width:720px){
   .scene-line{gap:8px}
@@ -124,6 +136,10 @@ body{background:#080808}
   .exports button{padding-inline:4px}
 }
 @container (max-width:535px){
+  .preview-state{gap:6px;flex-wrap:wrap}
+  .preview-state label{flex-basis:100%}
+  .preview-state span{flex:1 1 120px}
+  .desk-content .prepare-next span{max-width:6em}
   .scene-line{flex-wrap:wrap;gap:3px 6px;padding-block:6px}
   .scene-line:has(.choose) b,.scene-line>button svg,.exports button:not(:last-child) svg{display:none}
   .scene-line>button,.choose button{padding-inline:4px;font-size:13px}
@@ -243,7 +259,6 @@ body{background:#080808}
   .section-line{min-height:43px}
   .pinned button{min-height:39px}
   .op-pane .section-line:not(:first-child){margin-top:12px}
-  .fixtures button{padding-block:7px}
 }
 @media(max-height:620px){
   .top{height:43px}.transport{height:46px}
@@ -252,7 +267,6 @@ body{background:#080808}
   .program-actions{padding-block:8px}
   .publish button,.publish .primary,.pinned button,.section-line button,.cue-buttons button,.choose button,.desk-switch button{min-height:32px;padding-block:5px}
   .op-pane .section-line:not(:first-child){margin-top:8px}
-  .fixtures button{padding-block:5px}
 }
 @media(max-width:860px){
   .top nav{gap:0}.top .utilities button:first-child{font-size:0}
@@ -337,7 +351,7 @@ body{background:#080808}
   .director .top > .studio-brand { display: none; }
   .director .top { grid-template-columns: auto 1fr; }
 }
-@media (max-height: 430px) and (min-width: 681px) {
+@media (max-height: 600px) and (min-width: 681px) {
   .director .op-pane .match-strip, .director .op-pane .desk-switch { flex-shrink: 0; }
-  .director .program-pane { overflow: auto; grid-template-rows: auto minmax(108px, 1fr) auto; }
+  .director .live-grid .program-pane { overflow: auto; grid-template-rows: auto minmax(108px, 1fr) auto; }
 }

@@ -16,7 +16,8 @@ import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
 import { BpImport, ScheduleImport } from '../season/imports'
-import { activeEvent, chooseCurrent, updateEvent, setMatch } from '../season/model'
+import { fixture } from '../season/match-editor'
+import { activeEvent, prepareOnlyMatch, updateEvent, setMatch, type SeasonMatch } from '../season/model'
 import type { MediaPanelProps } from '../media/model'
 import { api, desktop, useDirector, upload, type Machine, type UndoEntry } from './control'
 import { addProfiles, matchProfile, scene, type Snapshot, type Profile } from './model'
@@ -59,14 +60,14 @@ async function capture(mode: string) {
   await Promise.all([...document.images].map((img) => img.decode()))
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
-type WindowSession = { page: string; tabs: [string, TabSession][]; undo: UndoEntry[] }
+type WindowSession = { page: string; preview: string; tabs: [string, TabSession][]; undo: UndoEntry[] }
 
 // Only local navigation and undo belong to a sleeping window. Live state always comes from the service.
-function saveWindow(page: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
+function saveWindow(page: string, preview: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
   if (mini) return
   if (page !== '赛事管理' && page !== '直播台') return false
-  if (!undo.length && !tabs.size && page === initialPage) return
-  const navigation = JSON.stringify({ page, tabs: [...tabs] })
+  if (!undo.length && !tabs.size && page === initialPage && preview === 'matchup') return
+  const navigation = JSON.stringify({ page, preview, tabs: [...tabs] })
   const entries: string[] = []
   const prefix = navigation.slice(0, -1) + ',"undo":['
   const suffix = ']}'
@@ -88,6 +89,8 @@ function App({ session }: { session?: WindowSession }) {
   const [editorKey, resetEditor] = useState(0)
   const [transfers, setTransfers] = useState<Record<string, string>>({})
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
+  const [bpTarget, setBpTarget] = useState<SeasonMatch>()
+  const [preview, setPreview] = useState(session?.preview ?? 'matchup')
   const [info, set] = useState<Machine>()
   const [infoError, setInfoError] = useState(false)
   const [selection, setSelection] = useState<Appearance>()
@@ -98,7 +101,7 @@ function App({ session }: { session?: WindowSession }) {
         .map(([id, text]) => [eventId, id, text]),
     )
     return entries.length ? JSON.stringify(entries) : ''
-  }, session?.undo ?? [], (history) => saveWindow(page, tabSessions.current, history))
+  }, session?.undo ?? [], (history) => saveWindow(page, preview, tabSessions.current, history), preview)
   const reload = (saved?: Machine) => {
     if (saved) {
       set(saved)
@@ -123,6 +126,15 @@ function App({ session }: { session?: WindowSession }) {
     if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
   }, [page])
   const s = c.state
+  const reconnect = async () => {
+    try {
+      await desktop.command('reconnect')
+      reload()
+      await c.refresh()
+    } catch {
+      c.notify('本机服务暂时无法启动，请检查资料目录和端口后再试。')
+    }
+  }
   const stop = () => c.act('emergency')
   const decision = c.question && <Decision question={c.question} answer={c.answer} stop={stop} />
   if (!s || !info)
@@ -138,12 +150,7 @@ function App({ session }: { session?: WindowSession }) {
                 : '暂时读不到本机资料，正在重连…')}
         </span>
         {((!c.loading && !s) || infoError) && (
-          <button
-            onClick={() => {
-              reload()
-              void c.refresh()
-            }}
-          >
+          <button onClick={reconnect}>
             重新连接
           </button>
         )}
@@ -298,6 +305,8 @@ function App({ session }: { session?: WindowSession }) {
               <LiveDesk
                 {...props}
                 mixer={mixer}
+                selected={preview}
+                select={setPreview}
                 warning={
                   c.online &&
                   warning && (
@@ -312,6 +321,7 @@ function App({ session }: { session?: WindowSession }) {
                   else {
                     c.clearImportError()
                     importSession.current++
+                    setBpTarget(mode === 'bp' ? current : undefined)
                     setImport(mode)
                   }
                 }}
@@ -333,7 +343,7 @@ function App({ session }: { session?: WindowSession }) {
                 book={studio.book}
                 notify={c.notify}
                 onChange={async (book, reviewedImport) => {
-                  if (reviewedImport) return c.submitImport(book)
+                  if (reviewedImport) return !!(await c.submitImport(book))
                   const target = activeEvent(book)
                   if (
                     m?.live.visible &&
@@ -345,12 +355,13 @@ function App({ session }: { session?: WindowSession }) {
                     }))
                   )
                     return false
-                  c.change({ ...studio, book: addProfiles(book, s.draft) })
+                  const prepared = target.id === event.id ? book : prepareOnlyMatch(book)
+                  c.change({ ...studio, book: addProfiles(prepared, s.draft) })
                   return true
                 }}
               />
             )}
-            {page === '赛事包装' && <BrandPanel key={event.id + current?.id} {...props} />}
+            {page === '赛事包装' && <BrandPanel key={event.id} {...props} />}
             {page === '素材库' && <Library {...props} mixer={mixer} />}
             {page === '设置' && <Settings {...props} info={info} reload={reload} />}
           </section>
@@ -392,7 +403,7 @@ function App({ session }: { session?: WindowSession }) {
         <aside className="offline" role="alert">
           <AlertTriangle />
           服务已断开，请在 OBS 中隐藏来源。正在重连…
-          <button onClick={() => void c.refresh()}>立即重试</button>
+          <button onClick={reconnect}>立即重试</button>
         </aside>
       )}
       <DialogLayer>
@@ -403,6 +414,12 @@ function App({ session }: { session?: WindowSession }) {
             cancel={closeImport}
             stop={stop}
           >
+            {!c.online && (
+              <div className="ss-bar ss-warning" role="alert">
+                本机服务断开，输入仍在本窗口。
+                <button onClick={reconnect}>立即重试</button>
+              </div>
+            )}
             {c.importError && <small role="alert">{c.importError}</small>}
             <div style={{ display: 'contents' }} inert={c.importing}>
               <ImportPanel
@@ -410,18 +427,28 @@ function App({ session }: { session?: WindowSession }) {
                 event={event}
                 library={studio.library}
                 date={
-                  current?.date ??
+                  current?.date ||
                   new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
                 }
-                match={current}
+                match={bpTarget && (event.matches.find((item) => item.id === bpTarget.id) ?? bpTarget)}
                 cancel={closeImport}
                 apply={async (changed, focus, message) => {
-                  let book = updateEvent(studio.book, changed)
-                  if (!event.currentId && focus) book = chooseCurrent(book, focus)
-                  if (!(await c.submitImport(book))) return
-                  flushSync(() => setImport(undefined))
+                  const book = prepareOnlyMatch(updateEvent(studio.book, changed))
+                  const saved = await c.submitImport(book)
+                  if (!saved) return
+                  const target = saved.currentId
+                  const moved = saved.id !== event.id || target !== activeEvent(book).currentId ||
+                    (importMode === 'bp' && target !== focus)
+                  const prepared = saved.matches.find((match) => match.id === target)
+                  flushSync(() => {
+                    setImport(undefined)
+                    if (moved) setPreview(target ? 'matchup' : 'today')
+                    else if (importMode === 'bp' && target === focus) setPreview('bp')
+                    else if (!event.currentId) setPreview(target ? 'matchup' : 'today')
+                  })
                   focusAfterEdit()
-                  c.notify(message)
+                  c.notify(moved ? message + ' · 当前准备「' + saved.name + (prepared ? ' · ' + fixture(prepared) : ' · 未选场') + '」，请核对场次。'
+                    : target ? message : message + ' · 请选择要准备的比赛')
                 }}
               />
             </div>

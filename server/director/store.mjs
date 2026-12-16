@@ -66,7 +66,7 @@ export function createStore({ get, commit, dataDir }) {
   function change(revision, next, resolveAt, importEvent) {
     state = get()
     const base = revisions.get(revision)
-    if (!base) throw Object.assign(Error('草稿版本已过期，请重新载入'), { code: 'EXPIRED' })
+    if (!base) throw Object.assign(Error('草稿版本已过期，请重试合并最新资料'), { code: 'EXPIRED', missingBase: true })
     if (importEvent !== undefined) {
       const origin = base.book.events.find((event) => event.id === importEvent)
       const current = state.studio.book.events.find((event) => event.id === importEvent)

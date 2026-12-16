@@ -252,7 +252,13 @@ async function pasteSchedule(a) {
     const dialog = w.getByRole('dialog', { name: '导入赛程' })
     await dialog.locator('textarea').fill('2026年12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 北极 BO1')
     await button('合并 2 场').click()
-    await w.locator('.match-strip').getByText(/星火/).waitFor()
+    {
+      await w.getByLabel('准备场次').waitFor({ state: 'visible' })
+      const s = await call('studio')
+      assert.equal(s.studio.book.events[0].currentId, '')
+      assert.equal(s.studio.book.events[0].matches.length, 2)
+      assert.equal(await button('预览赛程').getAttribute('aria-pressed'), 'true')
+    }
   }
   await importSchedule()
   await until(() => button('现场').evaluate((el) => el === document.activeElement), '合并后焦点回到现场')
@@ -264,7 +270,13 @@ async function pasteSchedule(a) {
   await w.locator('.screen .event-card').waitFor()
   await until(() => button('导入赛程').evaluate((el) => el === document.activeElement), '撤销后焦点回到导入')
   await importSchedule()
-  await w.locator('.choose').getByText('对阵', { exact: true }).click()
+  {
+    const st = await call('studio')
+    await w.getByLabel('准备场次').selectOption(st.studio.book.events[0].matches[0].id)
+    await w.locator('.match-strip', { hasText: '星火' }).waitFor({ state: 'visible' })
+    await w.locator('.save-label', { hasText: '已保存' }).waitFor({ state: 'visible' })
+    await button('预览对阵').click()
+  }
   await w.getByRole('button', { name: '粘贴 BP' }).click()
   const field = w.locator('.dialog textarea')
   const example = await field.getAttribute('placeholder')
@@ -283,6 +295,8 @@ async function pasteSchedule(a) {
   assert(await button('一键播出地图 BP').isVisible())
   assert(await button('预览地图 BP').isVisible())
   assert(!s.live.visible)
+  assert.equal(await button('预览地图 BP').getAttribute('aria-pressed'), 'true')
+  await button('预览对阵').click()
   const page = await openOutput()
   for (const id of ['titanium', 'jade', 'swiss']) {
     await selectAppearance(w, id)
@@ -326,16 +340,17 @@ async function pasteSchedule(a) {
   await editDuringBroadcast(a)
   const before = await monitor()
   await switchTools(a)
-  const next = button('准备下一场')
-  await next.click()
-  await decision.getByText(/暮光/).waitFor()
-  assert(await button('取消').evaluate((el) => document.activeElement === el))
-  await w.keyboard.press('Escape')
-  await decision.waitFor({ state: 'hidden' })
-  assert(await next.evaluate((el) => document.activeElement === el))
-  assert.equal((await call('studio')).studio.book.events[0].currentId, s.studio.book.events[0].currentId)
-  await next.click()
-  await decision.getByRole('button', { name: '切换比赛' }).click()
+  await w.getByRole('button', { name: /^准备下一场/ }).click()
+  assert.equal(await decision.count(), 0)
+  await until(
+    async () => (await call('studio')).studio.book.events[0].currentId === s.studio.book.events[0].matches[1].id,
+    '等待下一场',
+  )
+  {
+    const after = await monitor()
+    assert.deepEqual(after.live, before.live)
+    assert.deepEqual(after.signal, before.signal)
+  }
   await w.locator('.match-strip').getByText(/暮光/).waitFor()
   await w.locator('.save-label').getByText('已保存').waitFor()
   assert.deepEqual((await monitor()).live, before.live)
@@ -345,11 +360,23 @@ async function pasteSchedule(a) {
   await button('显示其他场次…').click()
   assert.match(await decision.innerText(), /星火.*北辰/)
   assert.match(await decision.innerText(), /暮光.*北极/)
-  await decision.getByRole('button', { name: '取消' }).click()
+  {
+    const cancel = decision.getByRole('button', { name: '取消', exact: true })
+    assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
+    await w.keyboard.press('Escape')
+    await decision.waitFor({ state: 'hidden' })
+    assert.equal(await button('显示其他场次…').evaluate((el) => el === document.activeElement), true)
+    assert.equal((await monitor()).live.visible, false)
+    await button('显示其他场次…').click()
+    await decision.waitFor({ state: 'visible' })
+    await cancel.click()
+  }
   assert(!(await monitor()).live.visible)
   await w.getByRole('button', { name: '撤销编辑' }).click()
   await w.locator('.match-strip').getByText(/星火/).waitFor()
-  await button('显示已同步画面').click()
+  await w.locator('.save-label', { hasText: '已保存' }).waitFor({ state: 'visible' })
+  assert.equal((await call('studio')).studio.book.events[0].currentId, s.studio.book.events[0].currentId)
+  await button('显示本场对阵').click()
   await until(async () => (await monitor()).live.visible, '同场直接恢复')
   assert.equal((await monitor()).live.match.id,before.live.match.id)
   await w.locator('.pinned').getByText('地图 BP').click()

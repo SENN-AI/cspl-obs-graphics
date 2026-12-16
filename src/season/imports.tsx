@@ -211,7 +211,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   const source = entry ? entry.text : input;
   const setSource = entry ? entry.change : setInput;
   const review = useImportReview(event, library, !!source.trim(), match);
-  const [target, setTarget] = useState(match ? 'match:' + match.id : '');
+  const [target, setTarget] = useState(match ? 'match:' + match.id : event.matches.length ? '' : 'new');
   const [override, setOverride] = useState(false);
   const [id] = useState(() => crypto.randomUUID());
   const targetId = match?.id ?? (target.startsWith('match:') ? target.slice(6) : '');
@@ -236,7 +236,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
     此场次已移除，无法导入。{source.trim() ? '请先复制下方文本，再返回选择其他场次。' : '请返回选择其他场次。'}
   </p> : review.stale && <div className="ss-bar ss-warning" role="alert">
     场次或资料已变更。请按最新资料重新核对 BP。
-    <button ref={focusRecheck} onClick={() => { setTarget(match ? 'match:' + match.id : ''); setOverride(false); review.refresh(); }}>重新核对</button>
+    <button ref={focusRecheck} onClick={() => { setTarget(match ? 'match:' + match.id : event.matches.length ? '' : 'new'); setOverride(false); review.refresh(); }}>重新核对</button>
   </div>;
   if (entry) return <div className="ss-stack ss-tight" data-pending-bp={!!source.trim()}>
     <div className="ss-bar">

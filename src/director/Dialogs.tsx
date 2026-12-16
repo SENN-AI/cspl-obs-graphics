@@ -165,7 +165,7 @@ export function ThemeColor({
                 <X />
               </button>
             </header>
-            <label className="inline">
+            <label className="inline" data-unsaved={draft !== value} data-entry="color">
               <span className="swatch" style={{ background: color }} />
               色值
               <input

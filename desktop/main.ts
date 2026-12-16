@@ -2,31 +2,45 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, session, Tray, utili
 import fs from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { logEvent } from './storage'
-import { preferences } from './settings'
+import { logEvent, separate } from './storage'
+import { preferences, protectedLibraries } from './settings'
 import { exportPng } from './capture'
 import { acceptsShortcuts, controlsLoaded, interruptShortcuts, request, watchRequests } from './requests'
 import { showFailure } from './failure'
 import { remoteIdentity } from './remote-identity'
 import type { Question } from '../src/shared/desktop'
 
-const isolated = process.env.CSPL_INSTALL_ROOT
-const profile = isolated
-  ? path.resolve(isolated) + '.profile'
-  : path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'CSPL-Director')
-app.setPath('userData', profile)
-app.setAppUserModelId('org.cspl.director')
+const normalProfile = path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'CSPL-Director')
+const root = process.env.CSPL_INSTALL_ROOT
+const acceptance = process.env.CSPL_ACCEPTANCE === '1'
 const port = Number(process.env.PORT || 3190)
+const validPort = Number.isInteger(port) && port > 0 && port <= 65535
+const isolated = root && (!app.isPackaged || acceptance) && path.isAbsolute(root) &&
+  validPort && port !== 3190 ? path.resolve(root) : undefined
+// Electron keys its Windows singleton by userData. Neither a shortcut nor an executable copy owns it.
+const profile = isolated ? isolated + '.profile' : normalProfile
+app.commandLine.removeSwitch('user-data-dir')
+app.setPath('userData', profile)
+app.setPath('sessionData', profile)
+app.setAppUserModelId('org.cspl.director')
 const origin = 'http://127.0.0.1:' + port
 const token = randomBytes(32).toString('hex')
 const icon = path.join(__dirname, 'icon.ico')
-const quiet = !!isolated && process.env.CSPL_ACCEPTANCE === '1'
+const quiet = !!isolated && acceptance
 let main: BrowserWindow | undefined
 let editor: BrowserWindow | undefined
 let mini: BrowserWindow | undefined
 let tray: Tray
 let quitting = false
 let stopping = false
+let stopIssued = false
+let serviceReady = false
+let libraryId = ''
+let started = false
+let reopen = false
+let idleClose = false
+let quitWhenReady = false
+let busyTasks = 0
 let service: Electron.UtilityProcess | undefined
 let prefs: ReturnType<typeof preferences>
 const sleeping = new Map<'main' | 'editor', string>()
@@ -34,6 +48,39 @@ const sleepTimers = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
 
 function log(key: string, params: Record<string, string | number | boolean> = {}) {
   logEvent(prefs.logDir, key, params)
+}
+function activateMain() {
+  idleClose = false
+  if (stopIssued) {
+    reopen = true
+    return
+  }
+  if (quitting) return
+  if (serviceReady || main) openWindow(false)
+  else if (started) launch()
+}
+function backgroundNotice() {
+  if (quiet || process.platform !== 'win32' || tray.isDestroyed()) return
+  tray.displayBalloon({
+    title: 'SENN Studio 已留在后台',
+    content: '双击托盘图标返回。收工时从托盘选择「退出导播台」。',
+    noSound: true,
+  })
+}
+function hideWindow(win: BrowserWindow, small: boolean, role: 'main' | 'editor') {
+  win.hide()
+  clearTimeout(sleepTimers.get(win))
+  const timer = setTimeout(async () => {
+    if (win.isDestroyed() || stopping || quitting || win.isVisible() || !serviceReady) return
+    if (win === main && prefs.hasShortcuts()) return
+    let session: string | undefined
+    const canSleep = await request(win, 'sleep', (data) => { session = data })
+    if (!canSleep || win.isDestroyed() || win.isVisible() || sleepTimers.get(win) !== timer ||
+        stopping || quitting || (win === main && prefs.hasShortcuts())) return
+    if (!small && session) sleeping.set(role, session)
+    win.destroy()
+  }, 1400)
+  sleepTimers.set(win, timer)
 }
 function openWindow(small: boolean, editing = false, background = false) {
   const old = small ? mini : editing ? editor : main
@@ -78,26 +125,13 @@ function openWindow(small: boolean, editing = false, background = false) {
   win.on('close', (event) => {
     if (quitting) return
     event.preventDefault()
-    win.hide()
-    clearTimeout(sleepTimers.get(win))
-    const timer = setTimeout(async () => {
-      if (win.isDestroyed() || stopping || quitting || win.isVisible()) return
-      let session: string | undefined
-      const canSleep = await request(win, 'sleep', (data) => { session = data })
-      if (
-        !canSleep ||
-        win.isDestroyed() ||
-        win.isVisible() ||
-        sleepTimers.get(win) !== timer ||
-        stopping ||
-        quitting
-      )
-        return
-      if (win === main && prefs.info().enabled) return
-      if (!small && session) sleeping.set(role, session)
-      win.destroy()
-    }, 1400)
-    sleepTimers.set(win, timer)
+    if (stopping || stopIssued) return
+    hideWindow(win, small, role)
+    if (win === main) idleClose = true
+    // An editor or mini desk can still be opening or minimized. Only its own close releases it.
+    const auxiliaryOpen = [editor, mini].some((w) => w && !w.isDestroyed() && !sleepTimers.has(w))
+    if (idleClose && !auxiliaryOpen && !main?.isVisible())
+      void quit(win, 'idle')
   })
   win.on('closed', () => {
     clearTimeout(sleepTimers.get(win))
@@ -107,7 +141,7 @@ function openWindow(small: boolean, editing = false, background = false) {
     if (win === main) main = undefined
   })
   win.once('ready-to-show', () => {
-    if (!quiet && !background) win.show()
+    if (!quiet && !background && !sleepTimers.has(win)) win.show()
   })
   win.webContents.on('render-process-gone', (_event, details) => {
     log('renderer.gone', { reason: details.reason, mini: small })
@@ -122,11 +156,20 @@ function openWindow(small: boolean, editing = false, background = false) {
         if (reopen || quiet) openWindow(small, editing)
       }, 300)
   })
-  void win.loadURL(origin + '/studio' + (small ? '?mini=1' : editing ? '?editor=1' : ''))
+  const url = origin + '/studio' + (small ? '?mini=1' : editing ? '?editor=1' : '')
+  void win.loadURL(url).catch(() => {
+    if (!win.isDestroyed() && !quitting) {
+      log('renderer.load-failed')
+      win.destroy()
+      if (!editing && !small && !editor && !mini)
+        failStudio('无法打开导播台', '请检查安装文件和本机服务后重新启动。')
+    }
+  })
   return win
 }
 
 async function post(route: string, body: unknown, onConflict?: (code: string) => void) {
+  if (!serviceReady) throw Error('本机服务未连接，请重试连接后再操作。')
   const response = await fetch(origin + '/api/' + route, {
     method: 'POST',
     headers: { 'x-cspl-token': token, 'Content-Type': 'application/json' },
@@ -134,9 +177,12 @@ async function post(route: string, body: unknown, onConflict?: (code: string) =>
     signal: AbortSignal.timeout(4000),
   })
   if (response.status === 409 && onConflict) return onConflict((await response.json()).code)
+  if (response.status === 507) throw Error('退出前写入失败，请检查磁盘空间和资料目录权限')
   if (!response.ok) throw Error('本机服务未能完成请求')
 }
 function trigger(action: string) {
+  if (quitting || ((stopIssued || stopping) && action !== 'emergency')) return
+  if (!serviceReady) return activateMain()
   if (action === 'emergency') {
     void post('action', { action }).catch(() => openWindow(false))
     for (const win of [main, editor, mini]) interruptShortcuts(win)
@@ -158,18 +204,39 @@ function trigger(action: string) {
     if (!ok) void uncertain()
   })
 }
-async function quit(owner?: BrowserWindow, interactive = true) {
-  if (stopping || quitting) return
+async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' = 'confirm') {
+  if (stopping || quitting || stopIssued) return
+  if (!started) {
+    quitWhenReady = true
+    return
+  }
   stopping = true
+  const idle = mode === 'idle'
+  const participants = [main, editor, mini].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
+  let blocked: BrowserWindow | undefined
+  const resume = () => {
+    for (const win of participants) {
+      if (!win.isDestroyed()) win.webContents.send('request', '', 'resume-editing')
+    }
+  }
   try {
+    // A tray-only session after a child crash has no editor or active output left to confirm.
+    if (!service && !participants.length && !busyTasks && !idle) return finishExit()
+    if (idle) {
+      if (serviceReady && prefs.hasShortcuts()) return backgroundNotice()
+      let active = false
+      await post('service/activity', {}, () => { active = true })
+      if (!idleClose) return
+      if (active) return backgroundNotice()
+    }
     let discardBp = false
-    if (interactive) {
-      const pending = await Promise.all(
-        [main, editor].map((win) => win && !win.isDestroyed() && request(win, 'prepare-exit')),
-      )
+    if (mode === 'confirm') {
+      const pending = await Promise.all(participants.map((win) => request(win, 'prepare-exit')))
       discardBp = pending.includes(true)
-      const notice = '将先保存草稿，再隐藏画面、停止声音并关闭本地服务。'
-      const accepted = await request(owner ?? openWindow(false), {
+      const notice = '先保存草稿，再隐藏画面、停止声音和手机遥控，关闭本机服务。'
+      const prompt = owner ?? (main || serviceReady ? openWindow(false) : openWindow(!editor, !!editor))
+      if (!participants.includes(prompt)) participants.push(prompt)
+      const accepted = await request(prompt, {
         title: discardBp ? '放弃未导入的 BP 并退出？' : '退出导播台？',
         message: discardBp
           ? ['场次编辑框中还有未导入的 BP，退出会清空这些输入。取消后可回到赛事管理继续核对。', notice]
@@ -179,29 +246,50 @@ async function quit(owner?: BrowserWindow, interactive = true) {
       })
       if (!accepted) return
     }
-    for (const win of [main, editor]) {
-      if (!win || win.isDestroyed() || (await request(win, discardBp ? 'flush-exit' : 'flush'))) continue
-      log('desktop.exit-blocked', { editor: win === editor, interactive })
-      if (interactive)
-        await request(openWindow(false, win === editor), {
-          title: '暂未退出',
-          message: '当前窗口仍有未保存内容或上传任务。请先处理，再退出导播台。',
-        })
+    if (busyTasks) throw Error('正在处理文件或保存设置，请完成后再退出。')
+    const operation = idle ? 'flush-idle' : discardBp ? 'flush-exit' : 'flush'
+    const flushed = await Promise.all(participants.map((win) => request(win, operation)))
+    if (idle && !idleClose) return
+    blocked = participants.find((_win, i) => !flushed[i])
+    if (blocked) throw Error('这个窗口还有未保存内容、未导入的 BP 或上传任务。输入已保留，请先处理。')
+    if (busyTasks || [main, editor, mini].some((win) => win && !participants.includes(win)))
+      throw Error('有新的窗口或任务，请核对后再退出。')
+    if (idle && prefs.hasShortcuts()) return backgroundNotice()
+    if (!service && mode === 'confirm') {
+      finishExit()
       return
     }
-    await post('remote', { action: 'disable' })
-    await post('action', { action: 'emergency' })
-    await post('service/stop', {})
-    quitting = true
-    log('desktop.exit')
-    setTimeout(() => app.quit(), 300)
+    if (!service || !serviceReady) throw Error('本机服务未就绪，请重新连接后再试。')
+    // The child either rejects this request or exits. A slow disk must not release the edit lock early.
+    stopIssued = true
+    service.postMessage({ type: 'stop-service', idleOnly: idle })
   } catch (error) {
-    log('desktop.exit-error', { interactive })
-    if (interactive)
-      await request(openWindow(false), { title: '暂未退出', message: (error as Error).message })
+    stopIssued = false
+    log('desktop.exit-blocked', { editor: !!blocked && blocked === editor, mode })
+    resume()
+    if (!quitting && mode !== 'silent') {
+      const target = blocked ?? main ?? editor ?? mini
+      await request(openWindow(!!target && target === mini, !!target && target === editor), {
+        title: '暂未退出',
+        message: (error as Error).message,
+      })
+    }
   } finally {
     stopping = false
+    if (!quitting && !stopIssued) {
+      resume()
+      if (reopen) {
+        reopen = false
+        activateMain()
+      }
+    }
   }
+}
+function finishExit() {
+  quitting = true
+  log('desktop.exit')
+  if (reopen && !quiet) app.relaunch()
+  app.quit()
 }
 let credentialQueue = Promise.resolve()
 function serializeCredentials<T>(operation: () => Promise<T>): Promise<T> {
@@ -227,12 +315,15 @@ function failStudio(title: string, message: string) {
 }
 
 function launch() {
+  if (service || quitting) return
   const child = utilityProcess.fork(path.join(app.getAppPath(), 'server', 'index.mjs'), [], {
     env: {
       ...process.env,
       CSPL_INSTALL_ROOT: prefs.root,
       PORT: String(port),
       CSPL_DESKTOP_TOKEN: token,
+      CSPL_SERVICE_EPOCH: started ? String(Date.now()) : '0',
+      CSPL_LIBRARY_ID: libraryId,
       CSPL_TEST_LEGACY: '0',
     },
     stdio: 'pipe',
@@ -241,6 +332,23 @@ function launch() {
   let ready = false
   service = child
   child.on('message', async (message) => {
+    if (service !== child) return
+    if (message?.type === 'stop-rejected' && stopIssued) {
+      stopIssued = false
+      for (const win of [main, editor, mini]) {
+        if (win && !win.isDestroyed()) win.webContents.send('request', '', 'resume-editing')
+      }
+      const restore = reopen
+      reopen = false
+      if (restore) activateMain()
+      if (message.code === 'ACTIVE') {
+        if (!restore) backgroundNotice()
+        return
+      }
+      log('desktop.exit-write-failed')
+      await request(openWindow(false), { title: '暂未退出', message: '退出前写入失败，请检查磁盘空间和资料目录权限。' })
+      return
+    }
     if (message?.type === 'remote-identity') {
       const result = await serializeCredentials(() =>
         remoteIdentity(profile, message.suffix, message.cert),
@@ -248,19 +356,23 @@ function launch() {
       if (service === child) child.postMessage({ type: message.type, id: message.id, result })
       return
     }
-    if (message?.type === 'ready') {
+    if (message?.type === 'ready' && !ready && service === child && !quitting) {
       try {
-        prefs.activate()
+        if (!started) {
+          prefs.activate()
+          libraryId = message.libraryId
+        }
+        await serializeCredentials(() => syncCredentials(child))
       } catch {
-        child.kill()
+        if (service === child) child.postMessage({ type: 'abort-start' })
         return
       }
-      ready = true
-      await serializeCredentials(() => syncCredentials(child))
-      if (service !== child) return
+      if (service !== child || quitting) return
+      started = serviceReady = ready = true
       log('service.ready')
-      openWindow(false)
+      activateMain()
       prefs.bind(trigger)
+      if (quitWhenReady) void quit(main, quiet ? 'silent' : 'confirm')
     }
     if (message?.type === 'audit' && /^[\w.-]{1,40}$/.test(message.event)) {
       // Stop commands can also come from another window while the main window is waking up.
@@ -277,36 +389,73 @@ function launch() {
     if (!app.isPackaged || quiet) console.error(data.toString())
   })
   child.on('exit', (code) => {
-    if (service === child) service = undefined
+    if (service !== child) return
+    service = undefined
+    serviceReady = false
     if (quitting) return
-    if (!ready && prefs.fallback()) {
+    if (stopIssued && code === 0) {
+      finishExit()
+      return
+    }
+    stopIssued = false
+    if (!started && prefs.fallback()) {
       log('migration.reverted')
       launch()
       return
     }
     log('service.exit', { code })
+    if (started) {
+      globalShortcut.unregisterAll()
+      reopen = false
+      for (const win of [main, editor, mini]) {
+        interruptShortcuts(win)
+        if (win && !win.isDestroyed()) win.webContents.send('request', '', 'resume-editing')
+      }
+      const win = main ?? editor ?? mini
+      if (win) openWindow(win === mini, win === editor)
+      else if (!quiet && process.platform === 'win32') tray.displayBalloon({
+        title: 'SENN Studio 服务已断开',
+        content: '请核对 OBS 输出。双击托盘图标重新连接，已保存的草稿会保留。',
+        noSound: true,
+      })
+      return
+    }
     failStudio('本地服务已停止', '请检查资料目录和端口 ' + port + '，确认 OBS 状态后重新启动。')
   })
 }
 
 async function boot() {
-  prefs = preferences(profile, isolated)
+  if (!validPort) throw Error('本机服务端口无效，请使用 1 到 65535 之间的整数。')
+  if ((root || acceptance) && !isolated)
+    throw Error('隔离启动需要独立的绝对资料路径和非默认端口，请检查开发或验收环境。')
+  const protectedRoots = isolated ? protectedLibraries(normalProfile) : []
+  if (isolated) {
+    for (const dir of protectedRoots) {
+      separate(dir, isolated)
+      separate(dir, profile)
+    }
+  }
+  prefs = preferences(profile, isolated, protectedRoots)
   await prefs.prepare()
   fs.mkdirSync(prefs.root, { recursive: true })
   log('desktop.start')
   Menu.setApplicationMenu(null)
   session.defaultSession.setPermissionRequestHandler((_web, _permission, answer) => answer(false))
   session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
-    if (new URL(details.url).origin === origin) details.requestHeaders['x-cspl-token'] = token
+    if (new URL(details.url).origin === origin) {
+      if (!serviceReady) return done({ cancel: true })
+      details.requestHeaders['x-cspl-token'] = token
+    }
     done({ requestHeaders: details.requestHeaders })
   })
   tray = new Tray(icon)
   tray.setToolTip('CSPL 导播台')
-  tray.on('double-click', () => openWindow(false))
+  tray.on('double-click', activateMain)
+  tray.on('balloon-click', activateMain)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开导播台', click: () => openWindow(false) },
-      { label: '迷你台', click: () => openWindow(true) },
+      { label: '打开导播台', click: activateMain },
+      { label: '迷你台', click: () => { if (serviceReady && !stopping && !stopIssued) openWindow(true) } },
       { type: 'separator' },
       { label: '紧急停止 CSPL', click: () => trigger('emergency') },
       { label: '退出导播台', click: () => void quit() },
@@ -325,6 +474,22 @@ async function boot() {
       controlsLoaded(owner.webContents)
       return
     }
+    if (key === 'reconnect') {
+      if (!service && !stopping && started) launch()
+      return
+    }
+    if (key === 'quit') {
+      void quit(owner)
+      return
+    }
+    if (key === 'background' && owner === main && !stopping && !stopIssued) {
+      idleClose = false
+      hideWindow(owner, false, 'main')
+      backgroundNotice()
+      return
+    }
+    if ((stopping || stopIssued) && key !== 'info') throw Error('导播台正在退出')
+    if (!serviceReady && ['mini', 'editor', 'export'].includes(key)) throw Error('请先重新连接本机服务')
     if (key === 'appearance') {
       const appearance = await prefs.command(key, value, ask)
       for (const win of [main, editor, mini]) {
@@ -341,56 +506,55 @@ async function boot() {
       return
     }
     if (key === 'main') {
-      openWindow(false)
+      activateMain()
       return
     }
     if (key === 'pin') {
       mini?.setAlwaysOnTop(!!value)
       return
     }
-    if (key === 'quit') {
-      void quit(owner)
-      return
+    busyTasks++
+    try {
+      if (key === 'export')
+        return await exportPng(
+          origin,
+          prefs.root,
+          typeof value === 'string' && /^draft-[a-z]+$/.test(value) ? value : 'live',
+        )
+      if (!['settings', 'password', 'rotateKey', 'showKey', 'info'].includes(key))
+        return await prefs.command(key, value, ask)
+      return await serializeCredentials(async () => {
+        const result = await prefs.command(key, value, ask)
+        if (key === 'showKey' || key === 'info') return result
+        if (key === 'settings' && serviceReady) {
+          prefs.bind(trigger)
+          if (prefs.hasShortcuts() && !main) openWindow(false, false, true)
+        }
+        await syncCredentials(service)
+        for (const win of [main, editor, mini]) {
+          if (win && win !== owner && !win.isDestroyed()) win.webContents.send('settings-changed')
+        }
+        return prefs.info()
+      })
+    } finally {
+      busyTasks--
     }
-    if (key === 'export')
-      return exportPng(
-        origin,
-        prefs.root,
-        typeof value === 'string' && /^draft-[a-z]+$/.test(value) ? value : 'live',
-      )
-    if (!['settings', 'password', 'rotateKey', 'showKey', 'info'].includes(key))
-      return prefs.command(key, value, ask)
-    return serializeCredentials(async () => {
-      const result = await prefs.command(key, value, ask)
-      if (key === 'showKey' || key === 'info') return result
-      if (key === 'settings') {
-        if (prefs.info().enabled && !main) openWindow(false, false, true)
-        prefs.bind(trigger)
-      }
-      await syncCredentials(service)
-      for (const win of [main, editor, mini]) {
-        if (win && win !== owner && !win.isDestroyed()) win.webContents.send('settings-changed')
-      }
-      return prefs.info()
-    })
   })
   launch()
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('window-all-closed', () => {})
-  app.on('second-instance', () => {
-    if (service && !quitting) openWindow(false)
-  })
+  app.on('second-instance', activateMain)
+  app.on('activate', activateMain)
   app.on('before-quit', (event) => {
-    if (!quitting && service) {
+    if (!quitting) {
       event.preventDefault()
-      void quit(undefined, !quiet)
+      void quit(undefined, quiet ? 'silent' : 'confirm')
     }
   })
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()
-    service?.kill()
     tray?.destroy()
   })
   void app

@@ -15,7 +15,7 @@ export function programFingerprint(draft, media) {
   if (!media || !['bp', 'holding'].includes(template)) return content
   const channels = templateChannels(template, media).map(kind => [media.channels[kind], available(media, kind)])
   const selection = template === 'holding' ? [media.videoGroup, media.holdingSource] : []
-  return JSON.stringify([content, selection, channels])
+  return JSON.stringify([content, selection, channels, media.fadeInMs, media.fadeOutMs])
 }
 
 export function program(live) {

@@ -207,5 +207,5 @@ export function installPairing(app, desk) {
       res.status(409).json({ error: e.code ? '请检查 HTTPS 配置与文件权限' : e.message })
     }
   })
-  return { disable, update }
+  return { disable, update, active: () => !!listener || !!stopAuto || starting }
 }

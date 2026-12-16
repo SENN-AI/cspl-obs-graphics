@@ -85,15 +85,25 @@ async function uploadDuringClose({ app, w, log }, root) {
 }
 
 async function serviceFailure({ app, w, call, log, errors }) {
+  const before = (await call('studio')).studio
   await call('service/stop', {})
-  await w.getByRole('heading', { name: '本地服务已停止' }).waitFor()
+  await w.locator('.offline').waitFor()
   assert.equal(app.windows().length, 1)
+  await w.locator('.offline').getByRole('button', { name: '立即重试' }).click()
+  await w.locator('.offline').waitFor({ state: 'hidden' })
+  assert.equal(w.isClosed(), false)
+  assert.equal(app.windows()[0], w)
+  assert.deepEqual((await call('studio')).studio, before)
   await Promise.all([
-    app.waitForEvent('close', { timeout: 9000 }),
-    w.getByRole('button', { name: '关闭导播台' }).click(),
+    app.waitForEvent('close', { timeout: 25000 }),
+    app.evaluate(({ app }) => {
+      setImmediate(() => {
+        app.quit()
+      })
+    }),
   ])
   assert.deepEqual(errors, [])
-  await log('serviceFailure', { inWindow: true, closed: true })
+  await log('serviceFailure', { inWindow: true, reconnected: true, closed: true })
 }
 
 async function rejectBrokenMigration(port) {

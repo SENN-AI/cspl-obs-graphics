@@ -48,7 +48,11 @@ type Local = typeof defaults & {
   obsKey?: string
   externalKey?: string
 }
-export function preferences(profile: string, isolated: string | undefined) {
+export function protectedLibraries(profile: string) {
+  const { root, pending, moveTo } = readJson<Partial<Local>>(path.join(profile, 'machine.json'), {})
+  return [profile, root, pending, moveTo].filter((dir): dir is string => !!dir)
+}
+export function preferences(profile: string, isolated: string | undefined, protectedRoots: string[]) {
   const file = path.join(profile, 'machine.json')
   let config: Local = { ...defaults, ...readJson(file, {}) }
   const original = config.root || isolated || path.join(profile, 'Library')
@@ -57,6 +61,7 @@ export function preferences(profile: string, isolated: string | undefined) {
   let migratingLegacy = false
   let secretWarning = ''
   function checkRoot(dest: string) {
+    for (const dir of protectedRoots) separate(dir, dest)
     if (app.isPackaged) separate(path.dirname(process.execPath), dest)
   }
   function activate() {
@@ -121,14 +126,17 @@ export function preferences(profile: string, isolated: string | undefined) {
     }
   }
   let conflicts: string[] = []
+  let bound = false
   function bind(trigger: (action: string) => void) {
     globalShortcut.unregisterAll()
+    bound = false
     conflicts = []
     if (!config.enabled) return
     for (const [action, key] of Object.entries({ emergency: config.keys.emergency, ...config.keys })) {
       if (!key) continue
       try {
-        if (!globalShortcut.register(key, () => trigger(action))) conflicts.push(key)
+        if (globalShortcut.register(key, () => trigger(action))) bound = true
+        else conflicts.push(key)
       } catch {
         conflicts.push(key)
       }
@@ -248,6 +256,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     fallback,
     logDir,
     secrets,
+    hasShortcuts: () => bound,
     bind,
     command,
     info,

@@ -369,7 +369,7 @@ export function BrandPanel({ s, c, patch }: Props) {
         ))}
       </div>
       {current && (
-        <details open>
+        <details key={current.id} open>
           <summary>
             本场单独设置 · {current.teamA.name} vs {current.teamB.name}
           </summary>
@@ -416,7 +416,7 @@ export function BrandPanel({ s, c, patch }: Props) {
         </label>
         {holding.sponsors.map((s, i) => (
           <ImageField
-            key={s.id}
+            key={(current?.id ?? '') + ':' + s.id}
             label={'赞助商 ' + (i + 1)}
             c={c}
             value={s.logo}

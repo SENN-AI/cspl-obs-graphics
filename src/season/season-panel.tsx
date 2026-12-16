@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LibraryState } from '../shared/state.js';
 import {
-  activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, ordered, refreshTeam, schedulePage, setMatch, statuses,
+  activeEvent, chooseCurrent, emptyMatch, keyOf, newEvent, ordered, prepareOnlyMatch, refreshTeam, schedulePage, setMatch, statuses,
   updateEvent, type SeasonBook, type SeasonEvent, type SeasonMatch,
 } from './model.js';
 import { bpProblem, missingFields } from './projection.js';
@@ -164,7 +164,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
     setFilter(locate(ordered(value.matches), match));
   }
   async function apply(value: SeasonEvent, matchId: string | undefined, message: string) {
-    if (!await onChange(updateEvent(book, value), true)) return;
+    if (!await onChange(prepareOnlyMatch(updateEvent(book, value)), true)) return;
     focus(value, matchId, view === 'list');
     if (!tabs.length && matchId) {
       const targetDate = value.matches.find(m => m.id === matchId)?.date;
@@ -177,7 +177,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
   function add(temporary: boolean) {
     const match = { ...emptyMatch(crypto.randomUUID(), date, event.defaultMode, event.defaultStage), temporary };
     const value = setMatch(event, match);
-    save(value);
+    onChange(prepareOnlyMatch(updateEvent(book, value)));
     focus(value, match.id);
     close();
   }

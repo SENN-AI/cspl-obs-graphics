@@ -4,7 +4,7 @@
 
 SENN Studio 是一款面向电竞赛事的 Windows 导播台。一次粘贴全天赛程，按场次导入地图 BP，通过一个 OBS 浏览器来源播出画面和声音。比赛开始时点「进入比赛」即可交还游戏画面，无需逐回合填比分。导播台预览始终静音，编辑草稿不会改变正在播出的版本。
 
-**[下载 Windows x64 候选版 v1.0.0-rc.4](https://github.com/SENN-AI/senn-studio/releases/download/v1.0.0-rc.4/CSPL-Director-1.0.0-rc.4-x64.exe)** · [预发布说明](https://github.com/SENN-AI/senn-studio/releases/tag/v1.0.0-rc.4) · [查看正式版 v0.3.0](https://github.com/SENN-AI/senn-studio/releases/tag/v0.3.0)
+**[下载 Windows x64 候选版 v1.0.0-rc.5](https://github.com/SENN-AI/senn-studio/releases/download/v1.0.0-rc.5/CSPL-Director-1.0.0-rc.5-x64.exe)** · [预发布说明](https://github.com/SENN-AI/senn-studio/releases/tag/v1.0.0-rc.5) · [查看正式版 v0.3.0](https://github.com/SENN-AI/senn-studio/releases/tag/v0.3.0)
 
 当前候选版安装后仍显示为「CSPL 导播台」。0.3.0 用户请按原版本的说明启动，升级前完整保留旧库。
 
@@ -35,7 +35,7 @@ SENN Studio 是一款面向电竞赛事的 Windows 导播台。一次粘贴全�
 
 控制窗口由桌面应用打开。桌面接口和 OBS 输出只监听本机回环地址。OBS 联动、全局快捷键和外部控制默认关闭。本机触发接口需单独启用并携带密钥，请勿将控制接口、地址或凭据转发到公网。软件不会启动推流或录制。
 
-本地开发版另有可选的[手机遥控](docs/operator/REMOTE.md)。接入[项目证书服务](provision/README.md)的构建可从「设置 → 手机遥控」自动准备扫码入口，也可使用已有的现场 HTTPS 配置。仅这个入口单独监听一张局域网网卡，退出即关闭。已发布的 RC4 不含此功能。
+RC5 的[手机遥控](docs/operator/REMOTE.md)默认关闭。此安装包未接入[项目证书服务](provision/README.md)，需由管理员按「高级方式」配置现场域名、手机信任的 HTTPS 证书和 `CSPL_REMOTE_DIR`。手机与电脑须在同一受信专网，扫码后还需电脑授权。仅遥控入口监听一张局域网网卡，退出即关闭。
 
 ## 源码与验证
 

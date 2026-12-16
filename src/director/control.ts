@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { activeEvent, importContext, type SeasonBook } from '../season/model'
+import { activeEvent, importContext, prepareOnlyMatch, type SeasonBook } from '../season/model'
 import { actionContext, appendUploads, immediateStop, mixerContext, usesSyncedOutput, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
@@ -30,6 +30,7 @@ export type Monitor = Pick<
 > & {
   outputUrl: string
   connected: number
+  liveMediaMatches: boolean
   media: MediaStatus | null
   signal: number
   receipt: null | {
@@ -59,6 +60,7 @@ class Failure extends Error {
       approved?: string[]
       liveRevision?: number
       conflict?: boolean
+      missingBase?: boolean
       recheck?: boolean
       revision?: number
     },
@@ -99,7 +101,14 @@ export function useDirector(
   pendingBp: () => string,
   initialUndo: UndoEntry[],
   saveSession: (history: UndoEntry[]) => string | false | undefined,
+  preview = 'matchup',
 ) {
+  const previewKey = useRef(preview)
+  useLayoutEffect(() => {
+    if (previewKey.current === preview) return
+    previewKey.current = preview
+    void refresh()
+  }, [preview])
   const serialize = useRef(saveSession)
   useLayoutEffect(() => { serialize.current = saveSession })
   const [state, set] = useState<Snapshot>()
@@ -129,6 +138,8 @@ export function useDirector(
   })
   const [undoCount, setCount] = useState(initialUndo.length)
   const current = useRef<Snapshot | undefined>(undefined)
+  const savedBase = useRef<Snapshot | undefined>(undefined)
+  const activeActions = useRef(0)
   const version = useRef(0)
   const undo = useRef(initialUndo)
   const [conflict, setConflict] = useState<number>()
@@ -143,6 +154,7 @@ export function useDirector(
     displayed.current = (monitor ?? state)?.live.revision
   }, [monitor, state])
   const cancel = useRef(0)
+  const exiting = useRef(false)
   const requestSeq = useRef(0)
   const held = useRef<{ editor: string; remote: string; removed: boolean } | undefined>(undefined)
   const { question, ask, answer } = useQuestion()
@@ -270,6 +282,8 @@ export function useDirector(
     if (!force && (committing.current || dirty.current || version.current > next.revision)) return
     if (force) held.current = undefined
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
+    const firstOpen = !current.current && !force && !next.live.visible && !location.search && !desktop.resume
+    savedBase.current = next
     apply(force ? next : forEditor(next))
     connect(true)
     fail('')
@@ -281,6 +295,10 @@ export function useDirector(
       setCount(0)
     }
     setConflict(undefined)
+    if (firstOpen) {
+      const book = prepareOnlyMatch(next.studio.book)
+      if (book !== next.studio.book) change({ ...next.studio, book })
+    }
   }
   const polling = useRef(false)
   async function refresh(automatic = false) {
@@ -288,7 +306,9 @@ export function useDirector(
     polling.current = true
     const seq = ++requestSeq.current
     try {
-      const info = await api<Monitor>('monitor')
+      const studio = current.current?.studio
+      const target = studio && !activeEvent(studio.book).matches.length ? 'opening' : previewKey.current
+      const info = await api<Monitor>('monitor?scene=' + encodeURIComponent(target))
       if (seq !== requestSeq.current) return
       actionEpoch.current = Math.max(actionEpoch.current, info.epoch)
       update(info)
@@ -304,6 +324,30 @@ export function useDirector(
       }
     }
   }
+  function mergeDraft(base: Studio, edited: Studio, latest: Snapshot, preferEdit = false) {
+    try {
+      return combineStudio(base, edited, latest.studio, preferEdit)
+    } catch (problem) {
+      if (!(problem instanceof Error && 'code' in problem && problem.code === 'CONFLICT')) throw problem
+      throw new Failure(problem.message, { conflict: true, revision: latest.revision })
+    }
+  }
+  async function writeDraft(saved: Snapshot) {
+    const studio = forService(saved.studio)
+    const revision = saved.revision
+    const resolve = resolveAt.current
+    try {
+      return await api<Snapshot>('studio', { revision, studio, resolveAt: resolve }, 'PUT')
+    } catch (error) {
+      const base = savedBase.current
+      if (!(error instanceof Failure && error.info.missingBase && base?.revision === revision)) throw error
+      // A restarted service only knows the last persisted revision. Never rebase from an edited snapshot.
+      const latest = await api<Snapshot>('studio')
+      const merged = mergeDraft(base.studio, studio, latest, resolve === latest.revision)
+      if (merged === latest.studio) return latest
+      return api<Snapshot>('studio', { revision: latest.revision, studio: merged }, 'PUT')
+    }
+  }
   function flush(): Promise<void> {
     window.clearTimeout(scheduled.current)
     if (pending.current) return pending.current
@@ -313,20 +357,20 @@ export function useDirector(
       try {
         while (dirty.current && current.current) {
           const saved = current.current
-          const next = await api<Snapshot>(
-            'studio',
-            { revision: saved.revision, studio: forService(saved.studio), resolveAt: resolveAt.current },
-            'PUT',
-          )
+          const next = await writeDraft(saved)
           resolveAt.current = undefined
           setConflict(undefined)
           const accepted = forEditor(next)
           if (held.current?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
+          // A conflicting edit during PUT must retain its original base for the next retry.
+          const updated = current.current === saved ? accepted :
+            { ...accepted, studio: mergeDraft(saved.studio, current.current.studio, accepted) }
           if (current.current === saved) {
             dirty.current = false
-            apply(accepted)
             mark(false)
-          } else apply({ ...accepted, studio: combineStudio(saved.studio, current.current.studio, accepted.studio) })
+          }
+          savedBase.current = next
+          apply(updated)
           fail('')
         }
       } catch (e) {
@@ -378,12 +422,14 @@ export function useDirector(
         { revision: saved.revision, studio: forService(studio), importEvent: event.id },
         'PUT',
       )
+      const updated = current.current === saved ? next :
+        { ...next, studio: mergeDraft(saved.studio, current.current!.studio, next) }
       undo.current = [...undo.current.slice(-49), { before: saved.studio, after: studio }]
       setCount(undo.current.length)
-      if (current.current !== saved) next.studio = combineStudio(saved.studio, current.current!.studio, next.studio)
+      savedBase.current = next
       held.current = undefined
-      apply(next)
-      return true
+      apply(updated)
+      return activeEvent(next.studio.book)
     } catch (e) {
       if (document.querySelector('dialog[open]')) setImportError((e as Error).message)
       else notify((e as Error).message)
@@ -473,6 +519,8 @@ export function useDirector(
       throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
   }
   async function run(action: string, payload: Record<string, unknown> = {}, shortcut = false): Promise<unknown> {
+    if (exiting.current && action !== 'emergency') return
+    activeActions.current++
     const fast = immediateStop(current.current?.studio, action)
     if (action === 'emergency' || (action === 'hide' && fast)) {
       cancel.current++
@@ -525,7 +573,20 @@ export function useDirector(
       notify((e as Error).message)
       throw e
     } finally {
+      activeActions.current--
       void refresh()
+    }
+  }
+  async function setClock(action: string, seconds?: number) {
+    if (exiting.current) return
+    activeActions.current++
+    try {
+      await api('clock', { action, seconds })
+      await refresh()
+    } catch (error) {
+      notify(String(error))
+    } finally {
+      activeActions.current--
     }
   }
   async function mix({ action, value }: Pick<MediaCommand, 'action' | 'value'>) {
@@ -533,6 +594,8 @@ export function useDirector(
       await run(action)
       return
     }
+    if (exiting.current) return
+    activeActions.current++
     const key = cancel.current
     const epoch = actionEpoch.current
     try {
@@ -542,6 +605,8 @@ export function useDirector(
       await refresh()
     } catch (e) {
       notify((e as Error).message)
+    } finally {
+      activeActions.current--
     }
   }
   async function copyOutput() {
@@ -596,12 +661,17 @@ export function useDirector(
         reviewedBp = pendingBp()
         return !!reviewedBp
       }
-      const closing = key === 'flush' || key === 'flush-exit'
+      if (key === 'resume-editing') {
+        exiting.current = false
+        document.body.inert = false
+        return
+      }
+      const closing = key === 'flush' || key === 'flush-exit' || key === 'flush-idle'
       if ((key === 'sleep' || closing) && committing.current) return false
       if ((key === 'sleep' || closing) && activeUploads) throw Error('请等待素材上传完成')
       if (key === 'sleep') {
         const keepOpen = () =>
-          !current.current || resolvingNow.current || committing.current || activeUploads || pendingBp() ||
+          !current.current || activeActions.current || resolvingNow.current || committing.current || activeUploads || pendingBp() ||
           document.querySelector('[data-unsaved=true]:not([inert] *),[data-keep-awake=true]') ||
           document.querySelector(
             '.shade[open],.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
@@ -617,10 +687,18 @@ export function useDirector(
         void run(key, {}, true).catch(() => desktop.command('main'))
         return
       }
-      if (document.querySelector('[data-unsaved=true]:not([inert] *)')) return false
+      const editing = () => (key === 'flush-idle' && activeActions.current > 0) ||
+        resolvingNow.current || committing.current || activeUploads ||
+        document.querySelector('[data-unsaved=true]:not([inert] *),[data-saving-password=true],.editor input[type=file]:disabled')
+      if (editing()) return false
+      exiting.current = true
+      cancel.current++
       await flush()
+      if (!exiting.current || dirty.current || block.current || editing()) return false
       const pending = pendingBp()
-      return !pending || (key === 'flush-exit' && pending === reviewedBp)
+      if (pending && (key !== 'flush-exit' || pending !== reviewedBp)) return false
+      document.body.inert = true
+      return true
     })
     return () => {
       window.clearInterval(timer)
@@ -638,6 +716,7 @@ export function useDirector(
     state,
     monitor,
     mix,
+    setClock,
     conflict,
     message: notice.message,
     noticeId: notice.id,

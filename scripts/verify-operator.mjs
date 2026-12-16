@@ -22,7 +22,7 @@ async function staleDisplay({ w, action, raw, call, monitor }, editor) {
     await pin.waitFor()
     await w.locator('.air-info').getByText(/赛事开场/).waitFor()
     // The real second window updates the live version between two monitor reads.
-    await w.waitForResponse((r) => r.url().endsWith('/api/monitor'))
+    await w.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/monitor')
     const next = await raw('action', { action: 'ending', payload: { hidden: true } }, 'POST', editor)
     assert.equal(next.status, 200)
     const [response, seen] = await Promise.all([
@@ -339,7 +339,7 @@ async function exerciseShortcuts({ w, app, action, call, raw, monitor, log }, ed
   await button(w, '隐藏动作…').waitFor()
   await press('hide')
   assert.match(await prompt.innerText(), /将执行：静音/)
-  await w.waitForResponse((res) => res.url().endsWith('/api/monitor'))
+  await w.waitForResponse((res) => res.request().method() === 'GET' && new URL(res.url()).pathname === '/api/monitor')
   saved.studio.book.events[0].profile.actions = []
   await call('studio', { revision: saved.revision, studio: saved.studio }, 'PUT', editor)
   const [answer] = await Promise.all([

@@ -1,6 +1,7 @@
 import express from 'express';
 import {readState,mediaPath} from './state-format.mjs'
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -49,7 +50,27 @@ const AUDIO_CUE_STOP_GRACE_MS = 1500;
 const audioCueKinds = ['pause', 'victory'];
 const audioCueMimeTypes = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg'];
 
-for (const dir of [dataDir, assetsDir, videoAssetsDir, exportDir]) fs.mkdirSync(dir, { recursive: true });
+const reopening = !legacy && Number(process.env.CSPL_SERVICE_EPOCH) > 0;
+if (!reopening) fs.mkdirSync(dataDir, { recursive: true });
+const directory = fs.statSync(dataDir, { bigint: true });
+const libraryId = [directory.dev, directory.ino, fs.realpathSync.native(dataDir)].join(':');
+if (reopening && (libraryId !== process.env.CSPL_LIBRARY_ID || !fs.statSync(statePath).isFile())) {
+  throw Error('资料目录已变更，无法重新连接，请检查资料盘。');
+}
+// A relocated library and a lab profile can have different Electron locks and ports.
+if (process.platform === 'win32') {
+  const resolved = fs.realpathSync.native(dataDir).toLowerCase();
+  const key = createHash('sha256').update(resolved).digest('hex');
+  const lock = net.createServer(socket => socket.destroy());
+  await new Promise((resolve, reject) => {
+    lock.once('error', reject);
+    lock.listen({ path: '\\\\.\\pipe\\senn-library-' + key, exclusive: true }, () => {
+      lock.off('error', reject);
+      resolve();
+    });
+  });
+}
+for (const dir of [assetsDir, videoAssetsDir, exportDir]) fs.mkdirSync(dir, { recursive: true });
 
 const FIXED_MAPS = [
   { id: 'province', name: 'Province' },
@@ -449,7 +470,7 @@ function loadState() {
       audioCues: normalizeAudioCueState(saved.audioCues),
     };
   } catch (error) {
-    if (!legacy && error.code !== 'ENOENT') throw error;
+    if (reopening || (!legacy && error.code !== 'ENOENT')) throw error;
     let backupPath = null;
     try {
       backupPath = createCorruptStateBackup(statePath);
@@ -511,6 +532,7 @@ let holdingCountdownTimer = null;
 let audioCueStopTimer = null;
 const app = express();
 const httpServer = http.createServer(app);
+let stopping = false;
 if(!legacy)await new Promise((resolve,reject)=>{
   httpServer.once('error',reject)
   httpServer.listen(port,'127.0.0.1',()=>{httpServer.off('error',reject);resolve()})
@@ -601,6 +623,7 @@ const videoUpload = multer({
 });
 
 app.use(express.json({limit: legacy?'1mb':'32mb'}));
+app.use((_req, res, next) => stopping ? res.status(503).json({ error: '本机服务正在退出' }) : next());
 app.use('/assets', (req,res,next)=>{
   if(!legacy&&!mediaPath(decodeURI(req.path)))return res.status(404).end()
   next()
@@ -811,6 +834,10 @@ if (!legacy) {
       emitHoldingCountdown();
     }
   });
+  app.post('/api/service/activity', (_req, res) => {
+    if (director.needsBackground()) return res.status(409).json({ code: 'ACTIVE' });
+    res.json({ active: false });
+  });
   const permitted=new Set(['/api/assets','/api/videos','/api/service/stop']);
   app.use('/api',(req,res,next)=>permitted.has('/api'+req.path)?next():res.status(404).end());
 }
@@ -833,17 +860,35 @@ app.put('/api/onboarding', (req, res) => {
   saveState(state);
   res.json(state.onboarding);
 });
-app.post('/api/service/stop', (_req, res) => {
-  director?.stop();
-  cancelBpPlayback();
-  cancelAudioCueStopTimer();
-  state = { ...state,
+function stopService(idleOnly) {
+  // Decide on the service thread so a remote action cannot start between the idle check and shutdown.
+  if (stopping) return;
+  if (idleOnly && director?.needsBackground()) return 'ACTIVE';
+  const next = { ...state,
     live: { ...state.live, visible: false, bpPlayback: { ...state.live.bpPlayback, playing: false, audioSuppressed: true } },
     audioCues: { ...state.audioCues, playback: { status: 'idle', requestId: state.audioCues.playback.requestId + 1 } } };
-  saveState(state);
+  try {
+    saveState(next);
+  } catch {
+    return 'STORAGE';
+  }
+  stopping = true;
+  state = next;
+  cancelBpPlayback();
+  cancelAudioCueStopTimer();
+  cancelHoldingCountdownTimer();
+  director?.stop();
   emitLive(); emitAudioCues();
+  setTimeout(() => {
+    void io.close(() => process.exit(0));
+    httpServer.closeAllConnections();
+  }, 150);
+}
+app.post('/api/service/stop', (req, res) => {
+  const code = stopService(req.body?.idleOnly);
+  if (code === 'ACTIVE') return res.status(409).json({ code });
+  if (code) return res.status(507).json({ error: '退出前写入失败，请检查磁盘空间和资料目录权限' });
   res.json({ stopped: true, message: '停止命令已接收。已隐藏画面并停止声音；运行中的倒计时按原结束时间继续计算。' });
-  setTimeout(() => { io.close(); httpServer.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }, 150);
 });
 app.put('/api/state/draft', (req, res) => {
   if (!Array.isArray(req.body?.todayMatches) || req.body.todayMatches.length !== 4 || !req.body?.match?.teamA || !req.body?.match?.teamB) return res.status(422).json({ errors: ['草稿结构无效，必须保留四个赛程位置和本场双方。'] });
@@ -1294,7 +1339,16 @@ scheduleHoldingCountdownCompletion();
 const exportRuntime = legacy ? await getExportRuntimeStatus() : {ready:true};
 if (!exportRuntime.ready) console.warn(exportRuntime.message);
 
-if(!legacy)process.parentPort?.postMessage({type:'ready'})
+if(!legacy){
+  process.parentPort?.on('message', ({ data }) => {
+    if (data.type === 'abort-start') process.exit(1);
+    if (data.type === 'stop-service') {
+      const code = stopService(data.idleOnly);
+      if (code) process.parentPort.postMessage({ type: 'stop-rejected', code });
+    }
+  });
+  process.parentPort?.postMessage({type:'ready', libraryId})
+}
 else httpServer.listen(port, '127.0.0.1', () => {
   console.log(`CSPL graphics server: http://127.0.0.1:${port}/control`);
   console.log(`OBS Browser Source: http://127.0.0.1:${port}/render/live`);

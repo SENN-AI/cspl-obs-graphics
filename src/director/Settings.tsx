@@ -296,7 +296,13 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
             </>
           )}
         </details>
-        <button onClick={() => desktop.command('quit')}>退出导播台</button>
+        <p>空闲时关闭最后一个窗口会保存并退出。播出、计时、OBS 接入、遥控或全局快捷键启用时会留在托盘。</p>
+        <div className="inline">
+          {!new URLSearchParams(location.search).has('editor') && (
+            <button onClick={() => desktop.command('background')}>留在后台</button>
+          )}
+          <button onClick={() => desktop.command('quit')}>退出导播台</button>
+        </div>
       </div>
     </div>
   )

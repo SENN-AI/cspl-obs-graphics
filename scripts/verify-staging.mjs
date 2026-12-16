@@ -46,7 +46,7 @@ export async function verifySyncedOutput(port, exe) {
     }
     next.studio.book.events[0].currentId = event.matches[0].id
     await save(next)
-    await click('显示已同步画面')
+    await w.getByRole('button', { name: /^显示(已同步)?地图 BP$/ }).click()
     await until(async () => (await monitor()).live.visible, '仅显示已同步的 BP')
     assert.equal((await monitor()).live.revision, synced.revision)
     assert.equal((await monitor()).live.template, 'bp')

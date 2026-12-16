@@ -38,14 +38,14 @@ export function installDirector(ctx) {
   const store = createStore(ctx)
   let password = '',
     externalKey = '',
-    epoch = 0,
+    epoch = Number(process.env.CSPL_SERVICE_EPOCH || 0),
     storageError = ''
   let playback = emptyPlayback()
   const output = outputs(io, get, () => playback)
   const { changed, command } = output
   const outputUrl = 'http://127.0.0.1:' + port + '/render/live'
   process.parentPort?.on('message', ({ data }) => {
-    if (data.type === 'remote-identity') return
+    if (data.type) return
     password = data.password
     externalKey = data.key
   })
@@ -162,7 +162,7 @@ export function installDirector(ctx) {
     if (warnings.length && !payload.approved?.includes(proof)) throw Error('内容已变化，请重新核对素材和场次')
     const old = get().live
     const media = profile(studio).media
-    const { same, live: planned } = publication(old, draft, payload.hidden, approvedStudio && media)
+    const { same, live: planned } = publication(old, draft, payload.hidden, media)
     if (planned === old) return
     const live = {
       ...structuredClone(planned),
@@ -327,6 +327,7 @@ export function installDirector(ctx) {
         .json({
           error: disk ? '资料保存失败，请检查磁盘空间和写入权限' : error.message,
           conflict,
+          missingBase: error.missingBase === true,
           recheck: error.code === 'RECHECK',
           revision: get().studioRevision,
         })
@@ -342,6 +343,7 @@ export function installDirector(ctx) {
       clock: s.holdingCountdown,
       revision: s.studioRevision,
       live: s.live,
+      liveMediaMatches: programFingerprint(s.live, s.liveMedia) === programFingerprint(s.live, profile(s.studio).media),
       previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
       previousLabel: canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
       obs: broadcast.status(),
@@ -481,6 +483,13 @@ export function installDirector(ctx) {
   return {
     changed,
     storageFailure,
+    needsBackground() {
+      const state = get()
+      const obs = broadcast.status()
+      return !!(state.live.visible || state.live.bpPlayback.playing ||
+        state.holdingCountdown.status === 'running' || obs.busy || obs.connected ||
+        output.status().connected || phones.active() || externalKey)
+    },
     stop: () => {
       phones.disable()
       broadcast.close()
