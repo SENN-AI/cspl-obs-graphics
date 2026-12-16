@@ -2,7 +2,7 @@ import { _electron as electron, chromium } from 'playwright'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdir, mkdtemp, writeFile, appendFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { cleanupOnFailure, withCleanup } from './desktop-lifecycle.mjs'
@@ -40,11 +40,10 @@ function tone(hz) {
     out.writeInt16LE(Math.round(4500 * Math.sin((2 * Math.PI * hz * i) / 48000)), 44 + 2 * i)
   return out
 }
-export async function fixture() {
-  const folder = path.resolve(process.env.CSPL_E2E_ROOT || 'work/v1')
+export async function fixture(folder = process.env.CSPL_E2E_ROOT || 'work/v1') {
   await mkdir(folder, { recursive: true })
-  const root = await mkdtemp(path.join(folder, 'acceptance-'))
-  return root
+  // copyLibrary resolves aliases such as /var -> /private/var before returning its destination.
+  return mkdtemp(path.join(await realpath(folder), 'acceptance-'))
 }
 export async function seed(root) {
   const state = createReadyState()
@@ -181,6 +180,14 @@ export async function launch(root, port, exe) {
     w.setDefaultTimeout(8000)
     await w.locator('.live-grid, .first-show').waitFor()
     await log('startup', { ms: Math.round(performance.now() - started), package: !!exe, port })
+    const profile = await app.evaluate(({ app }) => [app.getPath('userData'), app.getPath('sessionData')])
+    assert.deepEqual(profile, [root + '.profile', root + '.profile'])
+    if (process.platform === 'darwin') {
+      const roles = await app.evaluate(({ Menu }) =>
+        Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items.map((child) => child.role) ?? []),
+      )
+      for (const role of ['quit', 'copy', 'paste', 'undo']) assert(roles.includes(role), '缺少系统菜单操作 ' + role)
+    }
     assert.equal((await monitor()).live.visible, false)
     const active = (await w.evaluate(() => window.director.command('info'))).root
     assert(active === root || active.startsWith(root + '.profile' + path.sep), '工作库必须位于隔离环境')

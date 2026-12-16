@@ -1,9 +1,30 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { npmCommand, requireWindowsPack } from '../scripts/dev-platform.mjs'
+import { fixture, seed } from '../scripts/desktop-harness.mjs'
+import { copyLibrary } from '../desktop/storage'
+
+it('临时目录有别名时，迁移前后使用同一物理路径校验隔离范围', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'senn-alias-'))
+  try {
+    const target = join(parent, 'physical')
+    const alias = join(parent, 'alias')
+    mkdirSync(target)
+    symlinkSync(target, alias, 'junction')
+    const root = await fixture(alias)
+    expect(root).toBe(realpathSync(root))
+    await seed(root)
+    const profile = root + '.profile'
+    mkdirSync(profile)
+    const dest = join(profile, 'Migrated')
+    expect((await copyLibrary(root, dest)).dest).toBe(dest)
+  } finally {
+    rmSync(parent, { recursive: true, force: true })
+  }
+})
 
 it('Mac 直接调用 npm，安装程序只允许 Windows x64 构建', () => {
   expect(npmCommand('darwin')).toEqual(['npm'])
