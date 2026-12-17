@@ -101,8 +101,8 @@ export function previewBp(text: string, event: SeasonEvent, library: LibraryStat
 export function cardLabels(match: SeasonMatch, bp: BpConfig, reversed: boolean) {
   const pair = reversed ? { teamA: match.teamB, teamB: match.teamA } : match;
   return deriveBpCards(bp).map(({ map, actor, kind, sideChooser, side }) => {
-    const verb = kind === 'ban' ? '禁用' : '选择';
-    const action = actor ? pair[actor].name + ' ' + verb : '剩余';
+    const verb = kind === 'ban' ? 'Ban' : 'Pick';
+    const action = actor ? pair[actor].name + ' ' + verb : '决胜图';
     const choice = sideChooser ? ' · ' + pair[sideChooser].name + ' 选 ' + side : '';
     return action + ' ' + map.name + choice;
   });

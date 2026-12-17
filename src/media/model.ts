@@ -4,7 +4,7 @@ export const channels = ['pause', 'victory', 'bp', 'holding', 'effect', 'video']
 export type Channel = typeof channels[number];
 export type AudioChannel = Exclude<Channel, 'video'>;
 export const names: Record<Channel, string> = {
-  pause: '暂停', victory: '胜利', bp: 'BP', holding: '挂机音乐', effect: '音效', video: '中场视频',
+  pause: '暂停', victory: '胜局', bp: 'BP', holding: '中场音乐', effect: '音效', video: '中场视频',
 };
 export const modes = {
   sequence: '顺序播放', random: '随机连播', loop: '列表循环',
@@ -56,6 +56,11 @@ export type MediaPanelProps = {
   append?: (kind: Channel, items: Track[]) => void;
   send: (command: MediaCommand) => void;
   status: MediaStatus | null;
+  uploads?: {
+    scope: string;
+    status: Record<string, string>;
+    report: (id: string, message: string) => void;
+  };
   upload: (file: File) => Promise<string>;
   notify: (msg: string) => void;
 };

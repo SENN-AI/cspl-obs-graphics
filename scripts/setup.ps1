@@ -14,7 +14,7 @@ function Invoke-Npm {
 }
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  throw '未检测到 Node.js。请先安装 Node.js 20.19+ 或 22.12+。'
+  throw '未检测到 Node.js。请先安装 Node.js 24。'
 }
 
 if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
@@ -24,18 +24,19 @@ if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
 $nodeVersionText = (& node -p "process.versions.node").Trim()
 $nodeVersion = [System.Version]$nodeVersionText
 $nodeSupported = (
-  ($nodeVersion.Major -eq 20 -and $nodeVersion.Minor -ge 19) -or
   ($nodeVersion.Major -eq 22 -and $nodeVersion.Minor -ge 12) -or
   ($nodeVersion.Major -gt 22)
 )
 
 if (-not $nodeSupported) {
-  throw "当前 Node.js 为 $nodeVersionText。本项目需要 Node.js 20.19+ 或 22.12+。"
+  throw "当前 Node.js 为 $nodeVersionText。本项目需要 Node.js 22.12+，建议使用 24。"
 }
 
 Write-Host "[CSPL] Node.js $nodeVersionText 已就绪。" -ForegroundColor Green
 
 Write-Host '[CSPL] 正在安装开发依赖并构建桌面导播台……' -ForegroundColor Cyan
-Invoke-Npm -Arguments @('ci', '--include=dev')
+Invoke-Npm -Arguments @('ci', '--include=dev', '--include=optional')
+& node node_modules/electron/install.js
+if ($LASTEXITCODE -ne 0) { throw 'Electron 安装失败。' }
 Invoke-Npm -Arguments @('run', 'setup')
 Write-Host '[CSPL] 安装完成。' -ForegroundColor Green

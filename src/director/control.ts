@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
-import { appendUploads, type Snapshot, type Studio } from './model'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { activeEvent, importContext, prepareOnlyMatch, type SeasonBook } from '../season/model'
+import { actionContext, appendUploads, immediateStop, mixerContext, usesSyncedOutput, type Snapshot, type Studio } from './model'
 import type { MediaStatus, MediaCommand, Channel, Track } from '../media/model'
 import type { BroadcastStatus } from '../broadcast/model'
 import { prepareImageForUpload } from '../shared/image-upload'
-import { combine } from '../shared/reconcile.mjs'
-import type { Appearance, DesktopBridge, Question } from '../shared/desktop'
+import { combineStudio } from '../shared/reconcile.mjs'
+import type { Appearance, DesktopBridge, LocalSettings, Question } from '../shared/desktop'
 import { useQuestion } from './Dialogs'
 
 declare global {
@@ -13,23 +14,23 @@ declare global {
     imageReady?: Promise<void>
   }
 }
-export type Machine = {
+export type Machine = LocalSettings & {
   appearance: Appearance
   warning?: string
   version: string
   root: string
   nextRoot?: string
-  enabled: boolean
-  keys: Record<string, string>
   conflicts: string[]
-  startAtLogin: boolean
-  external: boolean
   passwordSet: boolean
   freeGB: number
 }
-export type Monitor = Pick<Snapshot, 'epoch' | 'clock' | 'live' | 'previous' | 'revision'> & {
+export type Monitor = Pick<
+  Snapshot,
+  'epoch' | 'clock' | 'live' | 'previous' | 'previousLabel' | 'revision'
+> & {
   outputUrl: string
   connected: number
+  liveMediaMatches: boolean
   media: MediaStatus | null
   signal: number
   receipt: null | {
@@ -43,24 +44,38 @@ export type Monitor = Pick<Snapshot, 'epoch' | 'clock' | 'live' | 'previous' | '
   obs: BroadcastStatus
   errors: string[]
   warnings: string[]
+  restoreError?: string
   storageError: string
+}
+function withEvent(studio: Studio, activeId: string) {
+  return { ...studio, book: { ...studio.book, activeId } }
 }
 export const desktop = window.director
 class Failure extends Error {
   constructor(
     message: string,
-    readonly info: { warnings?: string[]; approved?: string[]; conflict?: boolean; revision?: number },
+    readonly info: {
+      warnings?: string[]
+      confirmation?: { title: string; action: string }
+      approved?: string[]
+      liveRevision?: number
+      conflict?: boolean
+      missingBase?: boolean
+      recheck?: boolean
+      revision?: number
+    },
   ) {
     super(message)
   }
 }
-export async function api<T>(path: string, data?: unknown, method = data ? 'POST' : 'GET'): Promise<T> {
+export async function api<T>(path: string, data?: unknown, method = data ? 'POST' : 'GET', cancel?: AbortSignal): Promise<T> {
   const form = data instanceof FormData
+  const timeout = path === 'action' ? undefined : AbortSignal.timeout(form ? 180000 : 15000)
   const response = await fetch('/api/' + path, {
     method,
     headers: form || !data ? {} : { 'Content-Type': 'application/json' },
     body: form ? data : JSON.stringify(data),
-    signal: path === 'action' ? undefined : AbortSignal.timeout(form ? 180000 : 15000),
+    signal: timeout && cancel ? AbortSignal.any([timeout, cancel]) : timeout ?? cancel,
   })
   const result = await response.json()
   if (!response.ok) throw new Failure(result.error || '操作失败', result)
@@ -80,17 +95,53 @@ export async function upload(file: File) {
   }
 }
 
-export function useDirector() {
+export type UndoEntry = { before: Studio; after: Studio }
+
+export function useDirector(
+  pendingBp: () => string,
+  initialUndo: UndoEntry[],
+  saveSession: (history: UndoEntry[]) => string | false | undefined,
+  preview = 'matchup',
+) {
+  const previewKey = useRef(preview)
+  useLayoutEffect(() => {
+    if (previewKey.current === preview) return
+    previewKey.current = preview
+    void refresh()
+  }, [preview])
+  const serialize = useRef(saveSession)
+  useLayoutEffect(() => { serialize.current = saveSession })
   const [state, set] = useState<Snapshot>()
   const [monitor, update] = useState<Monitor>()
-  const [message, notify] = useState('')
+  const [notice, setNotice] = useState({ message: '', id: 0 })
+  function notify(message: string) {
+    setNotice((previous) => ({ message, id: previous.id + 1 }))
+  }
+  const [resolving, setResolving] = useState(false)
+  const resolvingNow = useRef(false)
+  const [loading, setLoading] = useState(true)
   const [error, fail] = useState('')
   const [online, connect] = useState(false)
   const [saving, mark] = useState(false)
-  const [undoCount, setCount] = useState(0)
+  const [importError, setImportError] = useState('')
+  const [importing, setImporting] = useState(false)
+  const committing = useRef(false)
+  const returnToInput = useRef(false)
+  useLayoutEffect(() => {
+    if (importing || !returnToInput.current) return
+    returnToInput.current = false
+    const active = document.activeElement
+    if (active !== document.body && !active?.matches(':disabled, [inert] *')) return
+    document
+      .querySelector<HTMLElement>('dialog[open] textarea, .ss-panel textarea[aria-label="本场 BP 文本"], .ss-split textarea')
+      ?.focus({ preventScroll: true })
+  })
+  const [undoCount, setCount] = useState(initialUndo.length)
   const current = useRef<Snapshot | undefined>(undefined)
+  const savedBase = useRef<Snapshot | undefined>(undefined)
+  const activeActions = useRef(0)
   const version = useRef(0)
-  const undo = useRef<{ before: Studio; after: Studio }[]>([])
+  const undo = useRef(initialUndo)
   const [conflict, setConflict] = useState<number>()
   const resolveAt = useRef<number | undefined>(undefined)
   const dirty = useRef(false)
@@ -98,13 +149,81 @@ export function useDirector() {
   const scheduled = useRef<number>(0)
   const pending = useRef<Promise<void> | null>(null)
   const actionEpoch = useRef(0)
+  const displayed = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    displayed.current = (monitor ?? state)?.live.revision
+  }, [monitor, state])
   const cancel = useRef(0)
+  const exiting = useRef(false)
   const requestSeq = useRef(0)
+  const held = useRef<{ editor: string; remote: string; removed: boolean } | undefined>(undefined)
   const { question, ask, answer } = useQuestion()
+  async function leaveEditor() {
+    if (committing.current) return false
+    if (document.querySelector('[data-saving-password=true]')) {
+      notify('OBS 密码保存中，请稍候')
+      return false
+    }
+    const fields = document.querySelectorAll<HTMLElement>(
+      '[data-unsaved=true]:not([inert] *),.editor input[type=file]:disabled',
+    )
+    const field = fields[0]
+    if (!field) return true
+    if (fields.length > 1) {
+      const names: Record<string, string> = {
+        action: '动作编排', settings: '快捷键与本机设置', event: '赛事设置',
+        schedule: '待合并赛程', bp: '未导 BP', password: '未存 OBS 密码',
+      }
+      const inputs = Array.from(fields, (el) => names[el.dataset.entry ?? ''] ?? '素材修改')
+      return confirmEdit({
+        title: '放弃未完成修改？',
+        message: [...new Set(inputs), '离开会丢弃以上修改，取消可继续编辑。'],
+        action: '放弃修改',
+        danger: true,
+      })
+    }
+    const kind = field.dataset.entry
+    if (kind === 'password')
+      return confirmEdit({
+        title: '放弃未存 OBS 密码？',
+        message: '离开会清空本次输入，已存密码不变。',
+        action: '放弃输入',
+        danger: true,
+      })
+    if (kind === 'schedule' || kind === 'bp') {
+      const what = kind === 'schedule' ? '赛程未合并' : 'BP 未导入'
+      return confirmEdit({
+        title: what + '，放弃输入？',
+        message: '放弃会清空输入与核对项，草稿与在播画面不变。',
+        action: '放弃输入',
+        danger: true,
+      })
+    }
+    if (kind === 'action')
+      return confirmEdit({
+        title: '放弃未应用动作？',
+        message: '当前动作尚未应用，已配动作保持不变。',
+        action: '放弃修改',
+        danger: true,
+      })
+    if (kind === 'event')
+      return confirmEdit({
+        title: '放弃赛事设置？',
+        message: '设置尚未应用，取消可继续编辑。',
+        action: '放弃修改',
+        danger: true,
+      })
+    return confirmEdit({
+      title: '放弃未保存修改？',
+      message: '继续会丢失表单修改，取消可先保存。',
+      action: '放弃修改',
+      danger: true,
+    })
+  }
   async function confirmEdit(prompt: Question) {
     if (!(await ask(prompt))) return false
     if (JSON.stringify(state?.studio) === JSON.stringify(current.current?.studio)) return true
-    notify('草稿已变更，请核对后重新操作')
+    notify('草稿已变，请核对后重试')
     return false
   }
   function apply(next: Snapshot) {
@@ -112,11 +231,60 @@ export function useDirector() {
     current.current = next
     set(next)
   }
-  async function reload(force = false) {
-    const next = await api<Snapshot>('studio')
-    if (!force && (dirty.current || version.current > next.revision)) return
+  // Keep the editor on its event without changing the service's selection or its revision baseline.
+  function forEditor(next: Snapshot) {
+    const previous = current.current
+    const editor = previous?.studio.book.activeId
+    const remote = next.studio.book.activeId
+    if (!previous || !editor || editor === remote || !document.querySelector('[data-unsaved=true]')) {
+      held.current = undefined
+      return next
+    }
+    const removed = !next.studio.book.events.some((event) => event.id === editor)
+    if (held.current?.remote !== remote || held.current.removed !== removed)
+      notify(removed
+        ? '原赛事已移除。输入仍在本窗口，请先复制内容再返回。'
+        : '另一个窗口切换了赛事。已保留当前输入，请先完成或放弃编辑。')
+    held.current = { editor, remote, removed }
+    if (removed) return previous
+    return { ...next, studio: withEvent(next.studio, editor), draft: previous.draft, versions: [] }
+  }
+  function forService(studio: Studio) {
+    const selection = held.current
+    if (selection?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
+    return selection && studio.book.activeId === selection.editor ? withEvent(studio, selection.remote) : studio
+  }
+  async function readAfterConfirmation() {
+    const before = current.current
+    // Form edits, including bulk paste and undo, may never reach the saved studio model.
+    const read = new AbortController()
+    const changed = '已取消载入最新草稿，可以继续在本窗口编辑。'
+    const cancelRead = (event: Event) => {
+      if (event instanceof KeyboardEvent && (!(event.ctrlKey || event.metaKey) || !/^[zy]$/i.test(event.key))) return
+      if (event.target instanceof Element && event.target.closest('.canvas, .dialog')) read.abort(Error(changed))
+    }
+    for (const type of ['beforeinput', 'input', 'change', 'click', 'keydown'])
+      document.addEventListener(type, cancelRead, { capture: true, signal: read.signal })
+    try {
+      const next = await api<Snapshot>('studio', undefined, 'GET', read.signal)
+      if (read.signal.aborted || current.current !== before) throw Error(changed)
+      return next
+    } catch (error) {
+      read.signal.throwIfAborted()
+      throw error
+    } finally {
+      read.abort()
+    }
+  }
+  async function reload(force = false, seq = requestSeq.current) {
+    const next = force ? await readAfterConfirmation() : await api<Snapshot>('studio')
+    if (!force && seq !== requestSeq.current) return
+    if (!force && (committing.current || dirty.current || version.current > next.revision)) return
+    if (force) held.current = undefined
     actionEpoch.current = Math.max(next.epoch, actionEpoch.current)
-    apply(next)
+    const firstOpen = !current.current && !force && !next.live.visible && !location.search && !desktop.resume
+    savedBase.current = next
+    apply(force ? next : forEditor(next))
     connect(true)
     fail('')
     block.current = false
@@ -127,53 +295,100 @@ export function useDirector() {
       setCount(0)
     }
     setConflict(undefined)
+    if (firstOpen) {
+      const book = prepareOnlyMatch(next.studio.book)
+      if (book !== next.studio.book) change({ ...next.studio, book })
+    }
   }
-  async function refresh() {
+  const polling = useRef(false)
+  async function refresh(automatic = false) {
+    if (automatic && polling.current) return
+    polling.current = true
     const seq = ++requestSeq.current
     try {
-      const info = await api<Monitor>('monitor')
+      const studio = current.current?.studio
+      const target = studio && !activeEvent(studio.book).matches.length ? 'opening' : previewKey.current
+      const info = await api<Monitor>('monitor?scene=' + encodeURIComponent(target))
       if (seq !== requestSeq.current) return
-      actionEpoch.current = info.epoch
+      actionEpoch.current = Math.max(actionEpoch.current, info.epoch)
       update(info)
-      connect(true)
-      if (!current.current || (!dirty.current && version.current < info.revision)) await reload()
+      const released = held.current && !document.querySelector('[data-unsaved=true]')
+      if (!current.current || (!dirty.current && (version.current < info.revision || released))) await reload(false, seq)
+      if (seq === requestSeq.current) connect(true)
     } catch {
       if (seq === requestSeq.current) connect(false)
+    } finally {
+      if (seq === requestSeq.current) {
+        setLoading(false)
+        polling.current = false
+      }
+    }
+  }
+  function mergeDraft(base: Studio, edited: Studio, latest: Snapshot, preferEdit = false) {
+    try {
+      return combineStudio(base, edited, latest.studio, preferEdit)
+    } catch (problem) {
+      if (!(problem instanceof Error && 'code' in problem && problem.code === 'CONFLICT')) throw problem
+      throw new Failure(problem.message, { conflict: true, revision: latest.revision })
+    }
+  }
+  async function writeDraft(saved: Snapshot) {
+    const studio = forService(saved.studio)
+    const revision = saved.revision
+    const resolve = resolveAt.current
+    try {
+      return await api<Snapshot>('studio', { revision, studio, resolveAt: resolve }, 'PUT')
+    } catch (error) {
+      const base = savedBase.current
+      if (!(error instanceof Failure && error.info.missingBase && base?.revision === revision)) throw error
+      // A restarted service only knows the last persisted revision. Never rebase from an edited snapshot.
+      const latest = await api<Snapshot>('studio')
+      const merged = mergeDraft(base.studio, studio, latest, resolve === latest.revision)
+      if (merged === latest.studio) return latest
+      return api<Snapshot>('studio', { revision: latest.revision, studio: merged }, 'PUT')
     }
   }
   function flush(): Promise<void> {
     window.clearTimeout(scheduled.current)
     if (pending.current) return pending.current
-    if (block.current) return Promise.reject(Error('请先解决保存冲突'))
+    if (block.current) return Promise.reject(Error('草稿未保存，请先处理保存提示'))
     if (!dirty.current) return Promise.resolve()
     pending.current = (async () => {
       try {
         while (dirty.current && current.current) {
           const saved = current.current
-          const next = await api<Snapshot>(
-            'studio',
-            { revision: saved.revision, studio: saved.studio, resolveAt: resolveAt.current },
-            'PUT',
-          )
+          const next = await writeDraft(saved)
           resolveAt.current = undefined
           setConflict(undefined)
+          const accepted = forEditor(next)
+          if (held.current?.removed) throw Error('原赛事已移除，无法保存。请先复制输入再载入最新草稿。')
+          // A conflicting edit during PUT must retain its original base for the next retry.
+          const updated = current.current === saved ? accepted :
+            { ...accepted, studio: mergeDraft(saved.studio, current.current.studio, accepted) }
           if (current.current === saved) {
             dirty.current = false
-            apply(next)
             mark(false)
-          } else apply({ ...next, studio: combine(saved.studio, current.current.studio, next.studio) })
+          }
+          savedBase.current = next
+          apply(updated)
           fail('')
         }
       } catch (e) {
         resolveAt.current = undefined
         setConflict(e instanceof Failure && e.info.conflict ? e.info.revision : undefined)
         block.current = true
-        fail((e as Error).message)
+        fail(
+          e instanceof Failure && e.info.conflict
+            ? '另一个窗口也改了同一处。请核对后选择要保留的内容。'
+            : e instanceof TypeError
+              ? '无法连接本机服务，修改已留在本窗口。'
+              : (e as Error).message,
+        )
         throw e
-      } finally {
-        pending.current = null
       }
-    })()
+    })().finally(() => {
+      pending.current = null
+    })
     return pending.current
   }
   function change(studio: Studio, record = true) {
@@ -188,81 +403,190 @@ export function useDirector() {
     window.clearTimeout(scheduled.current)
     scheduled.current = window.setTimeout(() => void flush().catch(() => {}), 350)
   }
+  async function submitImport(book: SeasonBook) {
+    if (!state || committing.current) return false
+    committing.current = true
+    setImporting(true)
+    setImportError('')
+    const origin = state.studio
+    const event = activeEvent(origin.book)
+    try {
+      await flush()
+      const saved = current.current!
+      const latest = activeEvent(saved.studio.book)
+      if (importContext(event, origin.library) !== importContext(latest, saved.studio.library))
+        throw Error('比赛资料已变更，输入已保留。请重新核对。')
+      const studio = combineStudio(origin, { ...origin, book }, saved.studio)
+      const next = await api<Snapshot>(
+        'studio',
+        { revision: saved.revision, studio: forService(studio), importEvent: event.id },
+        'PUT',
+      )
+      const updated = current.current === saved ? next :
+        { ...next, studio: mergeDraft(saved.studio, current.current!.studio, next) }
+      undo.current = [...undo.current.slice(-49), { before: saved.studio, after: studio }]
+      setCount(undo.current.length)
+      savedBase.current = next
+      held.current = undefined
+      apply(updated)
+      return activeEvent(next.studio.book)
+    } catch (e) {
+      if (document.querySelector('dialog[open]')) setImportError((e as Error).message)
+      else notify((e as Error).message)
+      returnToInput.current = true
+      return false
+    } finally {
+      committing.current = false
+      setImporting(false)
+      void refresh()
+    }
+  }
   function append(kind: Channel, items: Track[]) {
     const latest = current.current?.studio
     if (!state || !latest) return
     const next = appendUploads(state.studio, latest, kind, items)
     change(next)
-    if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在素材库')
+    // A completed batch can outlive its panel and even the visible window.
+    void flush().catch(() => {})
+    if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在「素材」')
   }
   const reverse = () => {
     const prev = undo.current.at(-1)
     if (!prev || !current.current) return
     try {
-      const reverted = combine(prev.after, prev.before, current.current.studio)
+      const reverted = combineStudio(prev.after, prev.before, current.current.studio)
       change(reverted, false)
+      notify('已撤销，在播画面不变')
       undo.current.pop()
       setCount(undo.current.length)
-    } catch {
-      notify('其他窗口已修改同一内容，已保留最新草稿')
+    } catch (error) {
+      notify(error instanceof Error && 'code' in error && error.code === 'EXPIRED'
+        ? '对阵、图池或 BP 已变，无法撤销，请重核 BP。'
+        : '其他窗口已改同一项，已保留最新草稿')
     }
   }
   async function resolve(keep: boolean) {
+    if (resolvingNow.current) return
+    resolvingNow.current = true
+    setResolving(true)
+    try {
+      return await resolveDraft(keep)
+    } finally {
+      resolvingNow.current = false
+      setResolving(false)
+    }
+  }
+  async function resolveDraft(keep: boolean) {
     if (!keep) {
+      if (!(await leaveEditor())) return
       if (
         !(await confirmEdit({
           title: '载入最新草稿？',
-          message: '本窗口尚未保存的修改将被放弃。正在播出的画面保持不变。',
-          action: '放弃修改并载入',
+          message: '本窗未保存修改将被放弃，在播画面不变。',
+          action: '放弃并载入',
           danger: true,
         }))
       )
         return
       await reload(true)
-      return
+      notify('已载入最新草稿，在播不变')
+      return true
     }
     if (
       conflict &&
       !(await confirmEdit({
-        title: '保留本窗口的修改？',
-        message: '仅用本窗口的值覆盖冲突字段，其他字段会合并最新内容。',
+        title: '保留本窗修改？',
+        message: '仅用本窗值覆盖冲突字段，其余合并最新内容。',
         action: '保留并合并',
       }))
     )
       return
     resolveAt.current = conflict
     block.current = false
-    fail('')
     await flush()
+    notify('已保存')
   }
-  async function run(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
-    const fast = ['emergency', 'hide', 'stop', 'mute'].includes(action)
-    if (action === 'emergency' || action === 'hide') {
+  async function prepare(context: (studio: Studio) => unknown) {
+    if (committing.current) throw Error('正在写入导入内容，请稍后再试')
+    const prepared = current.current?.studio
+    await flush()
+    if (held.current) throw Error('另一窗口已切换赛事，请先完成或放弃当前输入。')
+    const latest = current.current?.studio
+    if (
+      prepared !== latest &&
+      (!prepared || !latest || JSON.stringify(context(prepared)) !== JSON.stringify(context(latest)))
+    )
+      throw Error('准备内容已改变，已取消操作。请核对当前场次后重试。')
+  }
+  async function run(action: string, payload: Record<string, unknown> = {}, shortcut = false): Promise<unknown> {
+    if (exiting.current && action !== 'emergency') return
+    activeActions.current++
+    const fast = immediateStop(current.current?.studio, action)
+    if (action === 'emergency' || (action === 'hide' && fast)) {
       cancel.current++
       answer(false)
     }
     const key = cancel.current
     const epoch = actionEpoch.current
+    const liveRevision = displayed.current
     try {
-      if (!fast) await flush()
-      const request = { action, payload: { ...payload, epoch, revision: version.current } }
+      if (!fast) await prepare((studio) => payload.hidden ? studio : actionContext(studio, action))
+      const studio = current.current?.studio
+      const target = action === 'custom' ? String(payload.id) : action
+      const display = studio && !payload.hidden && usesSyncedOutput(studio, target)
+      const request = {
+        action,
+        payload: {
+          ...payload,
+          direct: fast,
+          liveRevision: payload.liveRevision ?? (display ? liveRevision ?? -1 : undefined),
+          epoch: payload.epoch ?? epoch,
+          revision: held.current ? -1 : version.current,
+        },
+      }
       if (key !== cancel.current) return
       let result
       try {
         result = await api('action', request)
       } catch (e) {
         if (!(e instanceof Failure) || !e.info.warnings || key !== cancel.current) throw e
-        const accepted = await ask({ title: '上屏前确认', message: e.info.warnings, action: '确认继续' })
+        if (shortcut && !document.hasFocus()) await desktop.command('main')
+        if (key !== cancel.current) return
+        const accepted = await ask({
+          title: e.info.confirmation?.title ?? '上屏前确认',
+          message: e.info.warnings,
+          action: e.info.confirmation?.action ?? '确认继续',
+        })
         if (!accepted || key !== cancel.current) return
-        result = await api('action', { action, payload: { ...request.payload, approved: e.info.approved } })
+        if (dirty.current || request.payload.revision !== version.current) {
+          notify('准备内容已改变，请核对预览后重新播出')
+          return
+        }
+        result = await api('action', {
+          action,
+          payload: { ...request.payload, approved: e.info.approved, liveRevision: e.info.liveRevision },
+        })
       }
-      if (action === 'emergency') notify('已停止 CSPL 画面和声音')
+      if (action === 'emergency') notify('已下达急停，请核对 OBS 画面和声音')
       return result
     } catch (e) {
       notify((e as Error).message)
       throw e
     } finally {
+      activeActions.current--
       void refresh()
+    }
+  }
+  async function setClock(action: string, seconds?: number) {
+    if (exiting.current) return
+    activeActions.current++
+    try {
+      await api('clock', { action, seconds })
+      await refresh()
+    } catch (error) {
+      notify(String(error))
+    } finally {
+      activeActions.current--
     }
   }
   async function mix({ action, value }: Pick<MediaCommand, 'action' | 'value'>) {
@@ -270,46 +594,111 @@ export function useDirector() {
       await run(action)
       return
     }
+    if (exiting.current) return
+    activeActions.current++
     const key = cancel.current
     const epoch = actionEpoch.current
     try {
-      await flush()
+      await prepare(mixerContext)
       if (key !== cancel.current) return
       await api('mixer', { action, value, revision: version.current, epoch })
       await refresh()
     } catch (e) {
       notify((e as Error).message)
+    } finally {
+      activeActions.current--
+    }
+  }
+  async function copyOutput() {
+    if (!monitor?.outputUrl) return notify('等待服务提供源地址')
+    try {
+      await navigator.clipboard.writeText(monitor.outputUrl)
+      notify('已复制源地址')
+    } catch {
+      notify('剪贴板不可用，请手动复制地址')
     }
   }
   function act(action: string, params?: Record<string, unknown>) {
     void run(action, params).catch(() => {})
   }
+  const loaded = !!state
+  useLayoutEffect(() => {
+    if (loaded) void desktop.command('controls-loaded')
+  }, [loaded])
   useEffect(() => {
     void refresh()
     const timer = window.setInterval(() => {
-      if (!document.hidden || !current.current) void refresh()
+      if (!document.hidden || !current.current) void refresh(true)
     }, 1200)
     const onVisible = () => {
       if (!document.hidden) void refresh()
     }
     document.addEventListener('visibilitychange', onVisible)
+    let reviewedBp: string | undefined
     const unsubscribe = desktop.onRequest(async (key) => {
       if (typeof key !== 'string') return ask(key)
-      if (key === 'dismiss') return answer(false)
-      if ((key === 'sleep' || key === 'flush') && activeUploads) throw Error('请等待素材上传完成')
-      if (key === 'sleep') {
-        if (
-          undo.current.length ||
-          document.querySelector(
-            '.shade,.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
-          )
-        )
-          throw Error('保留当前编辑现场')
-        await flush()
+      if (key === 'dismiss') {
+        cancel.current++
+        return answer(false)
+      }
+      if (key === 'shortcut-unavailable') {
+        notify('主台未就绪，快捷键未执行，请核对画面和场次后重试。')
         return
       }
-      if (key === 'flush') await flush()
-      else await run(key)
+      if (key === 'shortcut-remapped') {
+        notify('该快捷键动作已重新编排，本次未执行。请等主台就绪后核对步骤再试。')
+        return
+      }
+      if (key === 'shortcut-busy') {
+        notify('动作执行中，快捷键未执行。请稍后重试，或按急停。')
+        return
+      }
+      if (key === 'shortcut-uncertain') {
+        notify('无法确认快捷键执行结果，请先核对画面、声音和动作设置。')
+        return
+      }
+      if (key === 'prepare-exit') {
+        reviewedBp = pendingBp()
+        return !!reviewedBp
+      }
+      if (key === 'resume-editing') {
+        exiting.current = false
+        document.body.inert = false
+        return
+      }
+      const closing = key === 'flush' || key === 'flush-exit' || key === 'flush-idle'
+      if ((key === 'sleep' || closing) && committing.current) return false
+      if ((key === 'sleep' || closing) && activeUploads) throw Error('请等待素材上传完成')
+      if (key === 'sleep') {
+        const keepOpen = () =>
+          !current.current || activeActions.current || resolvingNow.current || committing.current || activeUploads || pendingBp() ||
+          document.querySelector('[data-unsaved=true]:not([inert] *),[data-keep-awake=true]') ||
+          document.querySelector(
+            '.shade[open],.conflict,.editor,.settings,.ss-split,.ss-panel textarea:not(details textarea, .ss-bp textarea:placeholder-shown),.cspl-media-message,input[type=file]:focus',
+          )
+        if (keepOpen()) return false
+        await flush()
+        if (keepOpen() || dirty.current || block.current) return false
+        return serialize.current(undo.current)
+      }
+      if (!closing) {
+        if (!current.current) return false
+        // Acknowledge delivery immediately. A pending decision must not trigger the IPC timeout and steal focus.
+        void run(key, {}, true).catch(() => desktop.command('main'))
+        return
+      }
+      const editing = () => (key === 'flush-idle' && activeActions.current > 0) ||
+        resolvingNow.current || committing.current || activeUploads ||
+        document.querySelector('[data-unsaved=true]:not([inert] *),[data-saving-password=true],.editor input[type=file]:disabled')
+      if (editing()) return false
+      exiting.current = true
+      cancel.current++
+      await flush()
+      if (!exiting.current || dirty.current || block.current || editing()) return false
+      const pending = pendingBp()
+      if (pending && (key !== 'flush-exit' || pending !== reviewedBp)) return false
+      document.body.inert = true
+      return true
     })
     return () => {
       window.clearInterval(timer)
@@ -318,17 +707,22 @@ export function useDirector() {
     }
   }, [])
   useEffect(() => {
-    if (message) {
+    if (notice.message) {
       const id = setTimeout(() => notify(''), 5200)
       return () => clearTimeout(id)
     }
-  }, [message])
+  }, [notice])
   return {
     state,
     monitor,
     mix,
+    setClock,
     conflict,
-    message,
+    message: notice.message,
+    noticeId: notice.id,
+    resolving,
+    copyOutput,
+    loading,
     notify,
     online,
     error,
@@ -342,9 +736,15 @@ export function useDirector() {
     flush,
     reverse,
     undoCount,
+    undoChangesEvent: undo.current.at(-1)?.before.book.activeId !== state?.studio.book.activeId,
+    importing,
+    submitImport,
+    importError,
+    clearImportError: () => setImportError(''),
     question,
     ask,
     confirmEdit,
+    leaveEditor,
     answer,
   }
 }

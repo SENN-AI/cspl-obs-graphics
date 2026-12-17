@@ -287,7 +287,7 @@ it('真实渲染控制面板与默认展开的混音器，无音视频元素与�
   const lists = renderToStaticMarkup(createElement(MediaPanel, panel));
   const mixer = renderToStaticMarkup(createElement(Mixer, panel));
   expect(lists).toContain('播放 A');
-  expect(mixer).toContain('紧急停止');
+  expect(mixer).toContain('aria-label="急停：立即隐藏画面、停音并中断 BP 与动作"');
   expect(mixer).toContain('aria-expanded="true"');
   expect(mixer.match(/class="cspl-media-strip"/g)).toHaveLength(6);
   expect(lists).toContain('单条音量');

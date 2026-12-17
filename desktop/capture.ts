@@ -8,6 +8,7 @@ export async function exportPng(origin: string, root: string, mode: string) {
     width: 1920,
     height: 1080,
     useContentSize: true,
+    enableLargerThanScreen: true,
     frame: false,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false, offscreen: true },
   })

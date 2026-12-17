@@ -2,10 +2,16 @@ import { _electron as electron, chromium } from 'playwright'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdir, mkdtemp, writeFile, appendFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, writeFile, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import assert from 'node:assert/strict'
+import { cleanupOnFailure, withCleanup } from './desktop-lifecycle.mjs'
 import { createReadyState } from '../tests/fixtures.ts'
+
+// macOS lacks physical key codes for F21–F24. Keep the Windows test bindings intact.
+export function testShortcut(number) {
+  return 'Ctrl+Alt+Shift+F' + (process.platform === 'darwin' ? number - 8 : number)
+}
 
 async function freePort() {
   const probe = createServer().listen(0, '127.0.0.1')
@@ -34,11 +40,10 @@ function tone(hz) {
     out.writeInt16LE(Math.round(4500 * Math.sin((2 * Math.PI * hz * i) / 48000)), 44 + 2 * i)
   return out
 }
-export async function fixture() {
-  const folder = path.resolve(process.env.CSPL_E2E_ROOT || 'work/v1')
+export async function fixture(folder = process.env.CSPL_E2E_ROOT || 'work/v1') {
   await mkdir(folder, { recursive: true })
-  const root = await mkdtemp(path.join(folder, 'acceptance-'))
-  return root
+  // copyLibrary resolves aliases such as /var -> /private/var before returning its destination.
+  return mkdtemp(path.join(await realpath(folder), 'acceptance-'))
 }
 export async function seed(root) {
   const state = createReadyState()
@@ -77,15 +82,17 @@ export async function launch(root, port, exe) {
     timeout: 20000,
   })
   const errors = []
+  let closed = false
+  app.once('close', () => { closed = true })
+  app.context().on('weberror', (event) => {
+    const url = event.page()?.url() ?? ''
+    const owner = url.includes('editor=1') ? '编辑窗' : url.includes('mini=1') ? '迷你台' : '主台'
+    errors.push(new Error(owner + '页面异常', { cause: event.error() }))
+  })
   app.process().stderr.on('data', (x) => {
     if (!x.toString().includes('DevTools listening')) console.error(x.toString().slice(0, 500))
   })
-  let w = await app.firstWindow({ timeout: 15000 }).catch(async (error) => {
-    await app.close().catch(() => {})
-    throw error
-  })
-  w.setDefaultTimeout(8000)
-  w.on('pageerror', (error) => errors.push(error.message))
+  let w
   const log = async (type, data) => {
     const row = JSON.stringify({ at: new Date(), type, data })
     console.log(row)
@@ -130,7 +137,7 @@ export async function launch(root, port, exe) {
   const openOutput = async () => {
     browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
-    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('pageerror', (error) => errors.push(new Error('输出页异常', { cause: error })))
     await page.goto(origin + '/render/live')
     await ack('connected')
     return page
@@ -145,31 +152,49 @@ export async function launch(root, port, exe) {
         processes: entries.length,
       }
     })
-  const close = async () => {
+  async function close() {
     try {
-      await browser?.close()
-      const done = app.waitForEvent('close', { timeout: 25000 })
-      await app.evaluate(({ app }) => app.quit()).catch(() => {})
-      await done
-    } catch (error) {
-      await app.evaluate(({ app }) => app.exit(1)).catch(() => {})
-      throw error
+      await withCleanup(
+        () => browser?.close(),
+        async () => {
+          if (closed) return
+          const done = app.waitForEvent('close', { timeout: 25000 })
+          await Promise.all([done, app.evaluate(({ app }) => app.quit())])
+        },
+      )
+    } catch (failure) {
+      const child = app.process()
+      if (child.exitCode === null && child.signalCode === null) {
+        // Playwright force-cleans children at host exit. Keep the host alive until the protected app exits.
+        child.ref()
+        console.error('验收已失败，等待隔离实例正常退出', { root, port, pid: child.pid })
+        child.once('exit', (code, signal) => console.error('隔离实例已退出', { port, code, signal }))
+      }
+      if (errors.length) throw new AggregateError([...errors, failure], '页面和退出均失败', { cause: errors[0] })
+      throw failure
     }
-    assert.deepEqual(errors, [])
+    if (errors.length) throw new AggregateError(errors, '页面异常', { cause: errors[0] })
   }
-  try {
+  await cleanupOnFailure(async () => {
+    w = await app.firstWindow({ timeout: 15000 })
+    w.setDefaultTimeout(8000)
     await w.locator('.live-grid, .first-show').waitFor()
     await log('startup', { ms: Math.round(performance.now() - started), package: !!exe, port })
+    const profile = await app.evaluate(({ app }) => [app.getPath('userData'), app.getPath('sessionData')])
+    assert.deepEqual(profile, [root + '.profile', root + '.profile'])
+    if (process.platform === 'darwin') {
+      const roles = await app.evaluate(({ Menu }) =>
+        Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items.map((child) => child.role) ?? []),
+      )
+      for (const role of ['quit', 'copy', 'paste', 'undo']) assert(roles.includes(role), '缺少系统菜单操作 ' + role)
+    }
     assert.equal((await monitor()).live.visible, false)
     const active = (await w.evaluate(() => window.director.command('info'))).root
     assert(active === root || active.startsWith(root + '.profile' + path.sep), '工作库必须位于隔离环境')
-  } catch (error) {
-    await app.evaluate(({ app }) => app.exit(1)).catch(() => {})
-    throw error
-  }
+  }, close)
   return {
     app,
-    w,
+    get w() { return w },
     useWindow: (page) => {
       w = page
     },
@@ -180,6 +205,7 @@ export async function launch(root, port, exe) {
     action,
     monitor,
     metrics,
+    run: (test) => withCleanup(test, close),
     close,
     openOutput,
     ack,

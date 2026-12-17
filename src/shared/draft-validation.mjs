@@ -1,11 +1,24 @@
 import { activeTodayMatches } from './draft-content.mjs';
 
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
+/** @type {(value: unknown) => string} */
 const nameKey = (value) => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 
+/**
+ * @param {import('./state.ts').GraphicDraft} draft
+ * @param {import('./state.ts').TemplateName} [template]
+ * @returns {{
+ *   valid: boolean
+ *   errors: string[]
+ *   issues: Array<{ severity: 'error', path: string, message: string, section: string }>
+ * }}
+ */
 export function validateDraftForTemplate(draft, template = draft?.template) {
+  /** @type {Array<{ severity: 'error', path: string, message: string, section: string }>} */
   const issues = [];
+  /** @param {string} path @param {string} message @param {string} section */
   const add = (path, message, section) => issues.push({ severity: 'error', path, message, section });
+  /** @param {any} item @param {string} path @param {string} label @param {boolean} [holding] */
   const match = (item, path, label, holding = false) => {
     const section = holding ? 'holding-matches' : template === 'bp' ? 'bp-setup' : template === 'today' ? `today-match-${path.split('.')[1]}` : 'matchup-teams';
     for (const side of ['teamA', 'teamB']) if (!nameKey(item?.[side]?.name)) add(`${path}.${side}`, `${label}：${side === 'teamA' ? '左方' : '右方'}战队名称不能为空`, section);
@@ -33,8 +46,8 @@ export function validateDraftForTemplate(draft, template = draft?.template) {
           ids.add(id);
         });
       }
-      const sideKeys = bp?.mode === 'BO1' ? ['map7'] : bp?.mode === 'BO5' ? ['map3', 'map4', 'map5', 'map6', 'map7'] : ['map3', 'map4', 'map7'];
-      sideKeys.forEach((key) => { if (!['T', 'CT'].includes(bp?.sideChoices?.[key])) add(`bp.sideChoices.${key}`, `${key}：请选择 T 或 CT 阵营`, 'bp-sides'); });
+      const sideKeys = /** @type {Array<'map3' | 'map4' | 'map5' | 'map6' | 'map7'>} */ (bp?.mode === 'BO1' ? ['map7'] : bp?.mode === 'BO5' ? ['map3', 'map4', 'map5', 'map6', 'map7'] : ['map3', 'map4', 'map7']);
+      sideKeys.forEach((key) => { if (!['T', 'CT'].includes(/** @type {string} */ (bp?.sideChoices?.[key]))) add(`bp.sideChoices.${key}`, `${key}：请选择 T 或 CT 阵营`, 'bp-sides'); });
     }
   } else if (template === 'holding') {
     const h = draft?.holding;
@@ -43,7 +56,7 @@ export function validateDraftForTemplate(draft, template = draft?.template) {
     if (!Array.isArray(h?.matches) || h.matches.length !== 4) add('holding.matches', '挂机图必须保留 4 个比赛位置', 'holding-matches');
     else h.matches.slice(0, h.matchCount).forEach((item, index) => {
       match(item, `holding.matches.${index}`, `中场第 ${index + 1} 场`, true);
-      for (const side of ['scoreA', 'scoreB']) if (!Number.isInteger(item?.[side]) || item[side] < 0 || item[side] > 99) add(`holding.matches.${index}.${side}`, `中场第 ${index + 1} 场：比分必须是 0–99 的整数`, 'holding-matches');
+      for (const side of /** @type {Array<'scoreA' | 'scoreB'>} */ (['scoreA', 'scoreB'])) if (!Number.isInteger(item?.[side]) || item[side] < 0 || item[side] > 99) add(`holding.matches.${index}.${side}`, `中场第 ${index + 1} 场：比分必须是 0–99 的整数`, 'holding-matches');
     });
     if (!Number.isInteger(h?.countdownDurationSeconds) || h.countdownDurationSeconds < 1 || h.countdownDurationSeconds > 5999) add('holding.countdownDurationSeconds', '挂机图倒计时必须在 00:01–99:59 之间', 'holding-countdown');
     if (!Array.isArray(h?.announcements) || h.announcements.length > 5 || h.announcements.some((a) => String(a).length > 120)) add('holding.announcements', '挂机图公告最多 5 条，单条不能超过 120 个字符', 'holding-announcements');
@@ -54,12 +67,24 @@ export function validateDraftForTemplate(draft, template = draft?.template) {
   return { valid: issues.length === 0, errors: [...new Set(issues.map((issue) => issue.message))], issues };
 }
 
+/**
+ * @param {import('./state.ts').GraphicDraft} draft
+ * @param {import('./state.ts').TemplateName} [template]
+ * @param {(url: string) => boolean} [assetExists]
+ * @returns {ReturnType<typeof validateDraftForTemplate> & {
+ *   warnings: Array<{ severity: 'warning', path: string, message: string, section: string }>
+ *   information: string[]
+ * }}
+ */
 export function checkReadiness(draft, template = draft.template, assetExists = (_url) => true) {
   const validation = validateDraftForTemplate(draft, template);
+  /** @type {Array<{ severity: 'warning', path: string, message: string, section: string }>} */
   const warnings = [];
+  /** @param {string | undefined} url @param {string} path @param {string} message @param {string} section */
   const image = (url, path, message, section) => {
     if (!url || !assetExists(url)) warnings.push({ severity: 'warning', path, message: `${message}：${url ? '引用文件缺失' : '尚未上传'}`, section });
   };
+  /** @param {import('./state.ts').Match | import('./state.ts').HoldingMatch} item @param {string} path @param {string} label @param {string} section */
   const teams = (item, path, label, section) => {
     image(item?.teamA?.logo, `${path}.teamA`, `${label} ${item?.teamA?.name || '左方'} Logo`, section);
     image(item?.teamB?.logo, `${path}.teamB`, `${label} ${item?.teamB?.name || '右方'} Logo`, section);

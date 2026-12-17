@@ -1,29 +1,53 @@
 import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Settings2, PanelsTopLeft, Undo2, AlertTriangle, Tv, CalendarDays, Layers, Images } from 'lucide-react'
-import { appearances, type Appearance } from '../shared/desktop'
+import {
+  Settings2,
+  PanelsTopLeft,
+  Undo2,
+  AlertTriangle,
+  ChevronRight,
+  Tv,
+  CalendarDays,
+  Images,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import { defaultAppearance, type Appearance } from '../shared/desktop'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
 import { BpImport, ScheduleImport } from '../season/imports'
-import { activeEvent, chooseCurrent, updateEvent, setMatch } from '../season/model'
+import { fixture } from '../season/match-editor'
+import { activeEvent, prepareOnlyMatch, updateEvent, setMatch, type SeasonMatch } from '../season/model'
 import type { MediaPanelProps } from '../media/model'
-import { api, desktop, useDirector, upload, type Machine } from './control'
+import { api, desktop, useDirector, upload, type Machine, type UndoEntry } from './control'
 import { addProfiles, matchProfile, scene, type Snapshot, type Profile } from './model'
 import { Mini, LiveDesk, Stop, OutputLine } from './LiveDesk'
 import { Settings } from './Settings'
-import { Decision, StudioDialog } from './Dialogs'
+import { Decision, DialogLayer, StudioDialog } from './Dialogs'
 import { History, Library, BrandPanel } from './Panels'
 import './output.css'
 import './studio.css'
 import './appearance.css'
 
-const pages = { 直播台: Tv, 赛事管理: CalendarDays, 赛事包装: Layers, 素材库: Images }
-const appearanceNames = { titanium: 'A 钛黑控制台', jade: 'B 翡翠光幕', swiss: 'C 瑞士印记' }
+type Page = '直播台' | '赛程' | '素材' | '设置'
+const pageTabs: [Exclude<Page, '设置'>, LucideIcon][] = [
+  ['直播台', Tv],
+  ['赛程', CalendarDays],
+  ['素材', Images],
+]
+// Older sleeping windows saved the previous page names; keep them resumable.
+const legacyPages: Record<string, Page> = { 赛事管理: '赛程', 素材库: '素材', 赛事包装: '设置' }
+const initialAppearance = desktop?.initialAppearance ?? defaultAppearance
 const query = new URLSearchParams(location.search)
 const mini = query.has('mini')
+const initialPage: Page = query.has('editor') ? '赛程' : '直播台'
+const sessionLimit = 2_000_000
 const root = createRoot(document.getElementById('root')!)
+
+if (!query.has('capture')) document.documentElement.dataset.appearance = initialAppearance
+
 async function capture(mode: string) {
   document.body.className = 'capture'
   const s = await api<Snapshot>('studio')
@@ -48,38 +72,129 @@ async function capture(mode: string) {
   await Promise.all([...document.images].map((img) => img.decode()))
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
-function App() {
-  const [page, go] = useState(query.has('editor') ? '赛事管理' : '直播台')
-  const tabSession = useRef<TabSession | undefined>(undefined)
+type WindowSession = { page: string; preview: string; tabs: [string, TabSession][]; undo: UndoEntry[] }
+
+function resolvePage(saved?: string): Page {
+  if (saved === '直播台' || saved === '赛程' || saved === '素材' || saved === '设置') return saved
+  return (saved && legacyPages[saved]) || initialPage
+}
+
+// Only local navigation and undo belong to a sleeping window. Live state always comes from the service.
+function saveWindow(page: Page, preview: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
+  if (mini) return
+  if (page !== '赛程' && page !== '直播台') return false
+  if (!undo.length && !tabs.size && page === initialPage && preview === 'matchup') return
+  const navigation = JSON.stringify({ page, preview, tabs: [...tabs] })
+  const entries: string[] = []
+  const prefix = navigation.slice(0, -1) + ',"undo":['
+  const suffix = ']}'
+  let length = prefix.length + suffix.length
+  if (length > sessionLimit) return false
+  for (const item of undo) {
+    const text = JSON.stringify(item)
+    length += text.length + (entries.length ? 1 : 0)
+    if (length > sessionLimit) return false
+    entries.push(text)
+  }
+  return prefix + entries.join(',') + suffix
+}
+
+function App({ session }: { session?: WindowSession }) {
+  const [page, go] = useState<Page>(() => resolvePage(session?.page))
+  const tabSessions = useRef(new Map<string, TabSession>(session?.tabs))
+  const importSession = useRef(0)
+  const [editorKey, resetEditor] = useState(0)
+  const [transfers, setTransfers] = useState<Record<string, string>>({})
   const [importMode, setImport] = useState<'bp' | 'schedule'>()
+  const [bpTarget, setBpTarget] = useState<SeasonMatch>()
+  const [preview, setPreview] = useState(session?.preview ?? 'matchup')
   const [info, set] = useState<Machine>()
+  const [infoError, setInfoError] = useState(false)
   const [selection, setSelection] = useState<Appearance>()
-  const c = useDirector()
-  const reload = () => {
+  const c = useDirector(() => {
+    const entries = [...tabSessions.current.values()].flatMap(({ eventId, paste }) =>
+      Object.entries(paste ?? {})
+        .filter(([, text]) => text.trim())
+        .map(([id, text]) => [eventId, id, text]),
+    )
+    return entries.length ? JSON.stringify(entries) : ''
+  }, session?.undo ?? [], (history) => saveWindow(page, preview, tabSessions.current, history), preview)
+  const reload = (saved?: Machine) => {
+    if (saved) {
+      set(saved)
+      setInfoError(false)
+      return
+    }
     void desktop
       .command('info')
-      .then((v) => set(v as Machine))
-      .catch((e) => c.notify(String(e)))
+      .then((v) => {
+        set(v as Machine)
+        setInfoError(false)
+      })
+      .catch(() => {
+        setInfoError(true)
+        c.notify('无法读取本机设置，请重连')
+      })
   }
   useEffect(() => desktop.onAppearance(setSelection), [])
+  useEffect(() => desktop.onSettings(reload), [])
   useEffect(reload, [])
   useEffect(() => {
-    if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
+    if (query.has('editor')) document.title = 'CSPL 独立窗口 · ' + page
   }, [page])
+  const appearance: Appearance = selection ?? info?.appearance ?? initialAppearance
+  useEffect(() => {
+    document.documentElement.dataset.appearance = appearance
+  }, [appearance])
   const s = c.state
+  const reconnect = async () => {
+    try {
+      await desktop.command('reconnect')
+      reload()
+      await c.refresh()
+    } catch {
+      c.notify('本机服务无法启动，请检查目录和端口。')
+    }
+  }
   const stop = () => c.act('emergency')
   const decision = c.question && <Decision question={c.question} answer={c.answer} stop={stop} />
   if (!s || !info)
     return (
-      <main className="waiting">
+      <main className="director waiting" data-appearance={appearance}>
         <h2>SENN Studio</h2>
-        <span>{c.message || '正在读取本机资料…'}</span>
-        <button onClick={() => location.reload()}>重新连接</button>
-        {decision && <div className="director">{decision}</div>}
+        <span role="status">
+          {c.message ||
+            (infoError
+              ? '无法读取本机设置，请重连'
+              : c.loading || s
+                ? '读取数据中…'
+                : '重连本地服务…')}
+        </span>
+        {((!c.loading && !s) || infoError) && (
+          <button type="button" onClick={reconnect}>
+            重连
+          </button>
+        )}
+        <button
+          type="button"
+          className="panic"
+          title="立即隐藏画面、停音并中断 BP 与动作"
+          aria-label="急停：立即隐藏画面、停音并中断 BP 与动作"
+          onClick={stop}
+        >
+          急停
+        </button>
+        {decision}
       </main>
     )
   const studio = s.studio
-  const appearance = selection ?? info.appearance
+  const setAppearance = (next: Appearance) => {
+    if (next === appearance) return
+    void desktop
+      .command('appearance', next)
+      .then(() => setSelection(next))
+      .catch((e) => c.notify(String(e)))
+  }
   const event = activeEvent(studio.book)
   const p = matchProfile(studio)
   const current = event.matches.find((item) => item.id === event.currentId)
@@ -109,6 +224,16 @@ function App() {
     catalog: studio.catalog,
     status: c.monitor?.media ?? null,
     upload,
+    uploads: {
+      scope: JSON.stringify([event.id, current?.customMedia ? current.id : null]),
+      status: transfers,
+      report: (id, message) => setTransfers((before) => {
+        const next = { ...before }
+        if (message) next[id] = message
+        else delete next[id]
+        return next
+      }),
+    },
     append: c.append,
     notify: c.notify,
     onChange: (media, field) => {
@@ -121,11 +246,27 @@ function App() {
   }
   const props = { s, c, patch }
   const ImportPanel = importMode === 'schedule' ? ScheduleImport : BpImport
-  const closeImport = () => setImport(undefined)
+  const closeImport = async () => {
+    if (await c.leaveEditor()) setImport(undefined)
+  }
+  const focusAfterEdit = () => {
+    const active = document.activeElement
+    if (document.querySelector('dialog[open]')) return
+    if (active && active !== document.body && !active.matches(':disabled,[inert] *')) return
+    const target =
+      document
+        .querySelector<HTMLElement>(
+          '.desk-setup .primary,.desk-switch [aria-pressed=true],.ss-tab[aria-selected=true]',
+        )
+      ?? document.querySelector<HTMLElement>('.onboarding-bar .primary')
+    target?.focus({ preventScroll: true })
+  }
   const m = c.monitor
   const warning =
-    m?.storageError || info.warning || m?.media?.warning || m?.receipt?.error || m?.obs?.obsError
-  const goTo = (v: string) => {
+    m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error ||
+    (m?.obs?.obsError && '上次联动 · ' + m.obs.obsError)
+  const goTo = async (v: Page) => {
+    if (page === v || !(await c.leaveEditor())) return
     go(v)
     setImport(undefined)
   }
@@ -140,165 +281,256 @@ function App() {
               <i aria-hidden="true" /> SENN <span>Studio</span>
             </strong>
             <nav>
-              {Object.entries(pages).map(([v, Icon]) => (
+              {pageTabs.map(([v, Icon]) => (
                 <button key={v} aria-current={v === page ? 'page' : undefined} onClick={() => goTo(v)}>
                   <Icon aria-hidden="true" />
                   {v}
                 </button>
               ))}
             </nav>
-            <div className="appearance-switch" role="group" aria-label="界面外观">
-              {appearances.map((id) => (
-                <button
-                  key={id}
-                  data-option={id}
-                  title={appearanceNames[id]}
-                  aria-label={appearanceNames[id]}
-                  aria-pressed={appearance === id}
-                  onClick={() => {
-                    if (id !== appearance)
-                      void desktop.command('appearance', id).catch((e) => c.notify(String(e)))
-                  }}
-                >
-                  {appearanceNames[id][0]}
-                </button>
-              ))}
-            </div>
             <div className="inline utilities">
-              <button title="开播检查" onClick={() => goTo('设置')}>
+              <button title="开播连接" aria-label="开播连接" onClick={() => goTo('设置')}>
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
-                {!c.online ? '断线' : m?.connected ? '输出已接入' : '连接 OBS'}
+                {!c.online ? '服务断开' : m?.connected ? '输出已接入' : '接入 OBS'}
               </button>
-              <button title="撤销编辑" aria-label="撤销编辑" disabled={!c.undoCount} onClick={c.reverse}>
+              <button
+                title="撤销"
+                aria-label="撤销"
+                disabled={!c.undoCount || c.importing}
+                onClick={async () => {
+                  if (c.undoChangesEvent && !(await c.leaveEditor())) return
+                  flushSync(c.reverse)
+                  focusAfterEdit()
+                }}
+              >
                 <Undo2 />
               </button>
               <button onClick={() => desktop.command('mini')}>
                 <PanelsTopLeft />
                 迷你台
               </button>
-              <button aria-label="设置" onClick={() => goTo('设置')}>
+              <button
+                aria-label="设置"
+                title="设置"
+                aria-current={page === '设置' ? 'page' : undefined}
+                onClick={() => goTo('设置')}
+              >
                 <Settings2 />
               </button>
             </div>
           </header>
-          <section className="canvas" key={page}>
+          <section className="canvas" key={page + editorKey} inert={c.importing}>
             {page === '直播台' && (
               <LiveDesk
                 {...props}
                 mixer={mixer}
+                selected={preview}
+                select={setPreview}
                 warning={
                   c.online &&
                   warning && (
-                    <button className="issue" title={warning} onClick={() => goTo('设置')}>
+                    <button type="button" className="issue" title={warning} onClick={() => goTo('设置')}>
                       <AlertTriangle />
                       <span>{warning}</span>
+                      <ChevronRight className="issue-arrow" aria-hidden="true" />
                     </button>
                   )
                 }
                 manage={(mode) => {
-                  if (mode === 'manage') goTo('赛事管理')
-                  else setImport(mode)
+                  if (mode === 'manage') goTo('赛程')
+                  else {
+                    c.clearImportError()
+                    importSession.current++
+                    setBpTarget(mode === 'bp' ? current : undefined)
+                    setImport(mode)
+                  }
                 }}
               />
             )}
-            {page === '赛事管理' && (
+            {page === '赛程' && (
               <SeasonPanel
-                initialTabs={tabSession.current}
+                initialTabs={tabSessions.current.get(event.id)}
+                removedTabs={[...tabSessions.current.values()].filter(
+                  (session) => !studio.book.events.some((item) => item.id === session.eventId),
+                )}
+                leaveEditor={c.leaveEditor}
                 rememberTabs={(session) => {
-                  tabSession.current = session
+                  tabSessions.current.set(session.eventId, session)
                 }}
                 popOut={query.has('editor') ? undefined : () => desktop.command('editor')}
                 history={<History {...props} />}
                 library={studio.library}
                 book={studio.book}
                 notify={c.notify}
-                onChange={async (book) => {
+                onChange={async (book, reviewedImport) => {
+                  if (reviewedImport) return !!(await c.submitImport(book))
                   const target = activeEvent(book)
                   if (
                     m?.live.visible &&
                     target.id !== event.id &&
                     !(await c.confirmEdit({
-                      title: '切换赛事准备区？',
-                      message: '将准备「' + target.name + ' ' + target.season + '」。当前播出画面保持不变。',
-                      action: '切换赛事',
+                      title: '切换准备区？',
+                      message: '准备「' + target.name + ' ' + target.season + '」，当前在播画面不变。',
+                      action: '切换',
                     }))
                   )
                     return false
-                  c.change({ ...studio, book: addProfiles(book, s.draft) })
+                  const prepared = target.id === event.id ? book : prepareOnlyMatch(book)
+                  c.change({ ...studio, book: addProfiles(prepared, s.draft) })
                   return true
                 }}
               />
             )}
-            {page === '赛事包装' && <BrandPanel key={event.id + current?.id} {...props} />}
-            {page === '素材库' && <Library key={current?.id ?? event.id} {...props} mixer={mixer} />}
-            {page === '设置' && <Settings {...props} info={info} reload={reload} />}
+            {page === '素材' && <Library {...props} mixer={mixer} />}
+            {page === '设置' && (
+              <Settings
+                {...props}
+                info={info}
+                reload={reload}
+                appearance={appearance}
+                onAppearance={setAppearance}
+                brandPanel={<BrandPanel key={event.id} {...props} />}
+              />
+            )}
           </section>
           <footer className="transport">
             <OutputLine {...props} />
             {c.message && (
-              <span className="inline-message" role="status" title={c.message} onClick={() => c.notify('')}>
-                {c.message}
-              </span>
+              <div key={c.noticeId} className="inline-message" role="status">
+                <span title={c.message}>{c.message}</span>
+                <button
+                  type="button"
+                  className="notice-close"
+                  aria-label="关闭提示"
+                  title="关闭提示"
+                  onClick={() => c.notify('')}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
             )}
-            <span className="save-label">
-              {m?.obs.busy ? '正在执行动作　' : ''}
-              {c.error ? '未保存' : c.saving ? '正在保存' : '已保存'}
+            <span className="save-label" role="status" data-saving={c.saving}>
+              {m?.obs.busy ? '执行中　' : ''}
+              {c.error ? (
+                '未保存'
+              ) : c.importing ? (
+                '导入中'
+              ) : c.saving ? (
+                '保存中'
+              ) : (
+                <>
+                  <span className="saved">已保存</span>
+                  <span className="unsaved">未保存</span>
+                  <span className="bp-pending">BP 未导</span>
+                  <span className="schedule-pending">待合并</span>
+                </>
+              )}
             </span>
             <Stop c={c} />
           </footer>
         </>
       )}
       {!c.online && (
-        <aside className="offline">
+        <aside className="offline" role="alert">
           <AlertTriangle />
-          服务已断开，请在 OBS 中隐藏来源。正在重连…
+          服务断开，请先在 OBS 隐藏来源，重连中…
+          <button type="button" onClick={reconnect}>重连</button>
         </aside>
       )}
-      {importMode && (
-        <StudioDialog
-          mode="import"
-          title={importMode === 'schedule' ? '导入赛程' : '导入 BP'}
-          cancel={closeImport}
-          stop={stop}
-        >
-          <ImportPanel
-            event={event}
-            library={studio.library}
-            date={
-              current?.date ??
-              new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-            }
-            match={current}
+      <DialogLayer>
+        {importMode && (
+          <StudioDialog
+            mode="import"
+            title={importMode === 'schedule' ? '导赛程' : '导 BP'}
             cancel={closeImport}
-            apply={(changed, focus, message) => {
-              let book = updateEvent(studio.book, changed)
-              if (!event.currentId && focus) book = chooseCurrent(book, focus)
-              c.change({ ...studio, book })
-              closeImport()
-              c.notify(message)
-            }}
-          />
-        </StudioDialog>
-      )}
-      {decision}
-      {c.error && (
-        <aside className="conflict">
+            stop={stop}
+          >
+            {!c.online && (
+              <div className="ss-bar ss-warning" role="alert">
+                服务断开，输入保留在本窗。
+                <button type="button" onClick={reconnect}>重连</button>
+              </div>
+            )}
+            {c.importError && <small role="alert">{c.importError}</small>}
+            <div style={{ display: 'contents' }} inert={c.importing}>
+              <ImportPanel
+                key={importSession.current}
+                event={event}
+                library={studio.library}
+                date={
+                  current?.date ||
+                  new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+                }
+                match={bpTarget && (event.matches.find((item) => item.id === bpTarget.id) ?? bpTarget)}
+                cancel={closeImport}
+                apply={async (changed, focus, message) => {
+                  const book = prepareOnlyMatch(updateEvent(studio.book, changed))
+                  const saved = await c.submitImport(book)
+                  if (!saved) return
+                  const target = saved.currentId
+                  const moved = saved.id !== event.id || target !== activeEvent(book).currentId ||
+                    (importMode === 'bp' && target !== focus)
+                  const prepared = saved.matches.find((match) => match.id === target)
+                  flushSync(() => {
+                    setImport(undefined)
+                    if (moved) setPreview(target ? 'matchup' : 'today')
+                    else if (importMode === 'bp' && target === focus) setPreview('bp')
+                    else if (!event.currentId) setPreview(target ? 'matchup' : 'today')
+                  })
+                  focusAfterEdit()
+                  c.notify(moved ? message + ' · 当前准备「' + saved.name + (prepared ? ' · ' + fixture(prepared) : ' · 未选场') + '」，请核对。'
+                    : target ? message : message + ' · 请选本场')
+                }}
+              />
+            </div>
+          </StudioDialog>
+        )}
+      </DialogLayer>
+      <DialogLayer>{decision}</DialogLayer>
+      {c.error && c.online && (
+        <aside className="conflict" role="alert" aria-busy={c.resolving}>
           <span>{c.error}</span>
-          <button onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}>
-            {c.conflict ? '保留本窗口的冲突字段' : '重试保存'}
+          <button
+            type="button"
+            disabled={c.resolving}
+            onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}
+          >
+            {c.resolving ? '处理中…' : c.conflict ? '保留本窗修改' : '重试保存'}
           </button>
-          <button onClick={() => void c.resolve(false).catch((e) => c.notify(String(e)))}>
-            载入最新草稿
+          <button
+            type="button"
+            disabled={c.resolving}
+            onClick={async () => {
+              if (await c.resolve(false).catch((e) => c.notify(e instanceof Error ? e.message : String(e)))) {
+                setImport(undefined)
+                resetEditor((value) => value + 1)
+              }
+            }}
+          >
+            载入最新
           </button>
         </aside>
       )}
       {mini && c.message && (
-        <div className="notification" role="status" onClick={() => c.notify('')}>
-          {c.message}
+        <div key={c.noticeId} className="notification" role="status">
+          <span>{c.message}</span>
+          <button
+            type="button"
+            className="notice-close"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={() => c.notify('')}
+          >
+            <X aria-hidden="true" />
+          </button>
         </div>
       )}
     </main>
   )
 }
 if (query.has('capture')) window.imageReady = capture(query.get('capture')!)
-else root.render(<App />)
+else if (desktop?.resume) {
+  void desktop.command('resume').then((value) => {
+    root.render(<App session={typeof value === 'string' ? JSON.parse(value) : undefined} />)
+  })
+} else root.render(<App />)

@@ -13,7 +13,12 @@ function canonical(value) {
 }
 
 export function draftContent(draft, template = draft.template) {
-  const common = { template, season: draft.season, brand:draft.brand, card:draft.card, eventId:draft.eventId };
+  const style = draft.brand;
+  const brand = style && {
+    custom: style.custom, accent: style.accent, logo: style.logo, background: style.background,
+    ...(draft.card ? { [draft.card]: style[draft.card] } : template === 'holding' ? { zero: style.zero } : {}),
+  };
+  const common = { template, season: draft.season, brand, card:draft.card, eventId:draft.eventId };
   if (draft.card) return {...common, dayLabel:draft.dayLabel};
   if (template === 'today') return { ...common, matches: activeTodayMatches(draft) };
   if (template === 'matchup') return { ...common, match: draft.match };

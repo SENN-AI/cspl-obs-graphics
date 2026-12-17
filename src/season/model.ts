@@ -43,7 +43,7 @@ export function byName<T extends { name: string; aliases?: string[] }>(name: str
   const key = keyOf(name);
   if (!key) return undefined;
   const matches = items.filter(item => [item.name, ...item.aliases ?? []].some(alias => keyOf(alias) === key));
-  if (matches.length > 1) throw new Error(`「${name}」对应多个名称，请在素材库核对别名`);
+  if (matches.length > 1) throw new Error(`「${name}」对应多个名称，请在「素材」核对别名`);
   return matches[0];
 }
 
@@ -108,6 +108,13 @@ export function chooseCurrent(book: SeasonBook, matchId: string): SeasonBook {
   if (!event?.matches.some(m => m.id === matchId)) return book;
   const { schedule: _schedule, initialPage: _initialPage, ...rest } = event;
   return updateEvent(book, { ...rest, currentId: matchId });
+}
+
+export function prepareOnlyMatch(book: SeasonBook): SeasonBook {
+  const event = activeEvent(book);
+  if (event.currentId || event.schedule || event.initialPage?.length) return book;
+  const eligible = event.matches.filter(m => m.status !== 'finished' && !m.disposition);
+  return eligible.length === 1 ? chooseCurrent(book, eligible[0].id) : book;
 }
 
 export function nextMatchId(book: SeasonBook): string | undefined {
@@ -186,4 +193,10 @@ export function createBook(draft: GraphicDraft, library: LibraryState): SeasonBo
   }
   event.teamIds = includeTeams(event, event.matches);
   return { activeId: event.id, events: [event] };
+}
+
+// Imported choices refer to these fixtures and aliases, even before the next desktop poll.
+export function importContext(event: SeasonEvent, library: LibraryState) {
+  const fixtures = event.matches.map(({ customMedia: _media, customSponsors: _sponsors, ...match }) => match);
+  return JSON.stringify([event.id, event.currentId, fixtures, event.defaultStage, event.defaultMode, event.teamIds, event.mapIds, library]);
 }

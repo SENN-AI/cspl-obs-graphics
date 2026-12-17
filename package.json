@@ -1,13 +1,13 @@
 {
   "name": "cspl-obs-graphics",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.5",
   "description": "单机赛事导播台与 OBS 图形输出",
   "private": true,
   "type": "module",
   "license": "MIT",
   "author": "CSPL",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "npm run build && electron .",
@@ -15,13 +15,15 @@
     "start": "electron .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "check": "npm run typecheck && npm run lint && npm run check:contracts && npm test && npm run build",
+    "check:contracts": "node scripts/check-repo-contracts.mjs",
     "export:check": "node scripts/check-export-runtime.mjs",
     "export:install": "playwright install chromium",
     "setup": "npm run build",
     "test:e2e": "tsx scripts/verify-desktop.mjs",
-    "lint": "eslint src desktop server tests scripts vite.config.ts",
+    "test:remote": "tsx scripts/verify-remote.mjs",
+    "lint": "eslint src desktop server tests scripts vite.config.ts senn.js",
     "test:legacy": "vite build --mode legacy --outDir work/legacy-dist && node scripts/verify-source.mjs",
     "test:soak": "tsx scripts/verify-desktop.mjs --soak",
     "dist:win": "npm run build && install-electron && electron-builder --win nsis --x64 --publish never --config.electronDist=node_modules/electron/dist"
@@ -32,13 +34,16 @@
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",
     "multer": "^2.0.2",
+    "qrcode.react": "^4.2.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
+    "@peculiar/x509": "1.14.3",
     "@types/express": "^5.0.3",
     "@types/multer": "^2.0.0",
     "@types/node": "24.19.5",
@@ -49,8 +54,11 @@
     "electron-builder": "26.18.0",
     "esbuild": "0.27.7",
     "eslint": "9.39.5",
+    "jsqr": "^1.4.0",
     "playwright": "^1.55.0",
+    "pngjs": "^7.0.0",
     "prettier": "3.10.2",
+    "reflect-metadata": "0.2.2",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
     "typescript-eslint": "8.75.0",
@@ -74,6 +82,8 @@
       "dist/**/*",
       "build/**/*.cjs",
       "build/**/*.mjs",
+      "build/remote.js",
+      "build/remote.css",
       "server/index.mjs",
       "server/state-*.mjs",
       "server/export-runtime.mjs",

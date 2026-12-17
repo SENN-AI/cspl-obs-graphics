@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fixture, seed, launch, until } from './desktop-harness.mjs'
+
+export async function verifySyncedOutput(port, exe) {
+  const root = await fixture()
+  await seed(root)
+  const file = path.join(root, 'data/state.json')
+  const old = JSON.parse(await readFile(file, 'utf8'))
+  old.previousLive = { ...structuredClone(old.live), revision: 4, template: 'matchup' }
+  delete old.previousLive.match.bestOf
+  await writeFile(file, JSON.stringify(old))
+  const a = await launch(root, port, exe)
+  const { w, action, call, raw, monitor, log } = a
+  const click = (name) => w.getByRole('button', { name, exact: true }).click()
+  const save = ({ revision, studio }) => call('studio', { revision, studio }, 'PUT')
+  await a.run(async () => {
+    assert((await monitor()).restoreError)
+    assert.equal((await raw('action', { action: 'restore', payload: { expected: 4 } })).status, 422)
+    const initial = await call('studio')
+    const event = initial.studio.book.events[0]
+    const other = { ...structuredClone(event), id: 'alternate', name: '另一赛事', matches: [], currentId: '' }
+    initial.studio.book.events.push(other)
+    event.profile.actions = ['show', 'replay'].map((id) => ({
+      id, label: id, steps: [{ kind: 'local', action: 'ending', delayMs: 0 }],
+    }))
+    await save(initial)
+    await action('bp', { hidden: true })
+    await action('next')
+    const synced = (await monitor()).live
+    for (const key of ['show', 'replay']) {
+      const mapped = await raw('action', { action: key })
+      assert.equal(mapped.status, 409)
+      assert(mapped.data.warnings.some((line) => line.includes('结束')))
+      assert.deepEqual((await monitor()).live, synced)
+    }
+    const prompt = w.getByRole('alertdialog')
+    const next = await call('studio')
+    for (const label of ['显示原场已同步版…', '重播原场 BP…']) {
+      await click(label)
+      await prompt.getByText(/只恢复已同步/).waitFor()
+      await prompt.getByRole('button', { name: '取消' }).click()
+      await prompt.waitFor({ state: 'hidden' })
+      assert(!(await monitor()).live.visible)
+    }
+    next.studio.book.events[0].currentId = event.matches[0].id
+    await save(next)
+    await w.getByRole('button', { name: '显示BP', exact: true }).click()
+    await until(async () => (await monitor()).live.visible, '仅显示已同步的 BP')
+    assert.equal((await monitor()).live.revision, synced.revision)
+    assert.equal((await monitor()).live.template, 'bp')
+    await w.locator('.transport').getByRole('button', { name: '急停：立即隐藏画面、停音并中断 BP 与动作', exact: true }).click()
+    await until(async () => !(await monitor()).live.visible, '恢复后底栏急停隐藏 BP')
+    await click('赛程')
+    const first = async () => (await call('studio')).studio.book.events[0].matches[0]
+    await w.getByLabel('内部备注', { exact: true }).fill('刚保存的备注')
+    await until(async () => (await first()).note === '刚保存的备注', '备注已保存')
+    await click('导赛程')
+    const input = w.locator('.ss-split textarea')
+    const text = '2026-12-12 19:00 星火 vs 北辰 BO3'
+    await input.fill(text)
+    const changed = await call('studio')
+    changed.studio.book.activeId = other.id
+    await save(changed)
+    await w.locator('.inline-message').filter({ hasText: '另一个窗口切换了赛事' }).waitFor()
+    await click('撤销')
+    await until(async () => (await first()).note === event.matches[0].note, '仅撤销原赛事备注')
+    await w.locator('.save-label[data-saving=false] .schedule-pending').waitFor()
+    assert.equal(await input.inputValue(), text)
+    assert.equal((await call('studio')).studio.book.activeId, other.id)
+    await click('返回')
+    await prompt.getByRole('button', { name: '放弃输入' }).click()
+    await until(async () => (await w.getByLabel('赛事与赛季').inputValue()) === other.id, '放弃输入后载入另一赛事')
+    assert(!(await monitor()).live.visible)
+    await log('synced-output', { preserveEditor: true, nativeDisplay: true, corruptFormat: true })
+  })
+}
+
+export async function verifyStaging(port, exe) {
+  const root = await fixture()
+  await seed(root)
+  const file = path.join(root, 'data/state.json')
+  const old = JSON.parse(await readFile(file, 'utf8'))
+  old.previousLive = { ...old.live, revision: 4, template: 'matchup', card: 'opening' }
+  delete old.previousLive.brand
+  await writeFile(file, JSON.stringify(old))
+  const a = await launch(root, port, exe)
+  const { w, action, call, raw, monitor, log } = a
+  const click = (name) => w.getByRole('button', { name, exact: true }).click()
+  await a.run(async () => {
+    const initial = await call('studio')
+    assert.equal(initial.previous, undefined)
+    assert.equal((await raw('action', { action: 'restore', payload: { expected: 4 } })).status, 422)
+    assert.deepEqual((await monitor()).live, initial.live)
+    const event = initial.studio.book.events[0]
+    event.profile.actions.push({
+      id: 'opening', label: '开场', steps: ['opening', 'show'].map((action) => ({ kind: 'local', action, delayMs: 0 })),
+    })
+    for (const item of event.matches.slice(0, 2)) {
+      item.customMedia = structuredClone(event.profile.media)
+      item.customMedia.playlists.pause[0].id = 'music-' + item.id
+    }
+    await call('studio', { revision: initial.revision, studio: initial.studio }, 'PUT')
+    await action('opening', { hidden: true })
+    const hidden = await monitor()
+    assert.equal(hidden.live.card, 'opening')
+    assert(!hidden.live.visible)
+    await action('opening')
+    assert((await monitor()).live.visible)
+    await w.locator('.panic').click()
+    await until(async () => !(await monitor()).live.visible, '急停隐藏开场')
+    await click('赛程')
+    await click('清 BP')
+    await click('确认清除')
+    const first = (s) => s.studio.book.events[0].matches[0]
+    await until(async () => !first(await call('studio')).bp, '保存清 BP')
+    const edited = await call('studio')
+    first(edited).teamB = { name: 'Charlie', id: 'temporary-charlie' }
+    await call('studio', { revision: edited.revision, studio: edited.studio }, 'PUT')
+    await w.locator('.panic').click()
+    await w.locator('.ss-editor h2').filter({ hasText: 'Charlie' }).waitFor()
+    await click('撤销')
+    await w.getByText(/无法撤销，请重核 BP/).waitFor()
+    assert(!first(await call('studio')).bp)
+    const allowed = Promise.withResolvers()
+    let held
+    const pauseSave = (route) => {
+      if (held || route.request().method() !== 'PUT') return route.continue()
+      held = allowed.promise.then(() => route.continue())
+      return held
+    }
+    await w.route('**/api/studio', pauseSave)
+    try {
+      await w.getByLabel('内部备注', { exact: true }).fill('准备期间的本机备注')
+      await click('直播台')
+      await click('混音')
+      await click('暂停播放')
+      await until(() => !!held, '混音等待草稿保存')
+      const next = await call('studio')
+      const other = next.studio.book.events[0]
+      other.currentId = other.matches[1].id
+      await call('studio', { revision: next.revision, studio: next.studio }, 'PUT')
+    } finally {
+      allowed.resolve()
+      await held
+      await w.unroute('**/api/studio', pauseSave)
+    }
+    await w.locator('.inline-message').filter({ hasText: '准备内容已改变' }).waitFor()
+    assert.equal(first(await call('studio')).note, '准备期间的本机备注')
+    assert(!(await monitor()).live.visible)
+    assert(!a.errors.length)
+    await log('staging', { hiddenSync: true, noStaleMixer: true, bpGuard: true, cardGuard: true })
+  })
+}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Palette, Square, X } from 'lucide-react'
 import type { Question } from '../shared/desktop'
 
@@ -25,6 +25,25 @@ export function useQuestion() {
   return { question, ask, answer }
 }
 
+const ExitContext = createContext<(() => void) | null>(null)
+
+export function DialogLayer({ children }: { children: ReactNode }) {
+  const previous = useRef<ReactNode>(null)
+  const [, finish] = useState(0)
+  useLayoutEffect(() => {
+    if (children) previous.current = children
+  }, [children])
+  const clear = () => {
+    previous.current = null
+    finish((v) => v + 1)
+  }
+  return (
+    <ExitContext.Provider value={children ? null : clear}>
+      {children || previous.current}
+    </ExitContext.Provider>
+  )
+}
+
 type FrameProps = { title: string; cancel: () => void; stop: () => void }
 
 export function StudioDialog({
@@ -35,18 +54,31 @@ export function StudioDialog({
   mode,
 }: FrameProps & { children: ReactNode; mode: 'import' | 'decision' | 'color' }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const exit = useContext(ExitContext)
   useLayoutEffect(() => {
     const dialog = ref.current!
+    if (exit) {
+      let active = true
+      const animations = dialog.getAnimations()
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+        if (active) exit()
+      })
+      return () => {
+        active = false
+      }
+    }
     dialog.showModal()
     const initial = { import: 'textarea', decision: '.dismiss', color: 'input' }
     dialog.querySelector<HTMLElement>(initial[mode])?.focus({ preventScroll: true })
     return () => dialog.close()
-  }, [mode])
+  }, [mode, exit])
 
   return (
     <dialog
       ref={ref}
       className="shade"
+      inert={!!exit}
+      aria-hidden={exit ? true : undefined}
       aria-label={title}
       aria-modal="true"
       aria-describedby={mode === 'decision' ? 'question-body' : undefined}
@@ -57,9 +89,15 @@ export function StudioDialog({
       }}
     >
       <div className={mode === 'import' ? 'dialog ss-panel' : 'dialog decision'}>{children}</div>
-      <button className="panic safety" onClick={stop}>
+      <button
+        type="button"
+        className="panic safety"
+        title="立即隐藏画面、停音并中断 BP 与动作"
+        aria-label="急停：立即隐藏画面、停音并中断 BP 与动作"
+        onClick={stop}
+      >
         <Square />
-        紧急停止
+        急停
       </button>
     </dialog>
   )
@@ -82,7 +120,7 @@ export function Decision({
       <header>
         <AlertTriangle />
         <h2>{title}</h2>
-        <button aria-label="关闭对话框" onClick={cancel}>
+        <button type="button" aria-label="关闭" onClick={cancel}>
           <X />
         </button>
       </header>
@@ -92,11 +130,11 @@ export function Decision({
         ))}
       </div>
       <footer>
-        <button className="dismiss" onClick={cancel}>
+        <button type="button" className="dismiss" onClick={cancel}>
           {action ? '取消' : '知道了'}
         </button>
         {action && (
-          <button className={danger ? 'destructive' : 'primary'} onClick={() => answer(true)}>
+          <button type="button" className={danger ? 'destructive' : 'primary'} onClick={() => answer(true)}>
             {action}
           </button>
         )}
@@ -120,67 +158,70 @@ export function ThemeColor({
   const color = valid ? '#' + draft.slice(-6).toLowerCase() : value
   return (
     <>
-      <button aria-label="主题色" onClick={() => edit(value)}>
+      <button type="button" aria-label="主题色" onClick={() => edit(value)}>
         <span className="swatch" style={{ background: value }} /> 主题色
       </button>
-      {draft !== undefined && (
-        <StudioDialog mode="color" title="主题色" cancel={cancel} stop={stop}>
-          <header>
-            <Palette />
-            <h2>主题色</h2>
-            <button aria-label="关闭对话框" onClick={cancel}>
-              <X />
-            </button>
-          </header>
-          <label className="inline">
-            <span className="swatch" style={{ background: color }} />
-            色值
-            <input
-              value={draft}
-              aria-invalid={!valid}
-              aria-describedby={!valid ? 'color-hint' : undefined}
-              maxLength={7}
-              placeholder="#ff5a00"
-              onChange={(e) => edit(e.target.value)}
-            />
-          </label>
-          {!valid && <small id="color-hint">请填写六位十六进制色值，例如 #ff5a00。</small>}
-          {['红', '绿', '蓝'].map((channel, i) => {
-            const start = 1 + i * 2
-            const amount = parseInt(color.slice(start, start + 2), 16)
-            return (
-              <label className="color-channel" key={channel}>
-                {channel}
-                <input
-                  type="range"
-                  aria-label={channel}
-                  min={0}
-                  max={255}
-                  value={amount}
-                  onChange={(e) => {
-                    const hex = e.target.valueAsNumber.toString(16).padStart(2, '0')
-                    edit(color.slice(0, start) + hex + color.slice(start + 2))
-                  }}
-                />
-                <span>{amount}</span>
-              </label>
-            )
-          })}
-          <footer>
-            <button onClick={cancel}>取消</button>
-            <button
-              className="primary"
-              disabled={!valid}
-              onClick={() => {
-                apply(color)
-                cancel()
-              }}
-            >
-              应用主题色
-            </button>
-          </footer>
-        </StudioDialog>
-      )}
+      <DialogLayer>
+        {draft !== undefined && (
+          <StudioDialog mode="color" title="主题色" cancel={cancel} stop={stop}>
+            <header>
+              <Palette />
+              <h2>主题色</h2>
+              <button type="button" aria-label="关闭" onClick={cancel}>
+                <X />
+              </button>
+            </header>
+            <label className="inline" data-unsaved={draft !== value} data-entry="color">
+              <span className="swatch" style={{ background: color }} />
+              色值
+              <input
+                value={draft}
+                aria-invalid={!valid}
+                aria-describedby={!valid ? 'color-hint' : undefined}
+                maxLength={7}
+                placeholder="#ff5a00"
+                onChange={(e) => edit(e.target.value)}
+              />
+            </label>
+            {!valid && <small id="color-hint">请填 6 位十六进制色值，如 #ff5a00。</small>}
+            {['红', '绿', '蓝'].map((channel, i) => {
+              const start = 1 + i * 2
+              const amount = parseInt(color.slice(start, start + 2), 16)
+              return (
+                <label className="color-channel" key={channel}>
+                  {channel}
+                  <input
+                    type="range"
+                    aria-label={channel}
+                    min={0}
+                    max={255}
+                    value={amount}
+                    onChange={(e) => {
+                      const hex = e.target.valueAsNumber.toString(16).padStart(2, '0')
+                      edit(color.slice(0, start) + hex + color.slice(start + 2))
+                    }}
+                  />
+                  <span>{amount}</span>
+                </label>
+              )
+            })}
+            <footer>
+              <button type="button" onClick={cancel}>取消</button>
+              <button
+                type="button"
+                className="primary"
+                disabled={!valid}
+                onClick={() => {
+                  apply(color)
+                  cancel()
+                }}
+              >
+                应用
+              </button>
+            </footer>
+          </StudioDialog>
+        )}
+      </DialogLayer>
     </>
   )
 }

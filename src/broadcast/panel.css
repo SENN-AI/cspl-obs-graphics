@@ -9,6 +9,8 @@
   background: var(--bc-bg);
   color: var(--bc-text);
   padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--bc-line);
+  border-radius: var(--radius, 8px);
   min-width: 0;
   overflow-wrap: anywhere;
   font: 14px/1.5 var(--font-cn, 'Microsoft YaHei', sans-serif);
@@ -22,9 +24,57 @@
   border-top: 1px solid var(--bc-line);
 }
 .bcast-panel .bcast-target { margin-top: 0; }
-.bcast-panel summary { cursor: pointer; padding: 5px 0; font-weight: 600; }
+.bcast-panel summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  padding: 8px 12px;
+  font-weight: 600;
+  background: var(--key-subtle, #ffffff08);
+  border: 1px solid var(--bc-line);
+  border-radius: calc(var(--radius, 6px) - 2px);
+  color: var(--bc-text);
+}
+.bcast-panel summary::-webkit-details-marker { display: none; }
+.bcast-panel summary::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.8px solid var(--bc-muted);
+  border-bottom: 1.8px solid var(--bc-muted);
+  transform: rotate(-45deg);
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+.bcast-panel details[open] > summary::after {
+  transform: rotate(45deg);
+  border-color: var(--bc-accent);
+}
+.bcast-panel summary:hover {
+  background: var(--hover, #292929);
+  border-color: var(--edge, #555);
+}
 .bcast-panel summary small { margin-inline-start: 8px; font-weight: 400; }
-.bcast-panel details[open] > summary { margin-bottom: 8px; }
+.bcast-panel details[open] > summary { margin-bottom: 10px; }
+.bcast-panel .broadcast-advanced {
+  margin-top: 16px;
+  padding: 10px 12px;
+  background: var(--field, var(--bc-bg));
+  border: 1px solid var(--bc-line);
+  border-radius: calc(var(--radius, 6px));
+}
+.bcast-panel .broadcast-advanced > summary {
+  line-height: 1.45;
+}
+.bcast-panel .broadcast-advanced[open] > summary { margin-bottom: 8px; }
+.bcast-panel .broadcast-advanced-note { margin-bottom: 2px; }
+.bcast-panel .broadcast-advanced .bcast-section {
+  margin-top: 12px;
+  padding-top: 12px;
+}
 .bcast-panel .bcast-title { font-size: 16px; }
 .bcast-panel .bcast-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bcast-panel .bcast-row:has(> label:not(.bcast-toggle)) { align-items: end; }
@@ -36,35 +86,83 @@
   gap: 10px;
   align-items: end;
 }
-.bcast-panel .bcast-readings { align-items: start; }
+.bcast-panel .bcast-readings { align-items: start; cursor: default; }
 .bcast-panel .bcast-readings strong { display: block; font-variant-numeric: tabular-nums; }
-.bcast-panel .bcast-step { background: var(--field, #080808); padding: 12px; }
+.bcast-panel .bcast-step {
+  background: var(--field, #080808);
+  border: 1px solid var(--bc-line);
+  border-radius: calc(var(--radius, 6px) - 2px);
+  padding: 12px;
+}
 .bcast-panel .bcast-result { display: grid; grid-template-columns: 4em 1fr; padding: 4px 0; }
 .bcast-panel label { display: grid; gap: 6px; color: var(--bc-muted); font-size: 13px; }
-.bcast-panel label.bcast-toggle { display: inline-flex; align-items: center; min-height: 36px; cursor: pointer; }
-.bcast-panel .bcast-toggle input { width: 16px; height: 16px; accent-color: var(--bc-accent); }
+.bcast-panel label.bcast-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border: 1px solid var(--bc-line);
+  border-radius: calc(var(--radius, 6px) - 2px);
+  background: var(--key-subtle, #ffffff08);
+  color: var(--bc-text);
+  cursor: pointer;
+}
+.bcast-panel label.bcast-toggle:hover {
+  background: var(--hover, #292929);
+  border-color: var(--edge, #555);
+}
+.bcast-panel .bcast-toggle input { width: 16px; height: 16px; accent-color: var(--bc-accent); cursor: pointer; }
 .bcast-panel p, .bcast-panel small { margin: 0; color: var(--bc-muted); font-size: 13px; }
 .bcast-panel :is(button, input:not([type=checkbox]), select) {
   padding: 7px 10px;
   background: var(--field, #191919);
   color: var(--bc-text);
   border: 1px solid var(--edge, #414141);
-  border-radius: 4px;
-  min-height: 38px;
+  border-radius: calc(var(--radius, 6px) - 3px);
+  min-height: 36px;
   font: inherit;
   font-size: 14px;
   max-width: 100%;
 }
 .bcast-panel :is(input:not([type=checkbox]), select) { width: 100%; }
-.bcast-panel button { cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.bcast-panel select { cursor: pointer; }
+.bcast-panel button {
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--key, #1e1e1e);
+  box-shadow: var(--key-shadow, none);
+}
 .bcast-panel button svg { vertical-align: middle; }
-.bcast-panel button.bcast-main { background: var(--bc-text); color: var(--studio-panel, #080808); font-weight: 600; }
-.bcast-panel button:hover:not(:disabled) { border-color: var(--bc-accent); }
+.bcast-panel button.bcast-main {
+  background: var(--cta, var(--bc-text));
+  color: var(--on-cta, var(--studio-panel, #080808));
+  border-color: transparent;
+  font-weight: 650;
+}
+.bcast-panel button.bcast-main:hover:not(:disabled) {
+  background: var(--cta-hover, var(--bc-text));
+  color: var(--on-cta, var(--studio-panel, #080808));
+  border-color: transparent;
+}
+.bcast-panel button:hover:not(:disabled) {
+  background: var(--hover, #292929);
+  border-color: var(--bc-accent);
+}
 .bcast-panel :is(button, input, select, summary):focus-visible { outline: 2px solid var(--bc-accent); outline-offset: 2px; }
-.bcast-panel :is(button, input, select):disabled { background: var(--field, #181818); color: var(--sub, #93938f); cursor: default; opacity: 1; border-color: var(--bc-line); }
-.bcast-panel .bcast-alert { color: var(--bc-accent); }
+.bcast-panel :is(button, input, select):disabled {
+  background: var(--field, #181818);
+  color: var(--sub, #93938f);
+  cursor: not-allowed;
+  opacity: .52;
+  border-color: var(--bc-line);
+  box-shadow: none;
+}
+.bcast-panel .bcast-alert { color: var(--warning, var(--bc-accent)); }
 @container (max-width: 400px) {
   .bcast-panel .bcast-fields, .bcast-panel .bcast-readings { grid-template-columns: 1fr; }
   .bcast-panel label.bcast-grow { flex-basis: 100%; }
   .bcast-panel .bcast-step { padding: 8px; }
+  .bcast-panel .broadcast-advanced { padding: 8px 10px; }
 }

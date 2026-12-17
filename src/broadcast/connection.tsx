@@ -109,7 +109,7 @@ export function Connection(props: ConnectionProps) {
     }
   }
 
-  return <div className="bcast-stack">
+  return <div className="bcast-stack" data-entry="password" data-unsaved={!!password} data-saving-password={saving}>
     <div className="bcast-row">
       <strong className="bcast-title bcast-grow">OBS 联动</strong>
       <span role="status">{!config.enabled ? '已关闭' : connected ? '已连接' : '未连接'}</span>
@@ -117,7 +117,6 @@ export function Connection(props: ConnectionProps) {
         <input type="checkbox" checked={config.enabled} disabled={saving} onChange={event => {
           const enabled = event.target.checked;
           if (!enabled) {
-            setPassword('');
             setClearing(false);
             void execute('obs:disconnect');
           }
@@ -125,6 +124,10 @@ export function Connection(props: ConnectionProps) {
         }} />启用联动
       </label>
     </div>
+    {!config.enabled && password && <div className="bcast-row">
+      <span>密码尚未保存，仅保留在本窗口。重新启用联动可继续编辑。</span>
+      <button type="button" disabled={saving} onClick={() => setPassword('')}>放弃密码输入</button>
+    </div>}
     {!config.enabled ? <p>默认动作仅在本地执行。开启后可连接本机 OBS WebSocket 5.x。</p> : <>
       <div className="bcast-fields">
         <label>本机地址
@@ -148,17 +151,17 @@ export function Connection(props: ConnectionProps) {
         </label>
         <button type="button" disabled={busy || !password} onClick={() => void updatePassword(password)}>保存密码</button>
         {clearing ? <>
-          <button type="button" disabled={busy} className="bcast-alert" onClick={() => void updatePassword('')}>确认清除密码</button>
+          <button type="button" disabled={busy} className="bcast-alert" onClick={() => void updatePassword('')}>确认清除</button>
           <button type="button" onClick={() => setClearing(false)}>取消</button>
         </> : <button type="button" disabled={busy || !!password} onClick={() => setClearing(true)}>清除密码</button>}
       </div>
       <div className="bcast-row">
         <button type="button" className="bcast-main" disabled={busy || !portValid || !!password}
-          onClick={() => void execute('obs:check')}>{status?.busy === 'obs:check' ? '正在检查…' : '检查连接'}</button>
-        {connected && <button type="button" disabled={busy} onClick={() => void execute('obs:disconnect')}>断开连接</button>}
-        {password && <small>请先保存密码或清空输入框</small>}
+          onClick={() => void execute('obs:check')}>{status?.busy === 'obs:check' ? '检查中…' : '检查连接'}</button>
+        {connected && <button type="button" disabled={busy} onClick={() => void execute('obs:disconnect')}>断开</button>}
+        {password && <small>请先保存密码或清空输入</small>}
       </div>
-      {status?.obsError && <p className="bcast-alert" role="alert">{status.obsError}</p>}
+      {status?.obsError && <p className="bcast-alert" role="alert">上次联动 · {status.obsError}</p>}
       {connected && status?.overview && <>
         <Diagnostic info={status.overview} />
         <Sources {...props} />

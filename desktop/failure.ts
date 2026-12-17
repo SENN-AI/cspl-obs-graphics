@@ -20,6 +20,7 @@ export function showFailure(
           icon,
           webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
         })
+  win.webContents.setAudioMuted(true)
   const text = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const nonce = randomBytes(16).toString('base64')
   const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">

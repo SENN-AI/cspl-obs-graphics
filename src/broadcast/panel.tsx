@@ -10,20 +10,23 @@ function Receipt({ status, execute }: { status: BroadcastStatus | null; execute:
   if (!receipt && !status?.busy) return null;
   return <div className="bcast-section bcast-stack">
     <div className="bcast-row">
-      <strong className="bcast-grow">{receipt ? `动作回执 · ${receipt.label}` : '正在连接 OBS…'}</strong>
-      {status?.busy && <button type="button" className="bcast-alert" onClick={() => void execute('emergency')}>紧急停止</button>}
+      <strong className="bcast-grow">{receipt ? `动作回执 · ${receipt.label}` : '连接 OBS 中…'}</strong>
+      {status?.busy && <button type="button" className="bcast-alert"
+        title="立即隐藏画面、停音并中断 BP 与动作"
+        aria-label="急停：立即隐藏画面、停音并中断 BP 与动作"
+        onClick={() => void execute('emergency')}>急停</button>}
     </div>
     <div aria-live="polite">
       {receipt?.steps.map((step, index) => <div key={index} className="bcast-result">
-        <span className={step.state === 'failed' || step.state === 'running' ? 'bcast-alert' : ''}>{states[step.state]}</span>
+        <span key={step.state} className={step.state === 'failed' || step.state === 'running' ? 'bcast-alert' : ''}>{states[step.state]}</span>
         <span>{index + 1}　{step.label}{step.error && <p className="bcast-alert">{step.error}</p>}</span>
       </div>)}
     </div>
     {(status?.canRetry || status?.canLocal) && <>
-      <small>仅恢复此回执中的步骤。重试不会补跑未执行的步骤，执行新动作将替换回执。</small>
+      <small>仅恢复本次回执中的步骤；重试不补跑未执行步骤，新动作会替换回执。</small>
       <div className="bcast-row">
-        {status.canRetry && <button type="button" disabled={!!status.busy} onClick={() => void execute('retry')}>仅重试失败步骤</button>}
-        {status.canLocal && <button type="button" disabled={!!status.busy} onClick={() => void execute('local-only')}>仅执行剩余本地步骤</button>}
+        {status.canRetry && <button type="button" disabled={!!status.busy} onClick={() => void execute('retry', { recoveryId: status.recoveryId })}>重试失败步</button>}
+        {status.canLocal && <button type="button" disabled={!!status.busy} onClick={() => void execute('local-only', { recoveryId: status.recoveryId })}>仅跑剩余本地步</button>}
       </div>
     </>}
   </div>;
@@ -41,6 +44,10 @@ export function BroadcastPanel({ run, ...props }: PanelProps) {
   return <section className="bcast-panel" aria-label="OBS 与动作">
     <Connection {...props} execute={execute} />
     <Receipt status={status} execute={execute} />
-    <Actions {...props} execute={execute} />
+    <details className="broadcast-advanced">
+      <summary>高级：动作编排（常规直播无需配置）</summary>
+      <p className="broadcast-advanced-note">常规直播用直播台预设即可；仅需串多步、加延时或联动 OBS 场景时在此编排。</p>
+      <Actions {...props} execute={execute} />
+    </details>
   </section>;
 }

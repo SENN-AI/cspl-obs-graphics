@@ -4,7 +4,15 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
-import { defaultAppearance, isAppearance, type Question } from '../src/shared/desktop'
+import {
+  defaultAppearance,
+  isAppearance,
+  mergeSettings,
+  normalizeAppearance,
+  type Appearance,
+  type LocalSettings,
+  type Question,
+} from '../src/shared/desktop'
 
 const repository = 'SENN-AI/senn-studio'
 const releasesUrl = `https://github.com/${repository}/releases`
@@ -48,15 +56,21 @@ type Local = typeof defaults & {
   obsKey?: string
   externalKey?: string
 }
-export function preferences(profile: string, isolated: string | undefined) {
+export function protectedLibraries(profile: string) {
+  const { root, pending, moveTo } = readJson<Partial<Local>>(path.join(profile, 'machine.json'), {})
+  return [profile, root, pending, moveTo].filter((dir): dir is string => !!dir)
+}
+export function preferences(profile: string, isolated: string | undefined, protectedRoots: string[], version = app.getVersion()) {
   const file = path.join(profile, 'machine.json')
   let config: Local = { ...defaults, ...readJson(file, {}) }
+  config.appearance = normalizeAppearance(config.appearance)
   const original = config.root || isolated || path.join(profile, 'Library')
   let root = original
   let warning = ''
   let migratingLegacy = false
   let secretWarning = ''
   function checkRoot(dest: string) {
+    for (const dir of protectedRoots) separate(dir, dest)
     if (app.isPackaged) separate(path.dirname(process.execPath), dest)
   }
   function activate() {
@@ -101,7 +115,7 @@ export function preferences(profile: string, isolated: string | undefined) {
   }
   const encrypt = async (value: string) => {
     if (!value) return ''
-    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error('Windows 密钥服务不可用')
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error('系统密钥服务不可用')
     return (await safeStorage.encryptStringAsync(value)).toString('base64')
   }
   const decrypt = async (value?: string) => {
@@ -109,7 +123,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     try {
       return (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result
     } catch {
-      secretWarning = 'Windows 无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。'
+      secretWarning = '系统无法读取联动密钥。请重新保存 OBS 密码或更换本机控制密钥。'
       return ''
     }
   }
@@ -121,21 +135,25 @@ export function preferences(profile: string, isolated: string | undefined) {
     }
   }
   let conflicts: string[] = []
+  let bound = false
   function bind(trigger: (action: string) => void) {
     globalShortcut.unregisterAll()
+    bound = false
     conflicts = []
     if (!config.enabled) return
-    for (const [action, key] of Object.entries(config.keys)) {
+    for (const [action, key] of Object.entries({ emergency: config.keys.emergency, ...config.keys })) {
       if (!key) continue
       try {
-        if (!globalShortcut.register(key, () => trigger(action))) conflicts.push(key)
+        if (globalShortcut.register(key, () => trigger(action))) bound = true
+        else conflicts.push(key)
       } catch {
         conflicts.push(key)
       }
     }
   }
+  const currentAppearance = (): Appearance => config.appearance
   const info = () => ({
-    appearance: isAppearance(config.appearance) ? config.appearance : defaultAppearance,
+    appearance: currentAppearance(),
     enabled: config.enabled,
     keys: config.keys,
     startAtLogin: config.startAtLogin,
@@ -144,7 +162,7 @@ export function preferences(profile: string, isolated: string | undefined) {
     root,
     warning: secretWarning || warning,
     nextRoot: config.moveTo ?? config.pending,
-    version: app.getVersion(),
+    version,
     freeGB: Math.floor((fs.statfsSync(root).bavail * fs.statfsSync(root).bsize) / 2 ** 30),
     passwordSet: !!config.obsKey,
   })
@@ -165,9 +183,16 @@ export function preferences(profile: string, isolated: string | undefined) {
       return
     }
     if (key === 'settings') {
-      const { enabled, keys, startAtLogin, external } = value as Local
-      if (!keys || !Object.values(keys).every((k) => typeof k === 'string' && k.length < 90))
-        throw Error('快捷键格式错误')
+      const { base, edit } = value as { base: LocalSettings; edit: LocalSettings }
+      for (const input of [base, edit]) {
+        if (!input?.keys || typeof input.keys !== 'object' || Array.isArray(input.keys) ||
+          !Object.values(input.keys).every((k) => typeof k === 'string' && k.length < 90) ||
+          ![input.enabled, input.external, input.startAtLogin].every((v) => typeof v === 'boolean'))
+          throw Error('请重新读取本机设置后再保存')
+      }
+      const merged = mergeSettings(base, edit, config)
+      if (merged.conflict) throw Error('另一窗口已更改快捷键，未保存。请核对最新快捷键。')
+      const { enabled, keys, startAtLogin, external } = merged.value
       update({
         enabled,
         keys,
@@ -194,7 +219,7 @@ export function preferences(profile: string, isolated: string | undefined) {
         .readdirSync(logDir)
         .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
         .map((name) => fs.readFileSync(path.join(logDir, name), 'utf8'))
-      writeJson(dest.filePath, { version: app.getVersion(), arch: process.arch, logs })
+      writeJson(dest.filePath, { version, arch: process.arch, logs })
       return '日志已导出'
     }
     if (['migrate', 'backup', 'relocate'].includes(key)) {
@@ -241,8 +266,10 @@ export function preferences(profile: string, isolated: string | undefined) {
     fallback,
     logDir,
     secrets,
+    hasShortcuts: () => bound,
     bind,
     command,
+    currentAppearance,
     info,
   }
 }

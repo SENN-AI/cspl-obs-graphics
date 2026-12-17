@@ -56,9 +56,9 @@ describe('赛事工作区和草稿投影', () => {
     const html = renderToStaticMarkup(createElement(SeasonPanel, {
       book, library, onChange() { throw new Error('意外写入'); }, notify() { throw new Error('意外通知'); },
     }));
-    expect(html).toContain('导入赛程');
-    expect(html).toContain('快速导入 BP');
-    expect(html).toContain('添加新场次');
+    expect(html).toContain('导赛程');
+    expect(html).toContain('快导 BP');
+    expect(html).toContain('+ 新场次');
   });
 
   it('旧草稿去重，保留本场 BP、阶段、素材和季名，复制配置不复制比赛', () => {
@@ -313,6 +313,9 @@ describe('真实 BP 解析器和联动', () => {
     expect(html.match(/role="tab"/g)).toHaveLength(2);
     expect(html).toContain('20:00');
     expect(html).toContain('aria-selected="true"');
+    expect(html).toContain(' Ban</span>');
+    expect(html).toContain(' Pick</span>');
+    expect(html).toContain('决胜图</span>');
     expect(html).toContain('内部备注');
     expect(html).not.toContain('<details');
     expect(html).not.toContain('内部比分');

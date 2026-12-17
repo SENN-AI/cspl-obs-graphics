@@ -1,7 +1,7 @@
 /* Operator UI. Broadcast artwork is scoped separately in styles.css. */
 .console-shell.product-console { --ui-text:#f2f2f0; --ui-secondary:#b3b3af; --ui-muted:#92928e; --ui-line:#292929; --ui-surface:#121212; min-height:100vh; height:auto; overflow:visible; padding:0 32px 120px; background:#0c0c0c; color:var(--ui-text); font-size:14px; line-height:1.5; }
 .product-console [hidden] { display:none !important; }
-.product-console button, .product-console .file-button { min-height:40px; padding:9px 14px; border:1px solid #383838; border-radius:4px; background:#1b1b1b; color:#dededb; font-size:14px; font-weight:500; letter-spacing:0; transition:transform 140ms cubic-bezier(.23,1,.32,1); }
+.product-console button, .product-console .file-button { min-height:40px; padding:9px 14px; border:1px solid #383838; border-radius:4px; background:#1b1b1b; color:#dededb; font-size:14px; font-weight:500; letter-spacing:0;  }
 .product-console button.primary { background:var(--orange); border-color:var(--orange); color:#111; font-weight:700; }
 .product-console button.quiet-button { border-color:transparent; background:transparent; color:var(--ui-secondary); }
 .product-console button:disabled { opacity:1; color:#858581; background:#181818; border-color:#292929; }
@@ -234,7 +234,8 @@
 .product-console .connection-banner { border:1px solid #76513a; background:#211a15; padding:18px 22px; }
 .product-console .connection-banner strong { font-weight:500; }
 .product-console .connection-banner p { font-size:13px; color:var(--ui-secondary); }
-.product-console .dialog-backdrop { position:fixed; inset:0; z-index:1000; display:grid; place-items:center; padding:24px; background:#000b; }
+.product-console .dialog-backdrop::backdrop { background:transparent; }
+.product-console .dialog-backdrop[open] { position:fixed; inset:0; margin:0; color:inherit; width:100%; height:100%; max-width:none; max-height:none; border:0; display:grid; place-items:center; padding:24px; background:#000b; }
 .product-console .product-dialog { width:min(620px,100%); max-height:85vh; overflow-y:auto; padding:28px; border:1px solid #454545; border-radius:8px; background:#171717; box-shadow:0 20px 90px #0008; }
 .product-console .dialog-heading { display:flex; align-items:start; gap:20px; justify-content:space-between; margin-bottom:20px; }
 .product-console .product-dialog h2 { padding:0; margin:6px 0 0; font-size:21px; line-height:1.5; font-weight:600; }
@@ -252,7 +253,6 @@
   .product-console button:not(:disabled):hover { background:#252525; border-color:#555; color:#fff; }
   .product-console button.primary:not(:disabled):hover { background:#ff7329; border-color:#ff7329; color:#111; }
   .product-console button.quiet-button:not(:disabled):hover,.product-console .console-view-tabs button:hover { background:transparent; border-color:transparent; color:#fff; }
-  .product-console button:not(:disabled):active:not(:focus-visible) { transform:scale(.97); }
   .product-console .team-library-card > summary:hover .team-edit-hint { color:var(--ui-text); }
 }
 @media (prefers-reduced-motion:reduce) {
@@ -295,6 +295,7 @@
   .product-console .preparation-layout { grid-template-columns:1fr; }
   .product-console .setup-progress { grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
   .product-console .setup-progress button { flex-direction:column; padding:8px 4px; align-items:center; gap:8px; }
+  .product-console .setup-progress b { width:27px; align-self:center; }
   .product-console .setup-progress strong { font-size:12px; }
   .product-console .setup-progress small,.product-console .setup-sidebar-note { display:none; }
   .product-console .setup-workspace { padding:22px 18px; }

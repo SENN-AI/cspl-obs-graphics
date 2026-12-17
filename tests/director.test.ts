@@ -2,16 +2,28 @@ import { afterEach, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { version } from '../package.json'
+import { defaults, preferences } from '../desktop/settings'
 import { copyLibrary, separate } from '../desktop/storage'
 import { createReadyState } from './fixtures'
-import { combine } from '../src/shared/reconcile.mjs'
+import { isAppearance, mergeSettings, normalizeAppearance } from '../src/shared/desktop'
+import { combine, combineStudio } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
-import { appendUploads, matchProfile, migrate, scene } from '../src/director/model'
-import { readState } from '../server/state-format.mjs'
+import { actionContext, appendUploads, matchProfile, migrate, scene } from '../src/director/model'
+import { canRestore, readState } from '../server/state-format.mjs'
 import { emptyPlayback, forMixer, forTemplate } from '../server/director/air.mjs'
 
 const scratch: string[] = []
+it('登录启动与快捷键分别合并，交换急停绑定时不从其他窗口拼接键位', () => {
+  const base = { enabled: true, startAtLogin: false, external: false, keys: { emergency: 'A', victory: 'B' } }
+  const current = { ...base, keys: { emergency: 'B', victory: 'A' }, external: true }
+  const edit = { ...base, startAtLogin: true }
+  expect(mergeSettings(base, edit, current)).toEqual({ conflict: false, value: { ...current, startAtLogin: true } })
+  expect(mergeSettings(base, { ...edit, enabled: false }, current).conflict).toBe(true)
+  expect(mergeSettings(base, { ...edit, keys: { emergency: 'C', victory: 'B' } }, current).conflict).toBe(true)
+  expect(mergeSettings(base, { ...edit, keys: current.keys }, current).conflict).toBe(false)
+})
 async function setup() {
   const dir = await mkdtemp(path.join(tmpdir(), 'cspl-director-'))
   scratch.push(dir)
@@ -28,6 +40,75 @@ afterEach(async () => {
       throw Error('验收目录无效')
     await rm(dir, { recursive: true })
   }
+})
+it.each([
+  ['dark', 'dark'],
+  ['light', 'light'],
+  ['titanium', 'dark'],
+  ['jade', 'dark'],
+  ['swiss', 'light'],
+  [undefined, 'dark'],
+  ['unknown', 'dark'],
+])('外观 %s 读入时归一为 %s，写入只接受新版枚举', (input, expected) => {
+  expect(normalizeAppearance(input)).toBe(expected)
+  expect(isAppearance(input)).toBe(input === 'dark' || input === 'light')
+})
+it.each([
+  ['jade', 'dark'],
+  ['titanium', 'dark'],
+  ['swiss', 'light'],
+  ['bad', 'dark'],
+])('加载旧外观 %s 后直接读取 %s，查询设置不改写原文件', async (appearance, expected) => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const original = JSON.stringify({ appearance }, null, 2)
+  await writeFile(file, original)
+  const prefs = preferences(dir, source, [], version)
+  expect(prefs.currentAppearance()).toBe(expected)
+  expect(prefs.info().appearance).toBe(expected)
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+it('取窗口底色时不重读配置，也不要求资料库已就绪', async () => {
+  const { dir, dest } = await setup()
+  const file = path.join(dir, 'machine.json')
+  await writeFile(file, JSON.stringify({ appearance: 'swiss' }))
+  const prefs = preferences(dir, dest, [], version)
+  await writeFile(file, JSON.stringify({ appearance: 'dark' }))
+  expect(prefs.currentAppearance()).toBe('light')
+})
+async function unexpectedPrompt(): Promise<never> {
+  throw Error('保存本机设置不应弹出确认框')
+}
+it.each(['jade', 'titanium', 'swiss', 'unknown'])('拒写外观 %s，保留内存和磁盘设置', async (appearance) => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const original = JSON.stringify({ appearance: 'swiss' })
+  await writeFile(file, original)
+  const prefs = preferences(dir, source, [], version)
+  await expect(prefs.command('appearance', appearance, unexpectedPrompt)).rejects.toThrow('未知的界面外观')
+  expect(prefs.currentAppearance()).toBe('light')
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+it('首次启动默认暗黑，切换浅白后内存、设置和重启读取一致', async () => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const prefs = preferences(dir, source, [], version)
+  expect(prefs.currentAppearance()).toBe('dark')
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(prefs.command('appearance', 'light', unexpectedPrompt)).resolves.toBe('light')
+  expect(prefs.currentAppearance()).toBe('light')
+  expect(prefs.info().appearance).toBe('light')
+  expect(JSON.parse(await readFile(file, 'utf8')).appearance).toBe('light')
+  expect(preferences(dir, source, [], version).currentAppearance()).toBe('light')
+})
+it('用户保存其他本机设置时一并写回归一后的外观', async () => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  await writeFile(file, JSON.stringify({ appearance: 'swiss' }))
+  const prefs = preferences(dir, source, [], version)
+  const edit = { ...defaults, startAtLogin: true }
+  await prefs.command('settings', { base: defaults, edit }, unexpectedPrompt)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ appearance: 'light', startAtLogin: true })
 })
 it('复制、读取和校验旧库不改原文，导出文件随迁，损坏引用可识别', async () => {
   const { source, dest, file } = await setup()
@@ -85,6 +166,85 @@ it('撤销只反向应用自己的字段，保留另一窗口的变更，同字�
   c[0].stage = '4'
   expect(() => combine(a, b, c)).toThrow()
   expect(combine(a, b, c, '', true)).toEqual(current)
+})
+it('提示曲只核对场次、实际曲目与动作，画面和跨场宏仍核对准备内容', () => {
+  const original = migrate(createReadyState())
+  const next = structuredClone(original)
+  const event = activeEvent(next.book)
+  event.matches[1].note = '另一场修改'
+  const same = (action: string) =>
+    JSON.stringify(actionContext(original, action)) === JSON.stringify(actionContext(next, action))
+  expect(same('pause')).toBe(true)
+  expect(same('victory')).toBe(true)
+  expect(same('matchup')).toBe(false)
+  const current = event.matches.find((m) => m.id === event.currentId)!
+  const priorName = current.teamA.name
+  current.teamA.name = '临时替补队'
+  expect(same('pause')).toBe(false)
+  current.teamA.name = priorName
+  const actions = matchProfile(next).actions
+  actions.push({ id: 'pause', label: '切场', steps: [{ kind: 'local', action: 'show', delayMs: 0 }] })
+  expect(same('pause')).toBe(false)
+  matchProfile(original).actions.push(structuredClone(actions[0]))
+  expect(same('pause')).toBe(false)
+  matchProfile(next).media.channels.victory.muted = !matchProfile(original).media.channels.victory.muted
+  expect(same('victory')).toBe(false)
+  event.currentId = event.matches[1].id
+  expect(same('resume')).toBe(false)
+})
+it('恢复旧版本时检查实际模板的赛程和地图，损坏的上一版不影响可用的当前画面', () => {
+  const live = { ...createReadyState().live, revision: 2, template: 'today' }
+  expect(canRestore(live)).toBe(true)
+  expect(canRestore({ ...live, todayMatches: undefined })).toBe(false)
+  expect(canRestore({ ...live, todayMatches: [null, ...live.todayMatches.slice(1)] })).toBe(false)
+  expect(canRestore({ ...live, template: 'bp', bp: { ...live.bp, maps: [] } })).toBe(false)
+  expect(canRestore({ ...live, template: 'matchup', todayMatches: undefined })).toBe(true)
+})
+it('本场对阵和 BP 结束画面只恢复可渲染且赛制有效的对阵', () => {
+  const data = createReadyState()
+  for (const template of ['matchup', 'bp'] as const) {
+    const live = { ...data.live, revision: 2, template }
+    expect(canRestore(live)).toBe(true)
+    for (const bestOf of [undefined, null, {}, 'BO2']) {
+      const damaged = { ...live, match: { ...live.match, bestOf } }
+      expect(canRestore(damaged)).toBe(false)
+      expect(() => readState(JSON.stringify({ ...data, live: damaged }))).toThrow(/已同步画面/)
+    }
+    expect(canRestore({ ...live, temporary: true, match: { ...live.match, time: '' } })).toBe(true)
+  }
+  const bp = { ...data.live, revision: 3, template: 'bp' }
+  expect(canRestore({ ...bp, bp: { ...bp.bp, mode: 'BO5' } })).toBe(false)
+  expect(canRestore({ ...bp, bp: { ...bp.bp, sideChoices: {} } })).toBe(false)
+})
+it('冲突时整项核对自定义动作，不能拼接另一窗口的新名称或新步骤', () => {
+  const base = migrate(createReadyState())
+  matchProfile(base).actions = [{ id: 'custom:cue', label: '提示', steps: [{ kind: 'local', action: 'victory', delayMs: 0 }] }]
+  const edit = structuredClone(base)
+  const latest = structuredClone(base)
+  matchProfile(edit).actions[0].label = '胜利曲'
+  matchProfile(latest).actions[0].steps = [{ kind: 'local', action: 'stop', delayMs: 0 }]
+  expect(() => combineStudio(base, edit, latest)).toThrow(/同一字段/)
+  expect(matchProfile(combineStudio(base, edit, latest, true)).actions).toEqual(matchProfile(edit).actions)
+  expect(matchProfile(combineStudio(base, base, latest)).actions).toEqual(matchProfile(latest).actions)
+})
+it('撤销清除 BP 不会把原 BP 挂到新对手、赛制或图池，无关备注仍保留', () => {
+  const original = migrate(createReadyState())
+  const cleared = structuredClone(original)
+  delete activeEvent(cleared.book).matches[0].bp
+  const latest = structuredClone(cleared)
+  const event = activeEvent(latest.book)
+  event.matches[0].note = '另一窗口修改'
+  const undo = () => combineStudio(cleared, original, latest)
+  expect(activeEvent(undo().book).matches[0]).toMatchObject({ note: '另一窗口修改', bp: activeEvent(original.book).matches[0].bp })
+  event.matches[0].bestOf = 'BO5'
+  expect(undo).toThrow(/重新导入/)
+  event.matches[0].bestOf = activeEvent(original.book).matches[0].bestOf
+  event.mapIds.reverse()
+  expect(undo).toThrow(/重新导入/)
+  event.mapIds.reverse()
+  event.matches[0].teamB.name = '替补队'
+  expect(undo).toThrow(/重新导入/)
+  expect(() => combineStudio(cleared, latest, original)).toThrow(/重新导入/)
 })
 it('赛事与单场音乐可分开使用，切换画面不顶掉提示音', () => {
   const data = createReadyState()

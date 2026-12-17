@@ -4,7 +4,7 @@ import { maxDelay, maxSteps } from '../../server/broadcast/catalog.mjs';
 import { defaultProgram, listActions, localActions } from './model';
 import type { LocalAction, PanelProps, Program, Step } from './model';
 
-type EditorProps = Pick<PanelProps, 'config' | 'onChange' | 'status' | 'notify'> & {
+type EditorProps = Pick<PanelProps, 'eventId' | 'config' | 'onChange' | 'status' | 'notify'> & {
   execute: (id: string) => void;
 };
 
@@ -65,16 +65,18 @@ function StepFields({ step, update, prefix }: { step: Step; update: (value: Step
         </select>
       </label>
     </>}
-    <label>执行前延时（毫秒）
+    <label>延时 (ms)
       <input type="number" min={0} max={maxDelay} step={1} value={Number.isNaN(step.delayMs) ? '' : step.delayMs}
         onChange={e => update({ ...step, delayMs: e.target.valueAsNumber })} />
     </label>
   </div>;
 }
 
-export function Actions({ config, onChange, status, execute, notify }: EditorProps) {
+export function Actions({ eventId, config, onChange, status, execute, notify }: EditorProps) {
   const [selected, setSelected] = useState('today');
-  const [draft, setDraft] = useState<Program | null>(null);
+  const [editing, setEditing] = useState<{ draft: Program; original: string }>();
+  const draft = editing?.draft;
+  const stamp = (key: string) => JSON.stringify([eventId, key, config.actions.find(item => item.id === key)]);
   const [confirm, setConfirm] = useState('');
   const prefix = useId();
   const all = listActions(config);
@@ -85,14 +87,16 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
   const custom = program.id.startsWith('custom:');
   const customItems = config.actions.filter(item => item.id.startsWith('custom:'));
   const position = customItems.findIndex(item => item.id === id);
-  const issue = invalid(program) || (custom && all.some(item =>
+  const stale = editing && editing.original !== stamp(program.id);
+  const issue = stale ? '此动作已在别处变更或移除。输入已保留，请记下修改，放弃更改后核对最新步骤。'
+    : invalid(program) || (custom && all.some(item =>
     item.id !== program.id && item.label.trim() === program.label.trim()) ? '请使用不同的动作名称' : '');
   const mapped = program.steps.some(step => step.kind !== 'local');
   const busy = Boolean(status?.busy);
 
   function edit(next: Program | null) {
     setConfirm('');
-    setDraft(next);
+    setEditing(next ? { draft: next, original: editing?.original ?? stamp(next.id) } : undefined);
   }
 
   function steps(next: Step[]) {
@@ -112,6 +116,7 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
   }
 
   function remove() {
+    if (confirm !== stamp(id)) return;
     onChange({ ...config, actions: config.actions.filter(item => item.id !== id) });
     if (custom) setSelected('today');
     edit(null);
@@ -122,60 +127,61 @@ export function Actions({ config, onChange, status, execute, notify }: EditorPro
     onChange({ ...config, actions: [...presets, ...move(customItems, position, delta)] });
   }
 
-  return <details open className="bcast-section">
-    <summary>动作编排与场景映射 <small>{customItems.length} 个自定义动作</small></summary>
-    <div className="bcast-stack">
-      <div className="bcast-row">
-        <label className="bcast-grow">选择动作
-          <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
-            {draft && draft.id !== id && <option value={draft.id}>新建自定义动作</option>}
-            {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label>
-        <button type="button" disabled={!!draft} onClick={() => edit({
-          id: 'custom:' + crypto.randomUUID(), label: '', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
-        })}>新建动作</button>
-        {!draft && custom && <>
-          <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>动作前移</button>
-          <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>动作后移</button>
-        </>}
-      </div>
-      {custom && <label>动作名称
-        <input value={program.label} maxLength={48} placeholder="输入快捷区显示的名称"
-          onChange={e => edit({ ...program, label: e.target.value })} />
-      </label>}
-      <p>本地指令直接执行，不展开其他动作的配置。紧急停止始终立即执行，不参与编排。</p>
-      <datalist id={prefix + '-scenes'}>{status?.overview?.scenes.map(scene => <option key={scene} value={scene} />)}</datalist>
-      <datalist id={prefix + '-inputs'}>{status?.overview?.inputs.map(item => <option key={item.name} value={item.name} />)}</datalist>
-      {program.steps.map((step, index) => <div className="bcast-step" key={index}>
-        <div className="bcast-row">
-          <strong className="bcast-grow">步骤 {String(index + 1).padStart(2, '0')}</strong>
-          <button type="button" aria-label={`上移步骤 ${index + 1}`} disabled={!index}
-            onClick={() => steps(move(program.steps, index, -1))}><ArrowUp size={16} /></button>
-          <button type="button" aria-label={`下移步骤 ${index + 1}`} disabled={index === program.steps.length - 1}
-            onClick={() => steps(move(program.steps, index, 1))}><ArrowDown size={16} /></button>
-          <button type="button" aria-label={`删除步骤 ${index + 1}`} disabled={program.steps.length === 1}
-            onClick={() => steps(program.steps.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
-        </div>
-        <StepFields step={step} prefix={prefix}
-          update={value => steps(program.steps.map((item, i) => i === index ? value : item))} />
-      </div>)}
-      {mapped && <p>{config.enabled ? '执行前会核对所有映射，预检失败会停止整个动作。' : '此动作需要开启 OBS 联动，关闭时可在失败后仅执行本地步骤。'}</p>}
-      {issue && <p className="bcast-alert" role="alert">{issue}</p>}
-      <div className="bcast-row">
-        <button type="button" disabled={program.steps.length >= maxSteps}
-          onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>添加步骤</button>
-        {draft ? <>
-          <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用更改</button>
-          <button type="button" onClick={() => edit(null)}>放弃更改</button>
-        </> : <>
-          <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
-          {saved && (confirm === id ? <>
-            <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除动作' : '确认恢复预设'}</button>
-            <button type="button" onClick={() => setConfirm('')}>取消</button>
-          </> : <button type="button" onClick={() => setConfirm(id)}>{custom ? '删除动作' : '恢复预设'}</button>)}
-        </>}
-      </div>
+  return <div className="bcast-section bcast-stack" data-unsaved={!!draft} data-entry="action">
+    <div className="bcast-row">
+      <strong className="bcast-grow">动作编排</strong>
+      <small>{customItems.length} 个自定义</small>
     </div>
-  </details>;
+    <div className="bcast-row">
+      <label className="bcast-grow">选择动作
+        <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
+          {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建动作'}</option>}
+          {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </label>
+      <button type="button" disabled={!!draft} onClick={() => edit({
+        id: 'custom:' + crypto.randomUUID(), label: '', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
+      })}>+ 动作</button>
+      {!draft && custom && <>
+        <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>前移</button>
+        <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>后移</button>
+      </>}
+    </div>
+    {custom && <label>动作名称
+      <input value={program.label} maxLength={48} placeholder="快捷区显示名称"
+        onChange={e => edit({ ...program, label: e.target.value })} />
+    </label>}
+    <p>本地指令直接执行，不展开其他动作配置。急停始终立即执行，不参与编排。</p>
+    <datalist id={prefix + '-scenes'}>{status?.overview?.scenes.map(scene => <option key={scene} value={scene} />)}</datalist>
+    <datalist id={prefix + '-inputs'}>{status?.overview?.inputs.map(item => <option key={item.name} value={item.name} />)}</datalist>
+    {program.steps.map((step, index) => <div className="bcast-step" key={index}>
+      <div className="bcast-row">
+        <strong className="bcast-grow">步骤 {String(index + 1).padStart(2, '0')}</strong>
+        <button type="button" aria-label={`上移步骤 ${index + 1}`} disabled={!index}
+          onClick={() => steps(move(program.steps, index, -1))}><ArrowUp size={16} /></button>
+        <button type="button" aria-label={`下移步骤 ${index + 1}`} disabled={index === program.steps.length - 1}
+          onClick={() => steps(move(program.steps, index, 1))}><ArrowDown size={16} /></button>
+        <button type="button" aria-label={`删除步骤 ${index + 1}`} disabled={program.steps.length === 1}
+          onClick={() => steps(program.steps.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
+      </div>
+      <StepFields step={step} prefix={prefix}
+        update={value => steps(program.steps.map((item, i) => i === index ? value : item))} />
+    </div>)}
+    {mapped && <p>{config.enabled ? '执行前会核对所有映射，预检失败会停止整个动作。' : '此动作需要开启 OBS 联动，关闭时可在失败后仅执行本地步骤。'}</p>}
+    {issue && <p className="bcast-alert" role="alert">{issue}</p>}
+    <div className="bcast-row">
+      <button type="button" disabled={program.steps.length >= maxSteps}
+        onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>+ 步骤</button>
+      {draft ? <>
+        <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用</button>
+        <button type="button" onClick={() => edit(null)}>放弃</button>
+      </> : <>
+        <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
+        {saved && (confirm === stamp(id) ? <>
+          <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除' : '确认恢复'}</button>
+          <button type="button" onClick={() => setConfirm('')}>取消</button>
+        </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删动作' : '恢复预设'}</button>)}
+      </>}
+    </div>
+  </div>;
 }

@@ -49,6 +49,7 @@ export type Snapshot = {
   draft: Scene
   live: Live
   previous?: number
+  previousLabel?: string
   clock: GraphicState['holdingCountdown']
   epoch: number
   versions: { at: number; match: SeasonEvent['matches'][number] }[]
@@ -62,6 +63,37 @@ export const captions: Record<string, string> = {
   ending: '赛事结束',
   announcement: '临时公告',
 }
+export function outputLabel(live: Scene): string {
+  const title = captions[live.card || live.template] ?? '播出画面'
+  if (live.card) return [title, live.season].filter(Boolean).join(' · ')
+  if (live.template === 'today')
+    return [title, live.dateLabel, live.todayMatchCount + ' 场'].filter(Boolean).join(' · ')
+  if (live.template === 'holding') {
+    const first = live.holding.matches[0]
+    const pair = first && first.teamA.name + ' vs ' + first.teamB.name
+    return [title, pair, first?.timeLabel, live.holding.stageLabel].filter(Boolean).join(' · ')
+  }
+  const { teamA, teamB, date, time, bestOf } = live.match
+  return [title, teamA.name + ' vs ' + teamB.name, date, time, bestOf].filter(Boolean).join(' · ')
+}
+
+export function differentOutput(live: Scene, prepared: Scene): boolean {
+  if (live.eventId !== prepared.eventId) return true
+  if (live.card) return false
+  if (live.template === 'holding') {
+    const list = (value: Scene) =>
+      value.holding.matches.slice(0, value.holding.matchCount).map((m) => [m.id, m.timeLabel, m.teamA.name, m.teamB.name])
+    return JSON.stringify(list(live)) !== JSON.stringify(list(prepared))
+  }
+  const identity = (m: Scene['match']) =>
+    [m.id, m.date, m.time, m.bestOf, [m.teamA.name, m.teamB.name].sort()]
+  if (live.template === 'today') {
+    const list = (value: Scene) => value.todayMatches.slice(0, value.todayMatchCount).map(identity)
+    return JSON.stringify(list(live)) !== JSON.stringify(list(prepared))
+  }
+  return JSON.stringify(identity(live.match)) !== JSON.stringify(identity(prepared.match))
+}
+
 export const scenes: Record<string, GraphicDraft['template']> = {
   today: 'today',
   matchup: 'matchup',
@@ -87,6 +119,39 @@ export function matchProfile(studio: Studio) {
     media: current.customMedia ?? base.media,
     holding: { ...base.holding, sponsors: current.customSponsors ?? base.holding.sponsors },
   }
+}
+export function immediateStop(studio: Studio | undefined, action: string) {
+  if (action === 'emergency') return true
+  if (!studio || !['hide', 'stop', 'mute'].includes(action)) return false
+  const entry = matchProfile(studio).actions.find((item) => item.id === action)
+  if (!entry) return true
+  const [step] = entry.steps
+  return entry.steps.length === 1 && step.kind === 'local' && step.action === action && step.delayMs === 0
+}
+export function usesSyncedOutput(studio: Studio, action: string) {
+  const steps = matchProfile(studio).actions.find((item) => item.id === action)?.steps
+  const display = (key: string) => key === 'show' || key === 'replay'
+  return steps ? steps.some((step) => step.kind === 'local' && display(step.action)) : display(action)
+}
+function fixtureContext(studio: Studio) {
+  const event = activeEvent(studio.book)
+  const current = event.matches.find((item) => item.id === event.currentId)
+  const fixture = current && [current.teamA, current.teamB, current.bestOf, current.date, current.time, current.disposition]
+  return [event.id, event.currentId, fixture]
+}
+export function mixerContext(studio: Studio) {
+  return [fixtureContext(studio), matchProfile(studio).media]
+}
+export function actionContext(studio: Studio, action: string) {
+  const { actions, media } = matchProfile(studio)
+  const steps = actions.find((item) => item.id === action)?.steps
+  const targets = steps ? steps.map((step) => (step.kind === 'local' ? step.action : '')) : [action]
+  if (!targets.every((key) => ['pause', 'victory', 'resume', 'stop', 'mute', 'unmute'].includes(key)))
+    return studio
+  const cues = targets.flatMap((key) =>
+    key === 'pause' || key === 'victory' ? [[media.playlists[key], media.channels[key]]] : [],
+  )
+  return [fixtureContext(studio), steps, cues, media.fadeInMs, media.fadeOutMs]
 }
 export function appendUploads(atStart: Studio, latest: Studio, kind: Channel, items: Track[]) {
   const source = activeEvent(atStart.book)

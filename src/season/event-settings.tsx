@@ -30,13 +30,14 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
   const mapItems = library.maps.filter(map => mapIds.includes(map.id));
   const teams = library.teams.filter((item: { name: string; aliases?: string[] }) =>
     [item.name, ...item.aliases ?? []].some(s => keyOf(s).includes(keyOf(query))));
-  const required = new Set(initial.matches.flatMap(m => [m.teamA.libraryId, m.teamB.libraryId]));
+  const matches = action === 'settings' ? event.matches : initial.matches;
+  const required = new Set(matches.flatMap(m => [m.teamA.libraryId, m.teamB.libraryId]));
   const stale = action === 'settings' && ['name', 'season', 'defaultStage', 'defaultMode', 'teamIds', 'mapIds']
     .some(k => JSON.stringify(initial[k]) !== JSON.stringify(event[k]));
   const invalid = stale ? '配置已在别处变更，请返回重新打开'
     : !name.trim() ? '请填写赛事名称'
     : !validPool(settings, library) || new Set(mapItems.map(m => keyOf(m.name))).size !== 7 ? '请选择七张名称不同的地图' : '';
-  const incompatible = initial.matches.filter(m => m.bp && bpProblem(m, settings, library)).length;
+  const incompatible = matches.filter(m => m.bp && bpProblem(m, settings, library)).length;
   function save() {
     if (invalid) return;
     accept({
@@ -45,7 +46,7 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
     });
   }
 
-  return <section className="ss-surface ss-stack">
+  return <section className="ss-surface ss-stack" data-entry="event" data-keep-awake="true" data-unsaved={settings !== initial && JSON.stringify(settings) !== JSON.stringify(initial)}>
     <div className="ss-bar"><h3>{labels[action]}</h3>
       {action === 'copy' && <small>沿用赛事配置，新赛季不带入场次和 BP。</small>}
       <button className="ss-end" onClick={cancel}>返回</button>
@@ -59,8 +60,8 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
         {modes.map(mode => <option key={mode}>{mode}</option>)}
       </select></label>
     </div>
-    <div className="ss-bar"><h4>赛事图池 · {mapItems.length} / 7</h4>
-      <small>从全局素材库选择，换图时先取消原图。</small></div>
+    <div className="ss-bar"><h4>七图池 · {mapItems.length} / 7</h4>
+      <small>从「素材」选择，换图先取消原图。</small></div>
     <div className="ss-options">
       {library.maps.map(map => <label key={map.id}>
         <input type="checkbox" checked={mapIds.includes(map.id)}
@@ -84,6 +85,6 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
         {team.name}
       </label>)}
     </div>
-    {!teams.length && <small>{query ? '没有匹配的队伍' : '可先用临时队排赛，正式队伍在素材库维护。'}</small>}
+    {!teams.length && <small>{query ? '没有匹配的队伍' : '可先用临时队排赛，正式队伍在「素材」维护。'}</small>}
   </section>;
 }

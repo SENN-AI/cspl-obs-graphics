@@ -1,17 +1,93 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { until } from './desktop-harness.mjs'
+import { testShortcut, until } from './desktop-harness.mjs'
+
+export async function pickAppearance(page, id) {
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const group = page.getByRole('group', { name: '界面外观' })
+  await group.locator(`[data-option="${id}"]`).click()
+  await page.locator(`.director[data-appearance="${id}"]`).waitFor()
+}
+
+export async function assertWideBanner(page, selector) {
+  const nav = await page.locator('.top nav').boundingBox()
+  const banner = await page.locator(selector).boundingBox()
+  const canvas = await page.locator('.canvas').boundingBox()
+  assert.equal(nav.width, 78)
+  assert.equal(banner.x, 88)
+  assert.equal(canvas.x, 88)
+  assert(nav.x + nav.width <= banner.x, '宽窗侧栏不能遮挡 ' + selector)
+  assert(banner.y + banner.height <= canvas.y, '横幅不能覆盖工作区')
+}
+
+async function editDuringReload(app, page, other) {
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
+  await click('导赛程')
+  await click('载入最新')
+  const release = Promise.withResolvers()
+  let held
+  const delay = (route) => {
+    if (held || route.request().method() !== 'GET') return route.continue()
+    held = release.promise.then(() => route.continue())
+    return held
+  }
+  const field = page.locator('.ss-split textarea')
+  const text = Array.from({ length: 12 }, (_, i) => '19:45 霓虹' + i + ' vs 阳光 BO3').join('\n')
+  await page.route('**/api/studio', delay)
+  try {
+    await click('放弃并载入')
+    await until(() => !!held, '正在读取最新草稿')
+    await field.focus()
+    await page.keyboard.insertText(text)
+  } finally {
+    release.resolve()
+    await held
+    await page.unroute('**/api/studio', delay)
+  }
+  await page.locator('.inline-message').filter({ hasText: '已取消载入' }).waitFor()
+  assert.equal(await field.inputValue(), text)
+  assert(await page.locator('.conflict').isVisible())
+  const banner = await page.locator('.conflict').boundingBox()
+  const canvas = await page.locator('.canvas').boundingBox()
+  assert(banner.y + banner.height <= canvas.y, '冲突提示不能遮挡文件选择和赛程预检')
+  assert(await page.locator('.transport .panic').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))
+  const appearance = await page.locator('.director').getAttribute('data-appearance')
+  const window = await app.browserWindow(page)
+  const size = await window.evaluate((win) => win.getContentSize())
+  try {
+    await window.evaluate((win) => win.setContentSize(1306, 784))
+    await page.waitForFunction(() => innerWidth >= 1180 && innerHeight >= 630)
+    for (const id of ['dark', 'light']) {
+      await pickAppearance(other, id)
+      await page.locator(`.director[data-appearance="${id}"]`).waitFor()
+      await assertWideBanner(page, '.conflict')
+      const nav = await page.locator('.top nav').boundingBox()
+      const message = await page.locator('.conflict > span').boundingBox()
+      assert(nav.x + nav.width <= message.x, '宽窗侧栏不能压住冲突提示文字')
+    }
+  } finally {
+    await pickAppearance(other, appearance)
+    await page.locator(`.director[data-appearance="${appearance}"]`).waitFor()
+    await other.getByRole('button', { name: '赛程', exact: true }).click()
+    await other.locator('.ss-panel').waitFor()
+    await window.evaluate((win, previous) => win.setContentSize(...previous), size)
+    await window.dispose()
+  }
+  await click('返回')
+  await page.getByRole('alertdialog').getByRole('button', { name: '放弃输入' }).click()
+  await field.waitFor({ state: 'detached' })
+}
 
 export async function windows(a) {
   const { app, w, call, log } = a
-  await w.getByRole('button', { name: '赛事管理', exact: true }).click()
-  await w.getByRole('button', { name: '独立编辑窗口' }).click()
+  await w.getByRole('button', { name: '赛程', exact: true }).click()
+  await w.getByRole('button', { name: '独立窗口' }).click()
   const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
   editor.setDefaultTimeout(8000)
-  const stage = (page) => page.getByLabel('比赛阶段', { exact: true })
+  const stage = (page) => page.getByLabel('阶段', { exact: true })
   await stage(editor).waitFor()
   await stage(w).waitFor()
-  await editor.getByLabel('开赛时间', { exact: true }).fill('16:02')
+  await editor.getByLabel('时间', { exact: true }).fill('16:02')
   await stage(w).fill('第一阶段')
   const read = async () => {
     const {
@@ -27,7 +103,7 @@ export async function windows(a) {
     const current = await read()
     return current.stage === '第一阶段' && current.time === '16:02'
   }, '合并编辑')
-  await w.getByRole('button', { name: '撤销编辑' }).click()
+  await w.getByRole('button', { name: '撤销' }).click()
   await until(async () => {
     const current = await read()
     return current.stage !== '第一阶段' && current.time === '16:02'
@@ -39,8 +115,10 @@ export async function windows(a) {
   }, '同字段冲突')
   const intended = await stage(conflicted).inputValue()
   const decision = conflicted.getByRole('alertdialog')
-  await conflicted.getByText('载入最新草稿').click()
+  await conflicted.getByText('载入最新').click()
   await decision.getByRole('button', { name: '取消' }).click()
+  assert.equal(await stage(conflicted).inputValue(), intended)
+  await editDuringReload(app, conflicted, conflicted === w ? editor : w)
   assert.equal(await stage(conflicted).inputValue(), intended)
   const beforeExit = (await a.monitor()).live
   await w.evaluate(() => window.director.command('quit'))
@@ -49,17 +127,52 @@ export async function windows(a) {
   await decision.getByRole('button', { name: '知道了' }).click()
   assert.equal(await stage(conflicted).inputValue(), intended)
   assert.deepEqual((await a.monitor()).live, beforeExit)
-  await conflicted.getByText('保留本窗口的冲突字段').click()
+  await conflicted.getByText('保留本窗修改').click()
   await decision.getByRole('button', { name: '保留并合并' }).click()
   await until(async () => (await read()).stage === intended, '人工确认冲突')
+  await until(async () => (await stage(editor).inputValue()) === intended, '编辑窗收到冲突处理结果')
+  await stage(editor).fill('收起后保留撤销')
+  await until(async () => (await read()).stage === '收起后保留撤销', '编辑窗草稿保存')
+  await editor.getByRole('button', { name: '赛事设置', exact: true }).click()
+  const search = editor.getByLabel('检索参赛队')
+  await search.fill('春雨')
+  const settingsWindow = await app.browserWindow(editor)
+  await settingsWindow.evaluate((win) => win.close())
+  await settingsWindow.dispose()
+  await sleep(2200)
+  await w.getByRole('button', { name: '独立窗口' }).click()
+  assert.equal(await search.inputValue(), '春雨')
+  assert(await editor.getByRole('button', { name: '撤销' }).isEnabled())
+  await editor.getByRole('button', { name: '返回', exact: true }).click()
+  await stage(editor).waitFor()
   const editorHidden = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('editor=1'))
     win.close()
     return !win.isDestroyed() && !win.isVisible()
   })
   assert(editorHidden)
+  await until(() => editor.isClosed(), '仅保留撤销记录的编辑窗释放渲染进程')
+  const time = w.getByLabel('时间', { exact: true })
+  await until(async () => (await stage(w).inputValue()) === '收起后保留撤销', '主台更新')
+  await time.fill('16:07')
+  await until(async () => (await read()).time === '16:07', '主台继续修改')
+  await w.getByRole('button', { name: '独立窗口' }).click()
+  const reopened = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '重开独立编辑窗')
+  reopened.setDefaultTimeout(8000)
+  assert.equal(await stage(reopened).inputValue(), '收起后保留撤销')
+  await reopened.getByRole('button', { name: '撤销' }).click()
+  await until(async () => (await read()).stage === intended, '重开后撤销窗修改')
+  assert.equal((await read()).time, '16:07')
+  await until(async () => (await stage(w).inputValue()) === intended, '主台收到撤销结果')
+  await w.getByRole('button', { name: '撤销' }).click()
+  await until(async () => (await read()).time === '16:02', '主台有独立撤销记录')
+  assert.equal((await read()).stage, intended)
+  const handle = await app.browserWindow(reopened)
+  await handle.evaluate((win) => win.close())
+  await handle.dispose()
+  await until(() => reopened.isClosed(), '再次收起独立编辑窗')
   await w.getByRole('button', { name: '直播台', exact: true }).click()
-  await log('windows', { fieldMerge: true, undo: true, conflict: true, exitBlocked: true, closeToTray: true })
+  await log('windows', { fieldMerge: true, undo: true, conflict: true, editDuringReload: true, exitBlocked: true, closeToTray: true, separateUndoAfterSleep: true, retainedTeamSearch: true })
 }
 
 export async function shortcuts(a) {
@@ -70,10 +183,10 @@ export async function shortcuts(a) {
     enabled: true,
     external: true,
     startAtLogin: false,
-    keys: { mute: 'Ctrl+Alt+Shift+F23', stop: 'Ctrl+Alt+Shift+F23' },
+    keys: { mute: testShortcut(23), stop: testShortcut(23) },
   }
   try {
-    const saved = await command('settings', settings)
+    const saved = await command('settings', { base: await command('info'), edit: settings })
     assert(saved.conflicts.length >= 1)
     await command('rotateKey')
     const key = await command('showKey')
@@ -91,12 +204,21 @@ export async function shortcuts(a) {
     await until(async () => (await trigger(key)) === 403, '旧密钥失效')
     await log('keys', { conflict: true, rotation: true })
   } finally {
-    await command('settings', { enabled: false, external: false, startAtLogin: false, keys: {} })
+    await command('settings', {
+      base: await command('info'), edit: { enabled: false, external: false, startAtLogin: false, keys: {} },
+    })
   }
 }
 
 export async function tray(a) {
-  const { app, log, metrics } = a
+  const { app, log, metrics, ack, call, monitor, action } = a
+  const draft = (await call('studio')).studio
+  await action('matchup')
+  await ack('tray-matchup')
+  await call('clock', { action: 'start', seconds: 120 })
+  await action('pause')
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '托盘测试前开始播放')
+  const before = await ack('tray-pause')
   await app.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) win.close()
   })
@@ -107,4 +229,24 @@ export async function tray(a) {
     ...(await metrics()),
     windows: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
   })
+  await until(() => app.windows().length === 0, '没有临时输入时释放全部控制窗口')
+  await app.evaluate(({ app }) => app.emit(process.platform === 'darwin' ? 'activate' : 'second-instance'))
+  const main = await until(() => app.windows().find((p) => p.url().endsWith('/studio')), '从托盘重开主台')
+  main.setDefaultTimeout(8000)
+  await main.locator('.live-grid').waitFor()
+  assert.equal(await main.locator('.director').getAttribute('data-appearance'), 'light')
+  a.useWindow(main)
+  const after = await ack('tray-reopen')
+  assert.deepEqual(after.live, before.live)
+  assert.equal(after.clock.endsAt, before.clock.endsAt)
+  assert.equal(after.clock.status, 'running')
+  assert.equal(after.media.channels.pause?.id, before.media.channels.pause.id)
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '重开后继续播放暂停音乐')
+  assert.deepEqual((await call('studio')).studio, draft)
+  await main.locator('.transport .panic').click()
+  await until(async () => {
+    const status = await monitor()
+    return !status.live.visible && status.media?.cold && status.epoch > before.epoch
+  }, '重开后可急停')
+  await log('tray-reopen', { draft: true, output: true, audio: true, timer: true, emergency: true })
 }

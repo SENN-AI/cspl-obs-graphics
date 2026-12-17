@@ -1,4 +1,8 @@
 import { spawn } from 'node:child_process'
+import { verifyStaging, verifySyncedOutput } from './verify-staging.mjs'
+import { verifyRecovery } from './verify-recovery.mjs'
+import { assertWideBanner, pickAppearance } from './verify-windows.mjs'
+import { verifyOperator } from './verify-operator.mjs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { fixture, seed, launch, until } from './desktop-harness.mjs'
@@ -10,11 +14,15 @@ import path from 'node:path'
 async function switchKeys({ w, log }) {
   const result = await w.evaluate(async () => {
     const options = { enabled: false, external: false, startAtLogin: false, keys: {} }
+    let base = await window.director.command('info')
+    const enabled = { ...options, external: true }
     for (let i = 0; i < 12; i++) {
-      await Promise.all([
-        window.director.command('settings', { ...options, external: true }),
-        window.director.command('settings', options),
+      const [first, second] = await Promise.all([
+        window.director.command('settings', { base, edit: enabled }),
+        window.director.command('settings', { base: enabled, edit: options }),
       ])
+      if (!first.external || second.external) throw Error('密钥切换顺序错误')
+      base = second
       if ((await window.director.command('info')).external) return true
     }
     await Promise.all([
@@ -39,8 +47,11 @@ async function migrateImages({ w, log }) {
 
 async function uploadDuringClose({ app, w, log }, root) {
   const select = (name) => w.getByRole('button', { name, exact: true }).first().click()
-  await select('素材库')
-  await select('音乐与视频')
+  await select('素材')
+  await select('音视频')
+  const handle = w.locator('.cspl-media-handle[draggable=true]').first()
+  await handle.waitFor()
+  assert.equal(await handle.evaluate((el) => getComputedStyle(el).cursor), 'grab')
   const session = await w.context().newCDPSession(w)
   await session.send('Network.enable')
   await session.send('Network.emulateNetworkConditions', {
@@ -78,15 +89,33 @@ async function uploadDuringClose({ app, w, log }, root) {
 }
 
 async function serviceFailure({ app, w, call, log, errors }) {
+  const before = (await call('studio')).studio
+  const win = await app.browserWindow(w)
+  await win.evaluate((window) => window.setContentSize(1306, 784))
+  await win.dispose()
+  await w.waitForFunction(() => innerWidth >= 1180 && innerHeight >= 630)
   await call('service/stop', {})
-  await w.getByRole('heading', { name: '本地服务已停止' }).waitFor()
+  await w.locator('.offline').waitFor()
   assert.equal(app.windows().length, 1)
+  for (const id of ['dark', 'light']) {
+    await pickAppearance(w, id)
+    await assertWideBanner(w, '.offline')
+  }
+  await w.locator('.offline').getByRole('button', { name: '重连' }).click()
+  await w.locator('.offline').waitFor({ state: 'hidden' })
+  assert.equal(w.isClosed(), false)
+  assert.equal(app.windows()[0], w)
+  assert.deepEqual((await call('studio')).studio, before)
   await Promise.all([
-    app.waitForEvent('close', { timeout: 9000 }),
-    w.getByRole('button', { name: '关闭导播台' }).click(),
+    app.waitForEvent('close', { timeout: 25000 }),
+    app.evaluate(({ app }) => {
+      setImmediate(() => {
+        app.quit()
+      })
+    }),
   ])
   assert.deepEqual(errors, [])
-  await log('serviceFailure', { inWindow: true, closed: true })
+  await log('serviceFailure', { inWindow: true, reconnected: true, closed: true })
 }
 
 async function rejectBrokenMigration(port) {
@@ -131,7 +160,100 @@ async function rejectBrokenMigration(port) {
   }
 }
 
+async function reviewedChanges(port, exe) {
+  const root = await fixture()
+  await seed(root)
+  const file = path.join(root, 'data/state.json')
+  const old = JSON.parse(await readFile(file, 'utf8'))
+  old.previousLive = { ...old.live, template: 'today', revision: 1 }
+  delete old.previousLive.todayMatches
+  await writeFile(file, JSON.stringify(old))
+  const a = await launch(root, port, exe)
+  const { w, action, raw, call, monitor, log } = a
+  await a.run(async () => {
+    const broken = await monitor()
+    assert(broken.restoreError && broken.previous === undefined)
+    assert.equal((await raw('action', { action: 'restore', payload: { expected: 1 } })).status, 422)
+    await action('matchup', { hidden: true })
+    const initial = await call('studio')
+    const update = (revision, studio) => call('studio', { revision, studio }, 'PUT')
+    const { studio } = initial
+    const event = studio.book.events[0]
+    const send = (action, { revision, epoch }) => raw('action', { action, payload: { revision, epoch } })
+    const stops = ['stop', 'mute', 'hide']
+    event.profile.actions = stops.map((id) => ({ id, label: id, steps: [{ kind: 'local', action: 'show', delayMs: 0 }] }))
+    const mapped = await update(initial.revision, studio)
+    const approvals = new Map()
+    for (const id of stops) {
+      const stale = await send(id, initial)
+      assert.equal(stale.status, 409)
+      assert(!stale.data.approved)
+      const current = await send(id, mapped)
+      assert.equal(current.status, 409)
+      assert(current.data.warnings.some((line) => line.includes('显示画面')))
+      approvals.set(id, current.data.approved)
+      assert(!(await monitor()).live.visible)
+    }
+    assert.equal((await send('emergency', initial)).status, 200)
+    event.profile.actions = []
+    const clean = await update(mapped.revision, studio)
+    const before = await monitor()
+    for (const action of stops) {
+      const approved = approvals.get(action)
+      for (const payload of [
+        { approved },
+        { approved, epoch: before.epoch, revision: clean.revision },
+        { direct: false, epoch: before.epoch, revision: mapped.revision },
+      ]) {
+        assert.equal((await raw('action', { action, payload })).status, 409)
+      }
+    }
+    assert.equal((await monitor()).signal, before.signal)
+    event.matches[1].note = '另一窗口刚更新的备注'
+    const noted = await update(clean.revision, studio)
+    assert.equal((await send('pause', clean)).status, 200)
+    const staleImport = await raw('studio', {
+      revision: clean.revision, studio: clean.studio, importEvent: event.id,
+    }, 'PUT')
+    assert.equal(staleImport.status, 409)
+    assert(staleImport.data.recheck)
+    assert.equal((await call('studio')).studio.book.events[0].matches[1].note, event.matches[1].note)
+    event.matches[0].teamB.name = '替补队'
+    const changed = await update(noted.revision, studio)
+    assert.equal((await send('pause', noted)).status, 409)
+    await action('emergency')
+    assert.equal((await send('pause', changed)).status, 409)
+    const button = (name) => w.getByRole('button', { name, exact: true })
+    await button('赛程').click()
+    await button('重导 BP').click()
+    const input = w.locator('[data-entry=bp] textarea')
+    const text = '尚未导入的 BP'
+    await input.fill(text)
+    event.matches = []
+    event.currentId = ''
+    await update(changed.revision, studio)
+    await w.locator('.panic').click()
+    await w.getByText(/此场次已移除/).waitFor()
+    assert.equal(await input.inputValue(), text)
+    assert(await button('确认导入').isDisabled())
+    await button('返回').click()
+    const prompt = w.getByRole('alertdialog')
+    await prompt.getByRole('button', { name: '取消' }).click()
+    assert.equal(await input.inputValue(), text)
+    await button('返回').click()
+    await prompt.getByRole('button', { name: /放弃/ }).click()
+    await input.waitFor({ state: 'detached' })
+    assert(!(await monitor()).live.visible)
+    await log('reviewed-changes', { staleStops: stops, missingSchedule: true, staleImport: true, cue: true, orphanBp: true })
+  })
+}
+
 export async function isolation(port, exe) {
+  await verifyOperator(port, exe)
+  await verifyRecovery(port, exe)
+  await verifySyncedOutput(port, exe)
+  await verifyStaging(port, exe)
+  await reviewedChanges(port, exe)
   await rejectBrokenMigration(port)
   const root = await fixture()
   await seed(root)
@@ -147,7 +269,7 @@ export async function isolation(port, exe) {
   await writeFile(file, JSON.stringify(old))
   const a = await launch(root, port, exe)
   const errors = []
-  try {
+  await a.run(async () => {
     for (const check of [migrateImages, switchKeys, uploadDuringClose, serviceFailure]) {
       try {
         await check(a, root)
@@ -155,9 +277,6 @@ export async function isolation(port, exe) {
         errors.push(e)
       }
     }
-  } finally {
-    if (!a.w.isClosed()) await a.close()
-    else await a.app.evaluate(({ app }) => app.exit(1)).catch(() => {})
-  }
-  if (errors.length) throw new AggregateError(errors, '隔离验收失败')
+    if (errors.length) throw new AggregateError(errors, '隔离验收失败')
+  })
 }

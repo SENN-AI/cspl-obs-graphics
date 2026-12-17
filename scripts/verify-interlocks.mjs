@@ -6,7 +6,74 @@ import { io } from 'socket.io-client'
 import { once } from 'node:events'
 import { until } from './desktop-harness.mjs'
 
+export async function cueDuringSave({ w, call, monitor, action, log }) {
+  const button = (name) => w.getByRole('button', { name, exact: true })
+  await button('赛程').click()
+  let release
+  const saveAllowed = new Promise((resolve) => { release = resolve })
+  let held
+  const holdSave = async (route) => {
+    if (!held && route.request().method() === 'PUT') {
+      held = saveAllowed.then(() => route.continue())
+      return held
+    }
+    await route.continue()
+  }
+  const before = (await monitor()).live
+  await w.route('**/api/studio', holdSave)
+  try {
+    await w.getByLabel('内部备注', { exact: true }).fill('本次暂停')
+    await button('直播台').click()
+    await button('播暂停曲').click()
+    await until(() => !!held, '暂停曲等待保存')
+    const { revision, studio } = await call('studio')
+    studio.book.events[0].matches[1].note = '另一场的备注'
+    await call('studio', { revision, studio }, 'PUT')
+  } finally {
+    release()
+    await held
+    await w.unroute('**/api/studio', holdSave)
+  }
+  await until(async () => (await monitor()).media?.channels.pause?.state === 'playing', '合并无关修改后播放暂停曲')
+  const saved = await call('studio')
+  assert.deepEqual(saved.studio.book.events[0].matches.slice(0, 2).map((m) => m.note), ['本次暂停', '另一场的备注'])
+  assert.deepEqual((await monitor()).live, before)
+  await action('resume')
+  await until(async () => !(await monitor()).media?.channels.pause, '结束暂停曲')
+  await log('merged-cue', { savedBoth: true, playingOnOutput: true, liveUnchanged: true })
+}
+
+async function confirmSequence({ call, raw, monitor, action, log }) {
+  const first = await call('studio')
+  const event = first.studio.book.events[0]
+  const steps = ['matchup', 'next', 'hide', 'show'].map((action) => ({ kind: 'local', action, delayMs: 0 }))
+  const id = 'custom:confirm'
+  event.profile.actions.push({ id, label: '换场后恢复', steps })
+  let saved = await call('studio', { revision: first.revision, studio: first.studio }, 'PUT')
+  for (const alreadyVisible of [false, true]) {
+    const before = await monitor()
+    assert.equal(before.live.visible, alreadyVisible)
+    const prompt = await raw('action', { action: id })
+    assert.equal(prompt.status, 409)
+    assert(prompt.data.warnings.some((line) => line.includes('即将播出')))
+    assert.deepEqual((await monitor()).live, before.live)
+    await call('action', { action: id, payload: {
+      approved: prompt.data.approved, liveRevision: prompt.data.liveRevision, revision: saved.revision, epoch: before.epoch,
+    } })
+    const after = await monitor()
+    assert.equal(after.live.match.id, event.matches[0].id)
+    assert(after.live.visible)
+    assert.equal(after.live.revision, before.live.revision + (alreadyVisible ? 0 : 1))
+    const prepared = await call('studio')
+    assert.equal(prepared.studio.book.events[0].currentId, event.matches[1].id)
+    saved = await call('studio', { revision: prepared.revision, studio: first.studio }, 'PUT')
+  }
+  await action('emergency')
+  await log('macro-confirmation', { firstPublish: true, unchangedRevision: true, display: true })
+}
+
 export async function interlocks(a, library, page) {
+  await confirmSequence(a)
   const { action, monitor, ack, call, raw, origin, w, log } = a
   const first = await call('studio')
   const event = first.studio.book.events[0]
@@ -14,6 +81,7 @@ export async function interlocks(a, library, page) {
   event.profile.actions = [
     { id: 'custom:go', label: '连播切换', steps: [step('game', 0), step('next', 1), step('matchup', 0)] },
     { id: 'custom:wait', label: '延迟播放', steps: [step('pause', 800)] },
+    { id: 'custom:display', label: '显示同步版', steps: [step('show', 0)] },
     { id: 'custom:cancel', label: '中断切换', steps: [step('opening', 1200)] },
   ]
   await call('studio', { revision: first.revision, studio: first.studio }, 'PUT')
@@ -38,9 +106,34 @@ export async function interlocks(a, library, page) {
   await action('opening')
   await action('emergency')
   const m = await monitor()
+  await action('show')
+  const oldRestore = await raw('action', {
+    action: 'restore',
+    payload: { expected: m.previous, liveVisible: false, liveRevision: m.live.revision, epoch: m.epoch },
+  })
+  assert.equal(oldRestore.status, 409)
+  assert.equal((await monitor()).live.template, m.live.template)
+  await action('emergency')
   await action('restore', { expected: m.previous })
   assert(!(await monitor()).live.visible)
   assert((await monitor()).live.revision > m.live.revision)
+  const hidden = (await monitor()).live
+  for (const key of ['show', 'replay', 'matchup']) {
+    const staleRequest = await raw('action', { action: key, payload: { liveRevision: m.live.revision } })
+    assert.equal(staleRequest.status, 409)
+    assert.deepEqual((await monitor()).live, hidden)
+  }
+  const current = await call('studio')
+  const changed = structuredClone(current.studio)
+  changed.book.events[0].currentId = event.matches[0].id
+  const switched = await call('studio', { revision: current.revision, studio: changed }, 'PUT')
+  for (const key of ['show', 'custom:display']) {
+    const prompt = await raw('action', { action: key })
+    assert.equal(prompt.status, 409)
+    assert(prompt.data.warnings.some((line) => line.includes(go.live.match.teamA.name)))
+    assert(!(await monitor()).live.visible)
+  }
+  await call('studio', { revision: switched.revision, studio: current.studio }, 'PUT')
   await action('break', { hidden: true })
   await action('show')
   await until(async () => (await monitor()).media?.inBreak, '显示已同步中场')

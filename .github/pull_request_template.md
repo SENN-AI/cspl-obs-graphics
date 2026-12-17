@@ -4,11 +4,8 @@
 
 ## 验证结果
 
-- [ ] `npm run check` 已通过
-- [ ] `npm run test:e2e` 已通过
-- [ ] `npm run export:check` 已通过，或本次修改不涉及 PNG 导出
 - [ ] 已在控制台检查相关操作
-- [ ] 已在 OBS Browser Source 检查相关画面，或本次修改不涉及 OBS 画面
+- [ ] 已在 OBS Browser Source 检查相关画面与音轨，或本次修改不涉及 OBS 画面
 
 ## 数据与素材
 

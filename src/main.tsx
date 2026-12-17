@@ -1,3 +1,4 @@
+// 0.3 旧版浏览器控制页，仅用于隔离兼容测试（npm run test:legacy），非桌面端主入口。
 import { createContext, useContext, type CSSProperties } from 'react';
 import type { Brand, Card } from './director/model';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,7 +29,6 @@ import {
   getBpAudioResumeTime,
   getBpRevealSchedule,
   getVisibleHoldingVideos,
-  getHoldingRemainingSeconds,
   isHoldingVideoVisible,
   replaceOrSwapBpMap,
   selectRandomBpAudioTrack,
@@ -62,8 +62,10 @@ import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow-condensed/latin-700.css';
 import '@fontsource/barlow-condensed/latin-800.css';
 import '@fontsource-variable/noto-sans-sc/wght.css';
+import { useHoldingSeconds } from './shared/use-holding-seconds';
 import './styles.css';
 import './product.css';
+import './motion.css';
 
 const API = '';
 const BP_CARD_ANIMATION_CLEAR_MS = 650;
@@ -174,7 +176,7 @@ export function ControlApp() {
         if (holdingSlot) document.getElementById(`holding-match-${holdingSlot}-tab`)?.click();
         frame = requestAnimationFrame(() => {
           const target = document.querySelector<HTMLElement>(`[data-field="${issueTarget.path}"]`) || document.getElementById(`${issueTarget.section}-panel`)?.querySelector<HTMLElement>('input, select, textarea');
-          target?.focus(); target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          target?.focus(); target?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
           setIssueTarget(null);
         });
       });
@@ -272,6 +274,14 @@ export function ControlApp() {
     }, finaleAt));
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [bpPreview.runId]);
+
+  useEffect(() => {
+    if (!connected) {
+      pendingPublish.current = null;
+      hideSequenceRef.current += 1;
+      setDialog(null);
+    }
+  }, [connected]);
 
   const hideOutput = async () => {
     if (!serviceConnected) { showMessage('服务未连接，无法发送隐藏命令。当前显示的是最后已知状态。', 'error'); return; }
@@ -504,7 +514,7 @@ export function ControlApp() {
       <nav className="console-view-tabs" aria-label="主要工作区">{([['prepare', '开播准备'], ['templates', '直播台'], ['library', '资料库'], ['help', '设置与帮助']] as const).map(([view, label]) => <button key={view} aria-current={activeView === view ? 'page' : undefined} className={activeView === view ? 'active' : ''} onClick={() => navigate(view)}>{label}</button>)}</nav>
       <div className="console-statuses"><span className={`status-chip ${connected ? 'is-ok' : serviceConnected ? 'is-saving' : 'is-error'}`}>{connected ? '服务已连接' : serviceConnected ? '资料待确认' : '服务未连接'}</span><button className="global-hide" onClick={() => { void hideOutput(); }}>隐藏画面</button></div>
     </header>
-    {!connected && <div className="connection-banner" role="alert"><strong>{serviceConnected ? "编辑与上屏已暂停；隐藏画面仍可用。" : "服务未连接，无法发送控制命令。"}最后读取的状态可能已过期。</strong><p>{loadError || (conflict ? '本地未保存输入与服务端草稿不同，请先选择使用哪一份。' : '正在重新连接并读取完整状态…')}</p><button onClick={retry}>重试连接</button></div>}
+    {!connected && !conflict && <div className="connection-banner" role="alert"><strong>{serviceConnected ? "编辑与上屏已暂停；隐藏画面仍可用。" : "服务未连接，无法发送控制命令。"}最后读取的状态可能已过期。</strong><p>{loadError || '正在重新连接并读取完整状态…'}</p><button onClick={retry}>重试连接</button></div>}
     {notice && <div className={`product-notice toast ${notice.kind === 'error' ? 'is-error' : ''}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
     <fieldset className="workspace-fieldset" disabled={!connected || liveActionBusy}>
     {activeView === 'prepare' && <PreparationPanel prepareMatch={() => selectTodayMatchAsCurrent(0)} state={state} initialStep={prepareStep} connected={connected} outputUrl={runtime?.outputUrl || `${location.origin}/render/live`} navigate={navigate} saveGuide={saveGuide} addTeam={async (name) => { await mutateLibrary('POST', '/api/library/teams', { name, logo: '' }); }}>{todayEditor}</PreparationPanel>}
@@ -538,7 +548,7 @@ export function ControlApp() {
     </>}
     </fieldset>
     <aside className="live-action-bar" aria-label="直播操作"><div className="live-action-summary" role="status"><div className="output-status-line"><span className={`output-dot ${state.live.visible ? 'visible' : ''}`} aria-hidden="true" /><strong>{connected ? '' : '最后已知：'}{state.live.visible ? '输出显示中' : '输出已隐藏'}</strong><span>{templateLabels[state.live.template]} · REV {state.live.revision}</span><span className="output-client-count">输出页 {runtime?.outputClients ?? 0} 个接入</span></div><div className="draft-status-line"><span>草稿{saveStatusLabel}</span>{saveStatus === 'error' && <button disabled={!connected} onClick={() => { void queueDraftSave(draft).catch(() => undefined); }}>重试保存</button>}{activeView === 'templates' && <><i>·</i><span className={draftSynced ? 'is-synced' : 'is-pending'}>{syncStatusLabel}</span></>}</div></div><div className="live-action-buttons">{activeView === 'templates' && <><button className="primary" disabled={liveActionUi.primaryDisabled} onClick={() => { void publishDraftToObs(true); }}>{liveActionUi.primaryLabel}</button><button className="quiet-button" disabled={liveActionUi.secondaryDisabled} onClick={() => { void publishDraftToObs(false); }}>{liveActionUi.secondaryLabel}</button></>}<button className="hide-action" onClick={() => { void hideOutput(); }}>隐藏画面</button></div></aside>
-    {conflict && <ProductDialog dismissible={false} onHide={() => { void hideOutput(); }} hidden={!state.live.visible} title="重连后发现两份不同草稿" onClose={() => undefined}><p>本地有未保存输入。请选择重试保存本地输入，或载入服务端草稿。已播出版本不受此选择影响。</p><div className="dialog-actions"><button onClick={() => { resolveConflict(true); setSaveStatus('saving'); }}>重试本地内容</button><button onClick={() => { resolveConflict(false); setSaveStatus('saved'); }}>载入服务端内容</button></div></ProductDialog>}
+    {conflict && <ProductDialog dismissible={false} onHide={() => { void hideOutput(); }} hidden={!state.live.visible} title="重连后发现两份不同草稿" onClose={() => undefined}><p>重试会用本地输入覆盖服务端草稿。载入会放弃本地未保存的输入。两种操作均不改变播出。</p><div className="dialog-actions"><button onClick={() => { resolveConflict(true); setSaveStatus('saving'); }}>重试本地内容</button><button onClick={() => { resolveConflict(false); setSaveStatus('saved'); }}>载入服务端内容</button></div></ProductDialog>}
     {dialog === 'warnings' && readiness && <ProductDialog onHide={() => { void hideOutput(); }} hidden={!state.live.visible} title="当前画面缺少图片素材" onClose={() => { pendingPublish.current = null; setDialog(null); }}><p>以下位置会缺少图片。确认仅对这份内容的本次操作有效。</p><div className="readiness-list">{readiness.warnings.map((issue) => <button key={issue.path} onClick={() => { pendingPublish.current = null; jumpToIssue(issue); }}>{issue.message} →</button>)}</div><div className="dialog-actions"><button onClick={() => { pendingPublish.current = null; setDialog(null); navigate('library'); }}>去补素材</button><button className="primary" onClick={async () => { const action = pendingPublish.current; pendingPublish.current = null; setDialog(null); if (!action) return; setLiveActionBusy(true); try { await sendPublishedDraft(action.show, action.epoch, readiness.warningToken, action.sequence); } catch (error) { showMessage(String(error), 'error'); } finally { setLiveActionBusy(false); } }}>{pendingPublish.current?.show ? '仍然上屏' : '仍然同步并保持隐藏'}</button><button onClick={() => { pendingPublish.current = null; setDialog(null); }}>取消</button></div></ProductDialog>}
     {dialog === 'restore' && state.previousLive && <ProductDialog onHide={() => { void hideOutput(); }} hidden={!state.live.visible} title="恢复上一播出版本" onClose={() => setDialog(null)}><p>将恢复 {templateLabels[state.previousLive.template]} · REV {state.previousLive.revision}。恢复后画面{state.previousLive.visible ? '显示' : '隐藏'}。</p><p>{getTemplateContentSummary(state.previousLive, state.previousLive.template)}。倒计时保留当前运行状态，BP 不自动重播。</p><div className="dialog-actions"><button className="primary" onClick={() => { setDialog(null); void runLiveAction('/api/live/restore', '上一播出版本已恢复，请检查 OBS。'); }}>确认恢复</button><button onClick={() => setDialog(null)}>取消</button></div></ProductDialog>}
     {dialog === 'stop' && <ProductDialog onHide={() => { void hideOutput(); }} hidden={!state.live.visible} title="停止本地 CSPL 服务" onClose={() => setDialog(null)}><p>将先保存最新草稿、隐藏画面并停止声音，再结束本地服务。运行中的倒计时按原结束时间计算，重启不会重置。</p><div className="dialog-actions"><button className="danger" disabled={liveActionBusy} onClick={async () => { setLiveActionBusy(true); try { await queueDraftSave(draft); await saveQueueRef.current!.idle(); await postAction('/api/service/stop'); setDialog(null); showMessage('停止命令已接收。重新使用时运行 npm start 或双击启动脚本。'); } catch (e) { showMessage(String(e), 'error'); } finally { setLiveActionBusy(false); } }}>确认下屏并停止服务</button><button onClick={() => setDialog(null)}>取消</button></div></ProductDialog>}
@@ -689,17 +699,6 @@ function BpEditor({ updateMatch, bp, match, library, updateBp, updateBpMode, upd
     </section>}
     {activeSection === 'bp-sides' && <section className="editor-subpanel" id="bp-sides-panel" role="tabpanel" aria-labelledby="bp-sides-tab" tabIndex={0}><div className="section-caption">阵营选择</div><div className="bp-side-grid">{sideEditors.map((item) => <label key={item.key}>{`${bp.maps[Number(item.key.slice(3)) - 1]?.name} · ${item.label.includes("Team2") ? match.teamB.name || "右方" : match.teamA.name || "左方"} 选边`}<select data-field={`bp.sideChoices.${item.key}`} value={bp.sideChoices[item.key]} onChange={(event) => updateSide(item.key, event.target.value as 'T' | 'CT')}><option>T</option><option>CT</option></select></label>)}</div></section>}
   </div>;
-}
-
-function useHoldingSeconds(countdown?: HoldingCountdown) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    if (countdown?.status !== 'running') return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [countdown?.status, countdown?.endsAt, countdown?.revision]);
-  return countdown ? getHoldingRemainingSeconds(countdown, now) : 0;
 }
 
 function formatCountdown(seconds: number) {
@@ -1200,7 +1199,7 @@ export function PreviewFrame({ data }: { data: RenderData }) {
   const [scale, setScale] = useState(1);
   useEffect(() => {
     const frame = frameRef.current;
-    if (!frame) return;
+    if (!frame || (frame.closest('.director') && CSS.supports('transform', 'scale(calc(100cqw / 1920px))'))) return;
     const update = () => setScale(Math.min(1, frame.clientWidth / 1920));
     update();
     const observer = new ResizeObserver(update);

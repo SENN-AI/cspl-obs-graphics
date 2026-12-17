@@ -58,15 +58,15 @@ function Program() {
   useLayoutEffect(() => {
     if (!air) return
     const confirm = () => {
-      if (socket.connected) socket.emit('acknowledged', { signal: air.signal, fps, error })
+      if (socket.connected) socket.emit('acknowledged', { signal: air.signal, command: command?.id ?? null, fps, error })
     }
     const frame = requestAnimationFrame(confirm)
-    const timer = setInterval(confirm, 1500)
+    const timer = setInterval(confirm, 750)
     return () => {
       cancelAnimationFrame(frame)
       clearInterval(timer)
     }
-  }, [air])
+  }, [air, command])
   if (!air) return null
   const { live, clock, config } = air
   return (

@@ -2,6 +2,14 @@ import fs from 'node:fs';
 
 const installHint = '请在项目目录运行 npm run export:install，再运行 npm run export:check。';
 
+/**
+ * @typedef {{ ready: boolean, executablePath: string, message: string, error?: unknown }} ExportRuntimeStatus
+ */
+
+/**
+ * @param {string | null | undefined} [executablePath]
+ * @returns {ExportRuntimeStatus}
+ */
 export function inspectBrowserExecutable(executablePath) {
   const ready = Boolean(executablePath && fs.existsSync(executablePath));
   return {
@@ -11,6 +19,9 @@ export function inspectBrowserExecutable(executablePath) {
   };
 }
 
+/**
+ * @returns {Promise<ExportRuntimeStatus>}
+ */
 export async function getExportRuntimeStatus() {
   try {
     const { chromium } = await import('playwright');
@@ -25,6 +36,9 @@ export async function getExportRuntimeStatus() {
   }
 }
 
+/**
+ * @returns {Promise<import('playwright').BrowserType>}
+ */
 export async function requireExportChromium() {
   const { chromium } = await import('playwright');
   const status = inspectBrowserExecutable(chromium.executablePath());

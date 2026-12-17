@@ -59,6 +59,7 @@ export type BroadcastStatus = {
   source?: Inspection;
   canRetry: boolean;
   canLocal: boolean;
+  recoveryId?: number;
   receipt?: {
     action: string;
     label: string;
@@ -67,6 +68,7 @@ export type BroadcastStatus = {
 };
 
 export type PanelProps = {
+  eventId?: string;
   config: BroadcastConfig;
   status: BroadcastStatus | null;
   onChange: (next: BroadcastConfig) => void;

@@ -1,9 +1,11 @@
 import express from 'express';
 import {readState,mediaPath} from './state-format.mjs'
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
@@ -49,7 +51,109 @@ const AUDIO_CUE_STOP_GRACE_MS = 1500;
 const audioCueKinds = ['pause', 'victory'];
 const audioCueMimeTypes = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg'];
 
-for (const dir of [dataDir, assetsDir, videoAssetsDir, exportDir]) fs.mkdirSync(dir, { recursive: true });
+const reopening = !legacy && Number(process.env.CSPL_SERVICE_EPOCH) > 0;
+if (!reopening) fs.mkdirSync(dataDir, { recursive: true });
+const resolvedDataDir = fs.realpathSync.native(dataDir);
+const directory = fs.statSync(dataDir, { bigint: true });
+const libraryId = [directory.dev, directory.ino, resolvedDataDir].join(':');
+if (reopening && (libraryId !== process.env.CSPL_LIBRARY_ID || !fs.statSync(statePath).isFile())) {
+  throw Error('资料目录已变更，无法重新连接，请检查资料盘。');
+}
+// A relocated library and a lab profile can have different Electron locks and ports.
+const libraryKey = createHash('sha256')
+  .update(process.platform === 'win32' ? resolvedDataDir.toLowerCase() : resolvedDataDir)
+  .digest('hex');
+let libraryLock = null;
+let libraryLockPath = null;
+function releaseLibraryLockSync() {
+  const lock = libraryLock;
+  libraryLock = null;
+  if (lock) {
+    try {
+      lock.close();
+    } catch {
+      // The lock is already being torn down by process exit.
+    }
+  }
+  if (!libraryLockPath) return;
+  const target = libraryLockPath;
+  libraryLockPath = null;
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') console.error('资料库锁文件清理失败：' + target);
+  }
+}
+function listenLibraryLock(server, options) {
+  return new Promise((resolve, reject) => {
+    const ready = () => {
+      server.off('error', failed);
+      resolve();
+    };
+    const failed = (error) => {
+      server.off('listening', ready);
+      reject(error);
+    };
+    server.once('error', failed);
+    server.once('listening', ready);
+    server.listen(options);
+  });
+}
+function libraryLockAlive(socketPath) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ path: socketPath });
+    let settled = false;
+    const finish = (alive) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(alive);
+    };
+    socket.setTimeout(1000, () => finish(true));
+    socket.once('connect', () => finish(true));
+    socket.once('error', (error) => {
+      finish(error?.code === 'ECONNREFUSED' || error?.code === 'ENOENT' ? false : true);
+    });
+  });
+}
+async function acquireLibraryLock() {
+  const socketPath = process.platform === 'win32'
+    ? null
+    : path.join(tmpdir(), 'senn-library-' + libraryKey.slice(0, 32) + '.sock');
+  const options = socketPath
+    ? { path: socketPath }
+    : { path: '\\\\.\\pipe\\senn-library-' + libraryKey, exclusive: true };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const lock = net.createServer(socket => socket.destroy());
+    try {
+      await listenLibraryLock(lock, options);
+      return { lock, socketPath };
+    } catch (error) {
+      if (error?.code !== 'EADDRINUSE') throw error;
+      if (!socketPath || await libraryLockAlive(socketPath))
+        throw Error('同一资料库目录已被另一个 SENN Studio 服务占用，请先关闭该实例：' + installRoot, { cause: error });
+      try {
+        fs.unlinkSync(socketPath);
+      } catch (cleanupError) {
+        if (cleanupError?.code !== 'ENOENT') throw cleanupError;
+      }
+    }
+  }
+  throw Error('无法获取资料库独占锁，请关闭占用同一资料库的其他服务后重试：' + installRoot);
+}
+const acquiredLibraryLock = await acquireLibraryLock();
+libraryLock = acquiredLibraryLock.lock;
+libraryLockPath = acquiredLibraryLock.socketPath;
+process.once('exit', releaseLibraryLockSync);
+if (process.platform !== 'win32') {
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      releaseLibraryLockSync();
+      process.kill(process.pid, signal);
+    });
+  }
+}
+for (const dir of [assetsDir, videoAssetsDir, exportDir]) fs.mkdirSync(dir, { recursive: true });
 
 const FIXED_MAPS = [
   { id: 'province', name: 'Province' },
@@ -449,7 +553,7 @@ function loadState() {
       audioCues: normalizeAudioCueState(saved.audioCues),
     };
   } catch (error) {
-    if (!legacy && error.code !== 'ENOENT') throw error;
+    if (reopening || (!legacy && error.code !== 'ENOENT')) throw error;
     let backupPath = null;
     try {
       backupPath = createCorruptStateBackup(statePath);
@@ -511,6 +615,7 @@ let holdingCountdownTimer = null;
 let audioCueStopTimer = null;
 const app = express();
 const httpServer = http.createServer(app);
+let stopping = false;
 if(!legacy)await new Promise((resolve,reject)=>{
   httpServer.once('error',reject)
   httpServer.listen(port,'127.0.0.1',()=>{httpServer.off('error',reject);resolve()})
@@ -529,7 +634,7 @@ app.use((req, res, next) => {
     res.set('X-Content-Type-Options','nosniff');
     res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:"+port+"; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.set('Cache-Control','no-store');
-    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|characters|transition|holding)\//.test(req.path));
+    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|holding)\//.test(req.path));
     if (!output && req.get('x-cspl-token')!==token && !(req.method==='POST' && req.path==='/api/trigger')) return res.status(403).end();
   }
   if (!isLocalRequest(req)) return res.status(403).json({ error: '请从本机控制台访问。' });
@@ -601,6 +706,7 @@ const videoUpload = multer({
 });
 
 app.use(express.json({limit: legacy?'1mb':'32mb'}));
+app.use((_req, res, next) => stopping ? res.status(503).json({ error: '本机服务正在退出' }) : next());
 app.use('/assets', (req,res,next)=>{
   if(!legacy&&!mediaPath(decodeURI(req.path)))return res.status(404).end()
   next()
@@ -797,6 +903,8 @@ if (!legacy) {
         const n=Math.max(0, Math.min(604800, getHoldingRemainingSeconds(c)+delta));
         next={...c,status:n===0?'complete':c.status==='complete'?'running':c.status,remainingSeconds:n,revision:c.revision+1};
         next.endsAt=next.status==='running'?Date.now()+n*1000:0;
+      } else if (action==='prepare' && ['idle','complete'].includes(c.status) && Number.isInteger(delta) && delta>=0 && delta<=604800) {
+        next={...c,status:delta?'idle':'complete',remainingSeconds:delta,endsAt:0,revision:c.revision+1};
       } else if (action==='start'&&Number.isInteger(delta)&&delta>0&&delta<=604800) next=startHoldingCountdown(c,delta);
       else if (action==='pause' && c.status==='running') next=pauseHoldingCountdown(c);
       else if (action==='resume' && c.status==='paused') next=resumeHoldingCountdown(c);
@@ -808,6 +916,10 @@ if (!legacy) {
       scheduleHoldingCountdownCompletion();
       emitHoldingCountdown();
     }
+  });
+  app.post('/api/service/activity', (_req, res) => {
+    if (director.needsBackground()) return res.status(409).json({ code: 'ACTIVE' });
+    res.json({ active: false });
   });
   const permitted=new Set(['/api/assets','/api/videos','/api/service/stop']);
   app.use('/api',(req,res,next)=>permitted.has('/api'+req.path)?next():res.status(404).end());
@@ -831,17 +943,35 @@ app.put('/api/onboarding', (req, res) => {
   saveState(state);
   res.json(state.onboarding);
 });
-app.post('/api/service/stop', (_req, res) => {
-  director?.stop();
-  cancelBpPlayback();
-  cancelAudioCueStopTimer();
-  state = { ...state,
+function stopService(idleOnly) {
+  // Decide on the service thread so a remote action cannot start between the idle check and shutdown.
+  if (stopping) return;
+  if (idleOnly && director?.needsBackground()) return 'ACTIVE';
+  const next = { ...state,
     live: { ...state.live, visible: false, bpPlayback: { ...state.live.bpPlayback, playing: false, audioSuppressed: true } },
     audioCues: { ...state.audioCues, playback: { status: 'idle', requestId: state.audioCues.playback.requestId + 1 } } };
-  saveState(state);
+  try {
+    saveState(next);
+  } catch {
+    return 'STORAGE';
+  }
+  stopping = true;
+  state = next;
+  cancelBpPlayback();
+  cancelAudioCueStopTimer();
+  cancelHoldingCountdownTimer();
+  director?.stop();
   emitLive(); emitAudioCues();
+  setTimeout(() => {
+    void io.close(() => process.exit(0));
+    httpServer.closeAllConnections();
+  }, 150);
+}
+app.post('/api/service/stop', (req, res) => {
+  const code = stopService(req.body?.idleOnly);
+  if (code === 'ACTIVE') return res.status(409).json({ code });
+  if (code) return res.status(507).json({ error: '退出前写入失败，请检查磁盘空间和资料目录权限' });
   res.json({ stopped: true, message: '停止命令已接收。已隐藏画面并停止声音；运行中的倒计时按原结束时间继续计算。' });
-  setTimeout(() => { io.close(); httpServer.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }, 150);
 });
 app.put('/api/state/draft', (req, res) => {
   if (!Array.isArray(req.body?.todayMatches) || req.body.todayMatches.length !== 4 || !req.body?.match?.teamA || !req.body?.match?.teamB) return res.status(422).json({ errors: ['草稿结构无效，必须保留四个赛程位置和本场双方。'] });
@@ -1292,7 +1422,16 @@ scheduleHoldingCountdownCompletion();
 const exportRuntime = legacy ? await getExportRuntimeStatus() : {ready:true};
 if (!exportRuntime.ready) console.warn(exportRuntime.message);
 
-if(!legacy)process.parentPort?.postMessage({type:'ready'})
+if(!legacy){
+  process.parentPort?.on('message', ({ data }) => {
+    if (data.type === 'abort-start') process.exit(1);
+    if (data.type === 'stop-service') {
+      const code = stopService(data.idleOnly);
+      if (code) process.parentPort.postMessage({ type: 'stop-rejected', code });
+    }
+  });
+  process.parentPort?.postMessage({type:'ready', libraryId})
+}
 else httpServer.listen(port, '127.0.0.1', () => {
   console.log(`CSPL graphics server: http://127.0.0.1:${port}/control`);
   console.log(`OBS Browser Source: http://127.0.0.1:${port}/render/live`);
