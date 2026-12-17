@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { Appearance, DesktopBridge, DesktopRequest } from '../src/shared/desktop'
 
 const director: DesktopBridge = {
+  initialAppearance: process.argv.includes('--senn-appearance=light') ? 'light' : 'dark',
   resume: process.argv.includes('--senn-resume'),
   command: (key, value) => ipcRenderer.invoke('director', key, value),
   onSettings: (fn) => {

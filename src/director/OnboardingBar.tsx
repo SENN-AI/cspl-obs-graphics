@@ -70,16 +70,16 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
 
   async function copyOutputAddress() {
     if (!outputUrl) {
-      c.notify('等待本机服务提供 OBS 画面地址')
+      c.notify('等待服务提供源地址')
       return
     }
     try {
       await navigator.clipboard.writeText(outputUrl)
       setCopyState('copied')
-      c.notify('已复制 OBS 画面地址')
+      c.notify('已复制源地址')
     } catch {
       setCopyState('failed')
-      c.notify('无法访问剪贴板，请到「设置 → 开播连接」复制地址')
+      c.notify('剪贴板不可用，请到「设置 → 开播连接」复制')
     }
     window.clearTimeout(copyTimer.current)
     copyTimer.current = window.setTimeout(() => setCopyState('idle'), 2600)
@@ -89,7 +89,7 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
     return (
       <div className="onboarding-reopen">
         <button type="button" onClick={reopen}>
-          新手 3 步引导
+          开播引导
         </button>
       </div>
     )
@@ -101,18 +101,18 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
     done ? 'done' : current === step ? 'current' : 'todo'
   const copyLabel =
     copyState === 'copied'
-      ? '已复制 OBS 地址 ✓'
+      ? '已复制 ✓'
       : copyState === 'failed'
-        ? '复制失败，请手动复制'
-        : '复制 OBS 画面地址'
+        ? '复制失败'
+        : '复制源地址'
 
   return (
-    <section className="onboarding-bar" aria-label="新手 3 步开播引导">
+    <section className="onboarding-bar" aria-label="开播 3 步">
       <header className="onboarding-head">
-        <strong className="onboarding-kicker">新手 3 步开播</strong>
-        <span className="onboarding-progress">已完成 {doneCount} / 3</span>
-        <button type="button" className="onboarding-dismiss" aria-label="收起引导" onClick={dismiss}>
-          收起引导
+        <strong className="onboarding-kicker">开播 3 步</strong>
+        <span className="onboarding-progress">{doneCount} / 3</span>
+        <button type="button" className="onboarding-dismiss" aria-label="收起" onClick={dismiss}>
+          收起
         </button>
       </header>
       <ol className="onboarding-steps">
@@ -127,7 +127,7 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
           </span>
           <div className="onboarding-copy">
             <div className="onboarding-title">
-              <b>建一场比赛</b>
+              <b>建一场对阵</b>
               {!hasMatch && (
                 <span className="onboarding-actions">
                   <button
@@ -135,15 +135,15 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
                     className={current === 1 ? 'primary' : undefined}
                     onClick={onImportSchedule}
                   >
-                    导入赛程
+                    导赛程
                   </button>
                   <button type="button" onClick={onAddMatch}>
-                    ＋ 临时场
+                    + 临时场
                   </button>
                 </span>
               )}
             </div>
-            <p>{hasMatch ? `已准备好 ${event.matches.length} 场比赛` : '导入赛程，或先加一场临时比赛'}</p>
+            <p>{hasMatch ? `已有 ${event.matches.length} 场` : '导赛程，或先建临时场'}</p>
           </div>
         </li>
         <li
@@ -157,13 +157,13 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
           </span>
           <div className="onboarding-copy">
             <div className="onboarding-title">
-              <b>接进 OBS</b>
+              <b>接 OBS 源</b>
               {!obsConnected && (
                 <button
                   type="button"
                   className={current === 2 ? 'primary' : undefined}
                   disabled={!outputUrl}
-                  title={outputUrl || '等待本机服务提供 OBS 画面地址'}
+                  title={outputUrl || '等待服务提供源地址'}
                   aria-live="polite"
                   onClick={() => void copyOutputAddress()}
                 >
@@ -173,8 +173,8 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
             </div>
             <p>
               {obsConnected
-                ? 'OBS 已接入，右侧预览画面会显示在 OBS 里'
-                : 'OBS 添加「浏览器」源 → 粘贴地址 → 1920×1080 → 勾选「通过 OBS 控制音频」'}
+                ? 'OBS 源已连'
+                : 'OBS 加浏览器源 → 贴地址 → 1080p 勾控音'}
             </p>
           </div>
         </li>
@@ -189,9 +189,9 @@ export function OnboardingBar({ s, c, onAddMatch, onImportSchedule }: Props) {
           </span>
           <div className="onboarding-copy">
             <div className="onboarding-title">
-              <b>点一次「上屏」</b>
+              <b>试一次上屏</b>
             </div>
-            <p>{aired ? '画面已上屏，可以开始直播' : '点右侧「上屏」测试画面'}</p>
+            <p>{aired ? '画面已上屏' : '点右侧「上屏」测画面'}</p>
           </div>
         </li>
       </ol>

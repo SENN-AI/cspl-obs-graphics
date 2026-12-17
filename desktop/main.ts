@@ -141,6 +141,7 @@ function openWindow(small: boolean, editing = false, background = false) {
     return old
   }
   const role = editing ? 'editor' : 'main'
+  const appearance = prefs.currentAppearance()
   const win = new BrowserWindow({
     width: small ? 364 : 1320,
     height: small ? 370 : 820,
@@ -151,10 +152,13 @@ function openWindow(small: boolean, editing = false, background = false) {
     enableLargerThanScreen: mac && quiet,
     alwaysOnTop: small,
     icon,
-    backgroundColor: '#101010',
+    backgroundColor: appearance === 'light' ? '#eef1f6' : '#0b0d10',
     autoHideMenuBar: true,
     webPreferences: {
-      additionalArguments: !small && sleeping.has(role) ? ['--senn-resume'] : [],
+      additionalArguments: [
+        '--senn-appearance=' + appearance,
+        ...(!small && sleeping.has(role) ? ['--senn-resume'] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

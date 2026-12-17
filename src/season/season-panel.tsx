@@ -77,18 +77,18 @@ function PendingBp({ label, text, reason, reopen, discard, notify }: {
       notify('无法访问剪贴板，请手动复制已选中的 BP 文本');
     }
   }
-  return <section className="ss-surface ss-stack" data-pending-bp="true" aria-label={'尚未导入的 BP · ' + label}>
-    <div className="ss-bar"><h3>尚未导入的 BP</h3><span>{label}</span></div>
-    <small>{reason}，文本仅保留在本窗口。</small>
+  return <section className="ss-surface ss-stack" data-pending-bp="true" aria-label={'未导入 BP · ' + label}>
+    <div className="ss-bar"><h3>未导入 BP</h3><span>{label}</span></div>
+    <small>{reason}，文本仅留在本窗。</small>
     <textarea readOnly rows={2} ref={field} value={text} aria-label="保留的 BP 文本" />
     <div className="ss-bar">
-      {reopen && <button onClick={reopen}>重新打开场次</button>}
-      <button onClick={copy}>复制文本</button>
+      {reopen && <button onClick={reopen}>重开场次</button>}
+      <button onClick={copy}>复制</button>
       {confirm ? <>
         <span className="ss-warning" role="alert">放弃后无法找回这段输入。</span>
         <button onClick={() => setConfirm(false)}>取消</button>
         <button onClick={discard}>确认放弃</button>
-      </> : <button className="ss-end ss-subtle" onClick={() => setConfirm(true)}>放弃输入</button>}
+      </> : <button className="ss-end ss-subtle" onClick={() => setConfirm(true)}>放弃</button>}
     </div>
   </section>;
 }
@@ -216,7 +216,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
     save(value);
     closeTab(id);
     if (!remaining.length) setFilter(emptyFilter);
-    notify('已移除场次，已播版本不变');
+    notify('已删场次，在播版本不变');
   }
   async function acceptSettings(value: SeasonEvent) {
     const applied = view === 'settings' ? await save(value)
@@ -257,8 +257,8 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
       <section className="ss-surface ss-stack ss-schedule">
         <div className="ss-bar">
           <h3>赛程</h3>
-          <button className="ss-end ss-subtle" onClick={() => add(true)}>＋ 临时场</button>
-          <button onClick={() => setView('schedule')}>导入赛程</button>
+          <button className="ss-end ss-subtle" onClick={() => add(true)}>+ 临时场</button>
+          <button onClick={() => setView('schedule')}>导赛程</button>
         </div>
         <div className="ss-filters" data-keep-awake={filteredView}>
           <div className="ss-segments" role="group" aria-label="赛程筛选">
@@ -266,7 +266,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
               aria-pressed={filter.date === allDates && filter.scope === value}
               onClick={() => changeFilter({ scope: value, date: allDates })}>{label}</button>)}
           </div>
-          <input type="search" aria-label="搜索赛程" value={filter.query} placeholder="队名 / 阶段 / 日期"
+          <input type="search" aria-label="搜索赛程" value={filter.query} placeholder="搜队名 / 阶段 / 日期"
             onChange={e => {
               const value = e.target.value;
               changeFilter(value.trim() ? { query: value, scope: 'all', date: allDates } : { query: value });
@@ -289,10 +289,10 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
           })}
           {!visible.length && <div className="ss-empty">
             {!matches.length
-              ? <><span>尚无场次，可批量粘贴赛程或直接添加。</span><button onClick={() => setView('schedule')}>粘贴赛程</button></>
+              ? <><span>暂无场次，可批量贴赛程或直接新建。</span><button onClick={() => setView('schedule')}>贴赛程</button></>
               : todayEmpty
-                ? <><span>今日暂无比赛</span><button onClick={() => setFilter({ ...emptyFilter, scope: 'all' })}>查看全部</button></>
-                : <><span>没有匹配场次</span><button onClick={() => setFilter(emptyFilter)}>清除筛选</button></>}
+                ? <><span>今日无比赛</span><button onClick={() => setFilter({ ...emptyFilter, scope: 'all' })}>看全部</button></>
+                : <><span>无匹配场次</span><button onClick={() => setFilter(emptyFilter)}>清筛选</button></>}
           </div>}
         </div>
         {pages > 1 && <div className="ss-bar">
@@ -316,7 +316,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
             <button onClick={() => setView('copy')}>复制配置</button>
             <button onClick={() => setView('new')}>新建赛事</button>
           </div>
-          <button onClick={() => setView('quick')}>快速导入 BP</button>
+          <button onClick={() => setView('quick')}>快导 BP</button>
         </div>
       </section>
       <div id="match-editor" role="tabpanel" aria-labelledby={selected && 'tab-' + selected.id}>
@@ -331,9 +331,9 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
           }),
         }} />}
         openBp={() => { setBpTarget(selected); setView('bp'); }} remove={() => remove(selected.id)}
-        choose={() => { onChange(chooseCurrent(book, selected.id)); focus(event, selected.id); notify('已设为本场，预告与挂机跟随本场所在页'); }} />
-        : <div className="ss-empty ss-surface"><span>{matches.length ? '从赛程重新打开场次' : '导入赛程，或添加第一场比赛'}</span>
-          <button className="ss-primary" onClick={() => add(false)}>添加新场次</button></div>}
+        choose={() => { onChange(chooseCurrent(book, selected.id)); focus(event, selected.id); notify('已设为本场，预告与中场跟随本场所在页'); }} />
+        : <div className="ss-empty ss-surface"><span>{matches.length ? '从左侧赛程点开场次' : '导赛程，或先建第一场'}</span>
+          <button className="ss-primary" onClick={() => add(false)}>+ 新场次</button></div>}
       {selected && selected.id === current?.id && history}
       </div>
     </div>

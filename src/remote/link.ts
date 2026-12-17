@@ -42,7 +42,7 @@ type Packet =
   | { type: 'received' | 'reject'; seq: number; generation?: number; review?: boolean }
 
 export function useLink() {
-  const [view, set] = useState<View>({ online: false, notice: '正在连接电脑…' })
+  const [view, set] = useState<View>({ online: false, notice: '连接电脑中…' })
   const [link] = useState(() => createLink(set))
   useEffect(() => link.start(), [link])
   return { ...view, send: link.send }
@@ -53,7 +53,7 @@ function createLink(set: (view: View) => void) {
     key = '',
     socket: WebSocket | undefined,
     active = true
-  let view: View = { online: false, notice: '正在连接电脑…' }
+  let view: View = { online: false, notice: '连接电脑中…' }
   let sequence = 0,
     received = 0,
     seen = 0,
@@ -133,7 +133,7 @@ function createLink(set: (view: View) => void) {
     socket = undefined
     old?.close()
     received = outage = 0
-    patch({ online: false, busy: undefined, notice: '手机已断线 · 请在电脑操作' })
+    patch({ online: false, busy: undefined, notice: '手机断线 · 请用电脑' })
   }
   function end(ended: string) {
     active = false
@@ -160,11 +160,11 @@ function createLink(set: (view: View) => void) {
         patch({ code: msg.code, online: !!msg.code, notice: '等待电脑授权' })
       } else if (msg.type === 'state') {
         let { busy, notice } = view
-        if (!view.online || view.code) notice = '已同步当前状态 · 未补发操作'
+        if (!view.online || view.code) notice = '已同步 · 未补发'
         if (busy && received) {
           if (received !== msg.generation) {
             busy = undefined
-            notice = '状态已更新 · 请重新核对'
+            notice = '状态已变 · 请重新核对'
           } else if (msg.confirmed) {
             busy = undefined
             notice = '输出已确认'
@@ -173,9 +173,9 @@ function createLink(set: (view: View) => void) {
         if (!msg.confirmed && !outage) outage = busy ? sent : seen
         if (msg.confirmed) {
           outage = 0
-          if (view.unknown && !busy) notice = '已重新核对当前输出'
+          if (view.unknown && !busy) notice = '已重核当前输出'
         }
-        if (view.state?.confirm && !msg.confirm && !busy) notice = '核对已失效 · 请重新确认'
+        if (view.state?.confirm && !msg.confirm && !busy) notice = '核对失效 · 请重确'
         patch({
           state: msg,
           online: true,
@@ -185,17 +185,17 @@ function createLink(set: (view: View) => void) {
           unknown: !msg.confirmed && (view.unknown || !msg.waiting || seen - outage >= 2000),
         })
       } else if (msg.type !== 'pong' && msg.seq === sequence) {
-        if (msg.type === 'reject') patch({ busy: undefined, notice: '操作已取消 · 请核对场次与电脑状态' })
-        else if (msg.review) patch({ busy: undefined, notice: '当前画面保持不变' })
+        if (msg.type === 'reject') patch({ busy: undefined, notice: '操作已取消 · 请核对场次与电脑' })
+        else if (msg.review) patch({ busy: undefined, notice: '当前画面不变' })
         else {
           received = msg.generation!
-          flushSync(() => patch({ notice: '电脑已接收 · 等待输出确认' }))
+          flushSync(() => patch({ notice: '电脑已接收 · 待输出确认' }))
         }
       }
     }
     ws.onclose = (e) => {
       if (socket !== ws) return
-      if (e.code === 4001 || e.code === 4003) return end(key ? '电脑已收回控制权' : '二维码已失效')
+      if (e.code === 4001 || e.code === 4003) return end(key ? '电脑已撤权' : '二维码已失效')
       lost()
     }
     function lost() {

@@ -70,11 +70,10 @@ describe('CSPL 广播视觉 token 契约', () => {
     expect(introSlashes).toMatch(/transform:\s*skew\(-12deg\)/);
   });
 
-  it('声明桌面控制台三套外观由 appearance.css 独立维护且不复用播出色板', () => {
+  it('声明桌面控制台两套外观由 appearance.css 独立维护且不复用播出色板', () => {
     expect(appearanceCss).toMatch(/The desktop palette stops at the controls\. Broadcast artwork owns its own colors\./);
-    expect(appearanceCss).toMatch(/\.director\s*\{[\s\S]*?--ui-scheme:\s*light;/);
-    expect(appearanceCss).toMatch(/\.director\[data-appearance=titanium\]\s*\{[\s\S]*?--ui-scheme:\s*dark;/);
-    expect(appearanceCss).toMatch(/\.director\[data-appearance=jade\]\s*\{[\s\S]*?--ui-scheme:\s*dark;/);
+    expect(appearanceCss).toMatch(/\.director\s*\{[^}]*--ui-scheme:\s*dark;/);
+    expect(appearanceCss).toMatch(/\.director\[data-appearance=light\]\s*\{[^}]*--ui-scheme:\s*light;/);
     expect(appearanceCss).not.toMatch(/--(?:black|deep|muted|white|orange)\s*:/);
     expect(appearanceCss).not.toContain('var(--orange)');
   });

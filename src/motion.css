@@ -20,7 +20,7 @@
     color var(--motion-feedback), opacity var(--motion-feedback);
 }
 :is(.director, .product-console, .waiting) button:not(:disabled):active {
-  opacity: .81;
+  opacity: .84;
   transition-duration: var(--motion-press);
 }
 .director .save-label[data-saving=true] { color: var(--accent); }
@@ -43,9 +43,9 @@
 .product-console :is(.product-page, .editor-subpanel, .product-dialog) {
   animation: var(--motion-panel) var(--motion-out) var(--panel-entry, settle);
 }
-.director .desk-switch button { transition-property: opacity, scale; }
-/* The Swiss pins change border geometry with window height. */
-.director[data-appearance=swiss] .pinned button { transition-property: background-color, color, opacity, scale; }
+.director .desk-switch button {
+  transition-property: background-color, border-color, color, opacity, scale;
+}
 /* Revealing a hidden tool would replay entry animations on every unchanged indicator. */
 .director :is(.live-grid, .match-identity, .air-info span, .issue, .ss-diffs, .cspl-media-message,
   .cspl-media-strip .cspl-media-live, .bcast-result > span:first-child, [role=alert],
@@ -57,7 +57,6 @@
 .director .inline-message { animation: appear var(--motion-feedback); }
 .director .clock-readout strong span { display: inline-block; }
 .director .clock-readout[data-running=true] strong span { animation: var(--motion-quick) var(--motion-out) var(--clock-entry, tick); }
-.director .clock-readout i::after { transition: transform var(--motion-feedback); }
 .director .cspl-media-row[data-dragging=true] { transition: none; }
 
 body:has(dialog[open]) { overflow: hidden; }
@@ -79,11 +78,11 @@ body:has(dialog[open]) { overflow: hidden; }
   .director .shade[open], .director .shade[open]::backdrop { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.director, .product-console, .waiting) button:not(:disabled,.panic,.dialog-emergency,.clock-shortcut):active {
+  :is(.director, .product-console, .waiting) button:not(:disabled, .panic, .dialog-emergency, .clock-shortcut):active {
     scale: .982;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --panel-entry: clarify; --clock-entry: clarify; --motion-panel: 140ms; }
-  .director .clock-readout i::after { transition: none; }
+  .director summary::after { transition: none; }
 }

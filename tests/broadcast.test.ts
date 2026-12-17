@@ -457,7 +457,7 @@ it('中文面板渲染真实失败回执，凭据不进入配置或 HTML，紧�
     savePassword: async value => { d.localState.password = value; },
     notify: value => { throw new Error(value); },
   }));
-  expect(html).toContain('仅重试失败步骤');
+  expect(html).toContain('重试失败步');
   expect(html).toContain('没有暂停音乐');
   expect(html).toContain('转场');
   expect(html).not.toContain('value="emergency"');

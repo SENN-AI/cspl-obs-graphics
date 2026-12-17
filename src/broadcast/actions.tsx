@@ -65,7 +65,7 @@ function StepFields({ step, update, prefix }: { step: Step; update: (value: Step
         </select>
       </label>
     </>}
-    <label>执行前延时（毫秒）
+    <label>延时 (ms)
       <input type="number" min={0} max={maxDelay} step={1} value={Number.isNaN(step.delayMs) ? '' : step.delayMs}
         onChange={e => update({ ...step, delayMs: e.target.valueAsNumber })} />
     </label>
@@ -129,29 +129,29 @@ export function Actions({ eventId, config, onChange, status, execute, notify }: 
 
   return <div className="bcast-section bcast-stack" data-unsaved={!!draft} data-entry="action">
     <div className="bcast-row">
-      <strong className="bcast-grow">动作编排与场景映射</strong>
-      <small>{customItems.length} 个自定义动作</small>
+      <strong className="bcast-grow">动作编排</strong>
+      <small>{customItems.length} 个自定义</small>
     </div>
     <div className="bcast-row">
       <label className="bcast-grow">选择动作
         <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
-          {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建自定义动作'}</option>}
+          {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建动作'}</option>}
           {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </label>
       <button type="button" disabled={!!draft} onClick={() => edit({
         id: 'custom:' + crypto.randomUUID(), label: '', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
-      })}>新建动作</button>
+      })}>+ 动作</button>
       {!draft && custom && <>
-        <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>动作前移</button>
-        <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>动作后移</button>
+        <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>前移</button>
+        <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>后移</button>
       </>}
     </div>
     {custom && <label>动作名称
-      <input value={program.label} maxLength={48} placeholder="输入快捷区显示的名称"
+      <input value={program.label} maxLength={48} placeholder="快捷区显示名称"
         onChange={e => edit({ ...program, label: e.target.value })} />
     </label>}
-    <p>本地指令直接执行，不展开其他动作的配置。紧急停止始终立即执行，不参与编排。</p>
+    <p>本地指令直接执行，不展开其他动作配置。急停始终立即执行，不参与编排。</p>
     <datalist id={prefix + '-scenes'}>{status?.overview?.scenes.map(scene => <option key={scene} value={scene} />)}</datalist>
     <datalist id={prefix + '-inputs'}>{status?.overview?.inputs.map(item => <option key={item.name} value={item.name} />)}</datalist>
     {program.steps.map((step, index) => <div className="bcast-step" key={index}>
@@ -171,16 +171,16 @@ export function Actions({ eventId, config, onChange, status, execute, notify }: 
     {issue && <p className="bcast-alert" role="alert">{issue}</p>}
     <div className="bcast-row">
       <button type="button" disabled={program.steps.length >= maxSteps}
-        onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>添加步骤</button>
+        onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>+ 步骤</button>
       {draft ? <>
-        <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用更改</button>
-        <button type="button" onClick={() => edit(null)}>放弃更改</button>
+        <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用</button>
+        <button type="button" onClick={() => edit(null)}>放弃</button>
       </> : <>
         <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
         {saved && (confirm === stamp(id) ? <>
-          <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除动作' : '确认恢复预设'}</button>
+          <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除' : '确认恢复'}</button>
           <button type="button" onClick={() => setConfirm('')}>取消</button>
-        </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删除动作' : '恢复预设'}</button>)}
+        </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删动作' : '恢复预设'}</button>)}
       </>}
     </div>
   </div>;

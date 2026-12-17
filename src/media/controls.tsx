@@ -36,7 +36,7 @@ export function Source({ config, onChange }: MediaPanelProps) {
     <select value={config.holdingSource} onChange={event => onChange({
       ...config, holdingSource: event.currentTarget.value as typeof config.holdingSource,
     }, 'holdingSource')}>
-      <option value="music">挂机音乐</option>
+      <option value="music">中场音乐</option>
       <option value="video">视频原声</option>
       <option value="silent">静音</option>
     </select>

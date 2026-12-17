@@ -8,11 +8,10 @@ import { desktop, type Machine, type Control } from './control'
 import { RemoteSettings } from './RemoteSettings'
 
 const appearanceNames: Record<Appearance, string> = {
-  swiss: '瑞士印记（默认）',
-  titanium: '钛黑控制台',
-  jade: '翡翠光幕',
+  dark: '暗黑（默认）',
+  light: '浅白',
 }
-const appearanceOrder: Appearance[] = ['swiss', 'titanium', 'jade']
+const appearanceOrder: Appearance[] = ['dark', 'light']
 
 type Props = {
   s: Snapshot
@@ -32,6 +31,7 @@ export function Settings({
   onAppearance,
   brandPanel,
 }: Props & { info: Machine; reload: (saved?: Machine) => void }) {
+  const [activeNav, setActiveNav] = useState('setting-0')
   const [draft, setDraft] = useState<{ base: LocalSettings; edit: LocalSettings }>()
   const { value: local, conflict } = draft
     ? mergeSettings(draft.base, draft.edit, info)
@@ -62,7 +62,7 @@ export function Settings({
       if (key === 'update') setUpdate(result as typeof update)
       else if (key === 'showKey') {
         await navigator.clipboard.writeText(String(result))
-        c.notify('控制密钥已复制，请勿分享')
+        c.notify('密钥已复制，请勿分享')
       } else if (typeof result === 'string' && result) c.notify(result)
       if (key === 'settings') {
         setDraft(undefined)
@@ -71,22 +71,25 @@ export function Settings({
       reload(key === 'settings' ? result as Machine : undefined)
     } catch (e) {
       if (key === 'settings') reload()
-      c.notify(key === 'update' ? '无法检查正式版，请确认网络后重试。' : String(e))
+      c.notify(key === 'update' ? '检查更新失败，请确认网络后重试。' : String(e))
     } finally {
       lock('')
     }
   }
   const showLook = Boolean(brandPanel) || Boolean(appearance && onAppearance)
   const sections: Array<[string, string]> = [['开播连接', 'setting-0']]
-  if (showLook) sections.push(['界面外观与赛事包装', 'setting-1'])
-  sections.push(['资料、备份与版本', 'setting-2'], ['高级设置', 'setting-3'])
+  if (showLook) sections.push(['外观与包装', 'setting-1'])
+  sections.push(['资料与版本', 'setting-2'], ['高级', 'setting-3'])
   return (
     <div className="subpage settings">
       <nav aria-label="设置分区">
         {sections.map(([title, id]) => (
           <button
             key={id}
+            type="button"
+            aria-current={activeNav === id ? 'true' : undefined}
             onClick={() => {
+              setActiveNav(id)
               const section = document.getElementById(id)
               if (section instanceof HTMLDetailsElement) section.open = true
               section?.scrollIntoView({ block: 'start' })
@@ -102,25 +105,25 @@ export function Settings({
           <span>{m?.outputUrl}</span>
           <button disabled={!m?.outputUrl} onClick={c.copyOutput}>
             <Copy />
-            复制地址
+            复制源地址
           </button>
-          <small>浏览器来源　1920 × 1080　60 FPS　通过 OBS 控制音频</small>
+          <small>浏览器源 · 1920×1080 · 60 FPS · 勾「通过 OBS 控制音频」</small>
         </div>
         <details open>
           <summary>开播检查</summary>
           <div className="checks">
-            <span>{c.online ? '服务正常' : '服务断线'}</span>
-            <span>{m?.connected ? '输出页已接入' : '请添加 OBS 浏览器来源'}</span>
+            <span>{c.online ? '服务正常' : '服务断开'}</span>
+            <span>{m?.connected ? '输出已接入' : '未接 OBS 浏览器源'}</span>
             <span>
               {m?.receipt
-                ? '输出版本 ' +
+                ? '版本 ' +
                   m.receipt.revision +
                   ' · ' +
                   m.receipt.fps +
                   ' FPS · ' +
                   (m.receipt.delay ?? '—') +
                   ' ms'
-                : '尚无画面回执'}
+                : '无画面回执'}
             </span>
             <span>可用空间 {info.freeGB} GB</span>
           </div>
@@ -129,7 +132,7 @@ export function Settings({
             info.warning,
             m?.receipt?.error,
             m?.media?.warning,
-            info.conflicts.length ? '快捷键未注册 ' + info.conflicts.join('、') : '',
+            info.conflicts.length ? '快捷键冲突 ' + info.conflicts.join('、') : '',
             info.freeGB < 2 ? '资料磁盘空间不足' : '',
           ]
             .filter(Boolean)
@@ -138,7 +141,7 @@ export function Settings({
             ))}
         </details>
         <details id="setting-obs" open>
-          <summary>OBS 连接与画面来源</summary>
+          <summary>OBS 连接与来源</summary>
           <BroadcastPanel
             eventId={s.studio.book.activeId}
             config={config}
@@ -163,7 +166,7 @@ export function Settings({
         <RemoteSettings c={c} />
         {showLook && (
           <>
-            <h2 id="setting-1">界面外观与赛事包装</h2>
+            <h2 id="setting-1">外观与包装</h2>
             {appearance && onAppearance && (
               <>
                 <div className="inline">
@@ -186,7 +189,7 @@ export function Settings({
                     ))}
                   </div>
                 </div>
-                <small>只改变电脑端界面配色与质感，不影响 OBS 画面和声音。</small>
+                <small>仅改控制台配色，不影响 OBS 画面与声音。</small>
               </>
             )}
             {brandPanel && (
@@ -197,73 +200,73 @@ export function Settings({
             )}
           </>
         )}
-        <h2 id="setting-2">资料、备份与版本</h2>
+        <h2 id="setting-2">资料与版本</h2>
         <details id="setting-4" open>
-          <summary>资料、备份与恢复</summary>
+          <summary>资料与备份</summary>
           <p>{info.root}</p>
           <fieldset className="inline" disabled={busy}>
             {[
-              ['folder', '打开资料目录'],
-              ['backup', '完整备份'],
-              ['relocate', '复制到新位置'],
-              ['migrate', '从旧版或备份恢复'],
-              ['diagnostics', '导出脱敏日志'],
+              ['folder', '打开目录'],
+              ['backup', '备份数据'],
+              ['relocate', '迁移目录'],
+              ['migrate', '导入备份'],
+              ['diagnostics', '导出日志'],
             ].map(([id, label]) => (
               <button key={id} aria-busy={pending === id} onClick={() => command(id)}>
                 <FolderOpen />
-                {pending === id ? '正在处理…' : label}
+                {pending === id ? '处理中…' : label}
               </button>
             ))}
           </fieldset>
-          {info.nextRoot && info.root !== info.nextRoot && <p>重启后使用 {info.nextRoot}</p>}
+          {info.nextRoot && info.root !== info.nextRoot && <p>重启后生效：{info.nextRoot}</p>}
         </details>
         <details id="setting-5" open>
-          <summary>版本 {info.version} 与更新</summary>
+          <summary>版本 {info.version}</summary>
           <button
             disabled={busy && pending !== 'update'}
             aria-disabled={pending === 'update'}
             aria-busy={pending === 'update'}
             onClick={() => command('update')}
           >
-            {pending === 'update' ? '正在检查…' : '检查新版本'}
+            {pending === 'update' ? '检查中…' : '检查更新'}
           </button>
           {update && (
             <>
               <h3 role="status">最新正式版 {update.tag}</h3>
               <p>
                 {info.version.includes('-')
-                  ? '你正在使用候选版。这里只检查正式版，请在 GitHub 查看其他候选版。'
+                  ? '当前为候选版，仅检查正式版；其他候选版见 GitHub。'
                   : update.tag === 'v' + info.version
-                    ? '当前已是最新正式版。'
-                    : '安装前请结束直播，完整备份并退出软件。'}
+                    ? '已是最新正式版。'
+                    : '更新前请结束直播、备份数据并退出。'}
               </p>
               {update.notes && (
                 <details>
-                  <summary>正式版说明</summary>
+                  <summary>更新说明</summary>
                   <pre>{update.notes}</pre>
                 </details>
               )}
               <button disabled={busy} onClick={() => command('releases')}>
-                在 GitHub 查看版本
+                查看 Releases
               </button>
             </>
           )}
         </details>
-        <p>空闲时关闭最后一个窗口会保存并退出。播出、计时、OBS 接入、遥控或全局快捷键启用时会留在托盘。</p>
+        <p>空闲关闭末窗自动退出；播出、计时、OBS 接入、遥控或全局快捷键启用时留在托盘。</p>
         <div className="inline">
           {!new URLSearchParams(location.search).has('editor') && (
-            <button onClick={() => desktop.command('background')}>留在后台</button>
+            <button onClick={() => desktop.command('background')}>收进托盘</button>
           )}
-          <button onClick={() => desktop.command('quit')}>退出直播台</button>
+          <button onClick={() => desktop.command('quit')}>退出</button>
         </div>
         <details id="setting-3" data-entry="settings" data-unsaved={modified}>
-          <summary>高级：常用按钮排序与快捷键 / Stream Deck</summary>
-          <h3>常用操作与排列</h3>
+          <summary>高级：快捷切画排序 / 快捷键 / Stream Deck</summary>
+          <h3>快捷切画排序</h3>
           <div className="inline">
             {p.pins.map((key, i) => (
               <div className="inline" key={key}>
                 <button
-                  title="向前移"
+                  title="前移"
                   disabled={!i}
                   onClick={() => {
                     const a = [...p.pins]
@@ -288,7 +291,7 @@ export function Settings({
                 </button>
               ))}
           </div>
-          <h3>全局快捷键、开机启动与本机控制</h3>
+          <h3>快捷键与外部控制</h3>
           <div className="inline">
             {(['enabled', 'startAtLogin', 'external'] as const).map((key, i) => (
               <label key={key}>
@@ -298,7 +301,7 @@ export function Settings({
                   checked={local[key]}
                   onChange={(e) => set({ ...local, [key]: e.target.checked })}
                 />
-                {['全局快捷键', '登录时启动', 'Stream Deck / Companion'][i]}
+                {['全局快捷键', '开机启动', 'Stream Deck / Companion'][i]}
               </label>
             ))}
           </div>
@@ -319,9 +322,9 @@ export function Settings({
           )}
           {conflict && (
             <div role="alert">
-              另一窗口已更改快捷键。已保存的紧急停止键为
-              {info.enabled && info.keys.emergency ? info.keys.emergency : '未设置或未启用'}。
-              载入会放弃本窗口的快捷键修改，保留其他设置。
+              另一窗口已改快捷键（当前急停键：
+              {info.enabled && info.keys.emergency ? info.keys.emergency : '未启用'}）。
+              载入会放弃本窗快捷键修改，保留其他设置。
               <button disabled={busy} onClick={() => setDraft({
                 base: info, edit: { ...local, enabled: info.enabled, keys: info.keys },
               })}>
@@ -334,11 +337,11 @@ export function Settings({
             disabled={busy || !modified || conflict}
             aria-busy={pending === 'settings'}
           >
-            {pending === 'settings' ? '正在保存…' : '保存本机设置'}
+            {pending === 'settings' ? '保存中…' : '保存本机设置'}
           </button>
           {modified && (
             <button disabled={busy} onClick={() => setDraft(undefined)}>
-              放弃更改
+              放弃
             </button>
           )}
           {info.external && (
@@ -353,7 +356,7 @@ export function Settings({
                   if (
                     await c.ask({
                       title: '更换本机控制密钥？',
-                      message: '旧密钥会立即失效。使用外部控制的设备需要重新配置密钥。',
+                      message: '旧密钥立即失效，外部设备需重配新密钥。',
                       action: '更换密钥',
                       danger: true,
                     })

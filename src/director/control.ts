@@ -161,7 +161,7 @@ export function useDirector(
   async function leaveEditor() {
     if (committing.current) return false
     if (document.querySelector('[data-saving-password=true]')) {
-      notify('正在保存 OBS 密码，请稍后再离开')
+      notify('OBS 密码保存中，请稍候')
       return false
     }
     const fields = document.querySelectorAll<HTMLElement>(
@@ -171,13 +171,13 @@ export function useDirector(
     if (!field) return true
     if (fields.length > 1) {
       const names: Record<string, string> = {
-        action: '动作编排', settings: '快捷键、启动与本机控制设置', event: '赛事设置',
-        schedule: '尚未合并的赛程', bp: '尚未导入的 BP', password: '未保存的 OBS 密码',
+        action: '动作编排', settings: '快捷键与本机设置', event: '赛事设置',
+        schedule: '待合并赛程', bp: '未导 BP', password: '未存 OBS 密码',
       }
       const inputs = Array.from(fields, (el) => names[el.dataset.entry ?? ''] ?? '素材修改')
       return confirmEdit({
-        title: '放弃这些未完成的修改？',
-        message: [...new Set(inputs), '离开会同时丢弃以上修改。取消可继续编辑。'],
+        title: '放弃未完成修改？',
+        message: [...new Set(inputs), '离开会丢弃以上修改，取消可继续编辑。'],
         action: '放弃修改',
         danger: true,
       })
@@ -185,37 +185,37 @@ export function useDirector(
     const kind = field.dataset.entry
     if (kind === 'password')
       return confirmEdit({
-        title: '放弃未保存的 OBS 密码？',
-        message: '离开会清空本次输入，已保存的密码保持不变。取消可继续编辑。',
+        title: '放弃未存 OBS 密码？',
+        message: '离开会清空本次输入，已存密码不变。',
         action: '放弃输入',
         danger: true,
       })
     if (kind === 'schedule' || kind === 'bp') {
-      const what = kind === 'schedule' ? '赛程还没有合并' : 'BP 还没有导入'
+      const what = kind === 'schedule' ? '赛程未合并' : 'BP 未导入'
       return confirmEdit({
         title: what + '，放弃输入？',
-        message: '放弃会清空本次输入和核对选择。取消可继续编辑，草稿和播出都不会改变。',
+        message: '放弃会清空输入与核对项，草稿与在播画面不变。',
         action: '放弃输入',
         danger: true,
       })
     }
     if (kind === 'action')
       return confirmEdit({
-        title: '放弃未应用的动作？',
-        message: '当前动作还没有应用。取消后可继续编排，已配置的动作保持不变。',
+        title: '放弃未应用动作？',
+        message: '当前动作尚未应用，已配动作保持不变。',
         action: '放弃修改',
         danger: true,
       })
     if (kind === 'event')
       return confirmEdit({
         title: '放弃赛事设置？',
-        message: '还没有应用这些设置。取消可继续编辑。',
+        message: '设置尚未应用，取消可继续编辑。',
         action: '放弃修改',
         danger: true,
       })
     return confirmEdit({
-      title: '放弃还没保存的修改？',
-      message: '继续会丢失当前表单中的修改。要保留它们，请取消后先保存。',
+      title: '放弃未保存修改？',
+      message: '继续会丢失表单修改，取消可先保存。',
       action: '放弃修改',
       danger: true,
     })
@@ -223,7 +223,7 @@ export function useDirector(
   async function confirmEdit(prompt: Question) {
     if (!(await ask(prompt))) return false
     if (JSON.stringify(state?.studio) === JSON.stringify(current.current?.studio)) return true
-    notify('草稿已变更，请核对后重新操作')
+    notify('草稿已变，请核对后重试')
     return false
   }
   function apply(next: Snapshot) {
@@ -456,13 +456,13 @@ export function useDirector(
     try {
       const reverted = combineStudio(prev.after, prev.before, current.current.studio)
       change(reverted, false)
-      notify('已撤销上次编辑，播出不变')
+      notify('已撤销，在播画面不变')
       undo.current.pop()
       setCount(undo.current.length)
     } catch (error) {
       notify(error instanceof Error && 'code' in error && error.code === 'EXPIRED'
-        ? '对阵、图池或 BP 已变更，无法撤销。请重新核对 BP。'
-        : '其他窗口已修改同一内容，已保留最新草稿')
+        ? '对阵、图池或 BP 已变，无法撤销，请重核 BP。'
+        : '其他窗口已改同一项，已保留最新草稿')
     }
   }
   async function resolve(keep: boolean) {
@@ -482,21 +482,21 @@ export function useDirector(
       if (
         !(await confirmEdit({
           title: '载入最新草稿？',
-          message: '本窗口尚未保存的修改将被放弃。正在播出的画面保持不变。',
-          action: '放弃修改并载入',
+          message: '本窗未保存修改将被放弃，在播画面不变。',
+          action: '放弃并载入',
           danger: true,
         }))
       )
         return
       await reload(true)
-      notify('已载入最新草稿，播出不变')
+      notify('已载入最新草稿，在播不变')
       return true
     }
     if (
       conflict &&
       !(await confirmEdit({
-        title: '保留本窗口的修改？',
-        message: '仅用本窗口的值覆盖冲突字段，其他字段会合并最新内容。',
+        title: '保留本窗修改？',
+        message: '仅用本窗值覆盖冲突字段，其余合并最新内容。',
         action: '保留并合并',
       }))
     )
@@ -504,7 +504,7 @@ export function useDirector(
     resolveAt.current = conflict
     block.current = false
     await flush()
-    notify('草稿已保存')
+    notify('已保存')
   }
   async function prepare(context: (studio: Studio) => unknown) {
     if (committing.current) throw Error('正在写入导入内容，请稍后再试')
@@ -567,7 +567,7 @@ export function useDirector(
           payload: { ...request.payload, approved: e.info.approved, liveRevision: e.info.liveRevision },
         })
       }
-      if (action === 'emergency') notify('已下达紧急停止，请核对 OBS 画面和声音')
+      if (action === 'emergency') notify('已下达急停，请核对 OBS 画面和声音')
       return result
     } catch (e) {
       notify((e as Error).message)
@@ -610,12 +610,12 @@ export function useDirector(
     }
   }
   async function copyOutput() {
-    if (!monitor?.outputUrl) return notify('等待本机服务提供输出地址')
+    if (!monitor?.outputUrl) return notify('等待服务提供源地址')
     try {
       await navigator.clipboard.writeText(monitor.outputUrl)
-      notify('已复制 OBS 来源地址')
+      notify('已复制源地址')
     } catch {
-      notify('无法访问剪贴板，请选中地址手动复制')
+      notify('剪贴板不可用，请手动复制地址')
     }
   }
   function act(action: string, params?: Record<string, unknown>) {
@@ -642,19 +642,19 @@ export function useDirector(
         return answer(false)
       }
       if (key === 'shortcut-unavailable') {
-        notify('主台尚未就绪，快捷键未执行。请核对画面和场次后再按一次。')
+        notify('主台未就绪，快捷键未执行，请核对画面和场次后重试。')
         return
       }
       if (key === 'shortcut-remapped') {
-        notify('这个快捷键已重新编排，本次未执行。请等主台就绪后核对动作再试。')
+        notify('该快捷键动作已重新编排，本次未执行。请等主台就绪后核对步骤再试。')
         return
       }
       if (key === 'shortcut-busy') {
-        notify('正在执行其他动作，快捷键未执行。请稍后重试，或按紧急停止。')
+        notify('动作执行中，快捷键未执行。请稍后重试，或按急停。')
         return
       }
       if (key === 'shortcut-uncertain') {
-        notify('无法确认快捷键的执行结果。请先核对画面、声音和动作设置。')
+        notify('无法确认快捷键执行结果，请先核对画面、声音和动作设置。')
         return
       }
       if (key === 'prepare-exit') {

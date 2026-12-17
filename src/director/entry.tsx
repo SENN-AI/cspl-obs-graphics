@@ -6,12 +6,14 @@ import {
   PanelsTopLeft,
   Undo2,
   AlertTriangle,
+  ChevronRight,
   Tv,
   CalendarDays,
   Images,
+  X,
   type LucideIcon,
 } from 'lucide-react'
-import type { Appearance } from '../shared/desktop'
+import { defaultAppearance, type Appearance } from '../shared/desktop'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
@@ -37,11 +39,15 @@ const pageTabs: [Exclude<Page, '设置'>, LucideIcon][] = [
 ]
 // Older sleeping windows saved the previous page names; keep them resumable.
 const legacyPages: Record<string, Page> = { 赛事管理: '赛程', 素材库: '素材', 赛事包装: '设置' }
+const initialAppearance = desktop?.initialAppearance ?? defaultAppearance
 const query = new URLSearchParams(location.search)
 const mini = query.has('mini')
 const initialPage: Page = query.has('editor') ? '赛程' : '直播台'
 const sessionLimit = 2_000_000
 const root = createRoot(document.getElementById('root')!)
+
+if (!query.has('capture')) document.documentElement.dataset.appearance = initialAppearance
+
 async function capture(mode: string) {
   document.body.className = 'capture'
   const s = await api<Snapshot>('studio')
@@ -127,15 +133,19 @@ function App({ session }: { session?: WindowSession }) {
       })
       .catch(() => {
         setInfoError(true)
-        c.notify('无法读取本机设置，请重新连接')
+        c.notify('无法读取本机设置，请重连')
       })
   }
   useEffect(() => desktop.onAppearance(setSelection), [])
   useEffect(() => desktop.onSettings(reload), [])
   useEffect(reload, [])
   useEffect(() => {
-    if (query.has('editor')) document.title = 'CSPL 独立编辑窗口 · ' + page
+    if (query.has('editor')) document.title = 'CSPL 独立窗口 · ' + page
   }, [page])
+  const appearance: Appearance = selection ?? info?.appearance ?? initialAppearance
+  useEffect(() => {
+    document.documentElement.dataset.appearance = appearance
+  }, [appearance])
   const s = c.state
   const reconnect = async () => {
     try {
@@ -143,36 +153,41 @@ function App({ session }: { session?: WindowSession }) {
       reload()
       await c.refresh()
     } catch {
-      c.notify('本机服务暂时无法启动，请检查资料目录和端口后再试。')
+      c.notify('本机服务无法启动，请检查目录和端口。')
     }
   }
   const stop = () => c.act('emergency')
   const decision = c.question && <Decision question={c.question} answer={c.answer} stop={stop} />
   if (!s || !info)
     return (
-      <main className="waiting">
+      <main className="director waiting" data-appearance={appearance}>
         <h2>SENN Studio</h2>
         <span role="status">
           {c.message ||
             (infoError
-              ? '无法读取本机设置，请重新连接'
+              ? '无法读取本机设置，请重连'
               : c.loading || s
-                ? '正在读取本机资料…'
-                : '暂时读不到本机资料，正在重连…')}
+                ? '读取数据中…'
+                : '重连本地服务…')}
         </span>
         {((!c.loading && !s) || infoError) && (
-          <button onClick={reconnect}>
-            重新连接
+          <button type="button" onClick={reconnect}>
+            重连
           </button>
         )}
-        <button className="panic" onClick={stop}>
-          紧急停止
+        <button
+          type="button"
+          className="panic"
+          title="立即隐藏画面、停音并中断 BP 与动作"
+          aria-label="急停：立即隐藏画面、停音并中断 BP 与动作"
+          onClick={stop}
+        >
+          急停
         </button>
-        {decision && <div className="director">{decision}</div>}
+        {decision}
       </main>
     )
   const studio = s.studio
-  const appearance = selection ?? info.appearance
   const setAppearance = (next: Appearance) => {
     if (next === appearance) return
     void desktop
@@ -240,16 +255,16 @@ function App({ session }: { session?: WindowSession }) {
     if (active && active !== document.body && !active.matches(':disabled,[inert] *')) return
     const target =
       document
-      .querySelector<HTMLElement>(
-        '.desk-setup .primary,.desk-switch [aria-pressed=true],.ss-tab[aria-selected=true]',
-      )
+        .querySelector<HTMLElement>(
+          '.desk-setup .primary,.desk-switch [aria-pressed=true],.ss-tab[aria-selected=true]',
+        )
       ?? document.querySelector<HTMLElement>('.onboarding-bar .primary')
     target?.focus({ preventScroll: true })
   }
   const m = c.monitor
   const warning =
     m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error ||
-    (m?.obs?.obsError && '上次联动提示 · ' + m.obs.obsError)
+    (m?.obs?.obsError && '上次联动 · ' + m.obs.obsError)
   const goTo = async (v: Page) => {
     if (page === v || !(await c.leaveEditor())) return
     go(v)
@@ -274,13 +289,13 @@ function App({ session }: { session?: WindowSession }) {
               ))}
             </nav>
             <div className="inline utilities">
-              <button title="开播检查" aria-label="开播检查" onClick={() => goTo('设置')}>
+              <button title="开播连接" aria-label="开播连接" onClick={() => goTo('设置')}>
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
-                {!c.online ? '断线' : m?.connected ? '输出已接入' : '接入 OBS'}
+                {!c.online ? '服务断开' : m?.connected ? '输出已接入' : '接入 OBS'}
               </button>
               <button
-                title="撤销编辑"
-                aria-label="撤销编辑"
+                title="撤销"
+                aria-label="撤销"
                 disabled={!c.undoCount || c.importing}
                 onClick={async () => {
                   if (c.undoChangesEvent && !(await c.leaveEditor())) return
@@ -296,6 +311,7 @@ function App({ session }: { session?: WindowSession }) {
               </button>
               <button
                 aria-label="设置"
+                title="设置"
                 aria-current={page === '设置' ? 'page' : undefined}
                 onClick={() => goTo('设置')}
               >
@@ -313,9 +329,10 @@ function App({ session }: { session?: WindowSession }) {
                 warning={
                   c.online &&
                   warning && (
-                    <button className="issue" title={warning} onClick={() => goTo('设置')}>
+                    <button type="button" className="issue" title={warning} onClick={() => goTo('设置')}>
                       <AlertTriangle />
                       <span>{warning}</span>
+                      <ChevronRight className="issue-arrow" aria-hidden="true" />
                     </button>
                   )
                 }
@@ -352,9 +369,9 @@ function App({ session }: { session?: WindowSession }) {
                     m?.live.visible &&
                     target.id !== event.id &&
                     !(await c.confirmEdit({
-                      title: '切换赛事准备区？',
-                      message: '将准备「' + target.name + ' ' + target.season + '」。当前播出画面保持不变。',
-                      action: '切换赛事',
+                      title: '切换准备区？',
+                      message: '准备「' + target.name + ' ' + target.season + '」，当前在播画面不变。',
+                      action: '切换',
                     }))
                   )
                     return false
@@ -379,30 +396,33 @@ function App({ session }: { session?: WindowSession }) {
           <footer className="transport">
             <OutputLine {...props} />
             {c.message && (
-              <span
-                key={c.noticeId}
-                className="inline-message"
-                role="status"
-                title={c.message}
-                onClick={() => c.notify('')}
-              >
-                {c.message}
-              </span>
+              <div key={c.noticeId} className="inline-message" role="status">
+                <span title={c.message}>{c.message}</span>
+                <button
+                  type="button"
+                  className="notice-close"
+                  aria-label="关闭提示"
+                  title="关闭提示"
+                  onClick={() => c.notify('')}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
             )}
             <span className="save-label" role="status" data-saving={c.saving}>
-              {m?.obs.busy ? '正在执行动作　' : ''}
+              {m?.obs.busy ? '执行中　' : ''}
               {c.error ? (
                 '未保存'
               ) : c.importing ? (
-                '正在导入'
+                '导入中'
               ) : c.saving ? (
-                '正在保存'
+                '保存中'
               ) : (
                 <>
                   <span className="saved">已保存</span>
-                  <span className="unsaved">表单未保存</span>
-                  <span className="bp-pending">BP 未导入</span>
-                  <span className="schedule-pending">赛程未合并</span>
+                  <span className="unsaved">未保存</span>
+                  <span className="bp-pending">BP 未导</span>
+                  <span className="schedule-pending">待合并</span>
                 </>
               )}
             </span>
@@ -413,22 +433,22 @@ function App({ session }: { session?: WindowSession }) {
       {!c.online && (
         <aside className="offline" role="alert">
           <AlertTriangle />
-          服务已断开，请在 OBS 中隐藏来源。正在重连…
-          <button onClick={reconnect}>立即重试</button>
+          服务断开，请先在 OBS 隐藏来源，重连中…
+          <button type="button" onClick={reconnect}>重连</button>
         </aside>
       )}
       <DialogLayer>
         {importMode && (
           <StudioDialog
             mode="import"
-            title={importMode === 'schedule' ? '导入赛程' : '导入 BP'}
+            title={importMode === 'schedule' ? '导赛程' : '导 BP'}
             cancel={closeImport}
             stop={stop}
           >
             {!c.online && (
               <div className="ss-bar ss-warning" role="alert">
-                本机服务断开，输入仍在本窗口。
-                <button onClick={reconnect}>立即重试</button>
+                服务断开，输入保留在本窗。
+                <button type="button" onClick={reconnect}>重连</button>
               </div>
             )}
             {c.importError && <small role="alert">{c.importError}</small>}
@@ -458,8 +478,8 @@ function App({ session }: { session?: WindowSession }) {
                     else if (!event.currentId) setPreview(target ? 'matchup' : 'today')
                   })
                   focusAfterEdit()
-                  c.notify(moved ? message + ' · 当前准备「' + saved.name + (prepared ? ' · ' + fixture(prepared) : ' · 未选场') + '」，请核对场次。'
-                    : target ? message : message + ' · 请选择要准备的比赛')
+                  c.notify(moved ? message + ' · 当前准备「' + saved.name + (prepared ? ' · ' + fixture(prepared) : ' · 未选场') + '」，请核对。'
+                    : target ? message : message + ' · 请选本场')
                 }}
               />
             </div>
@@ -471,12 +491,14 @@ function App({ session }: { session?: WindowSession }) {
         <aside className="conflict" role="alert" aria-busy={c.resolving}>
           <span>{c.error}</span>
           <button
+            type="button"
             disabled={c.resolving}
             onClick={() => void c.resolve(true).catch((e) => c.notify(String(e)))}
           >
-            {c.resolving ? '正在处理…' : c.conflict ? '保留本窗口的冲突字段' : '重试保存'}
+            {c.resolving ? '处理中…' : c.conflict ? '保留本窗修改' : '重试保存'}
           </button>
           <button
+            type="button"
             disabled={c.resolving}
             onClick={async () => {
               if (await c.resolve(false).catch((e) => c.notify(e instanceof Error ? e.message : String(e)))) {
@@ -485,13 +507,22 @@ function App({ session }: { session?: WindowSession }) {
               }
             }}
           >
-            载入最新草稿
+            载入最新
           </button>
         </aside>
       )}
       {mini && c.message && (
-        <div key={c.noticeId} className="notification" role="status" onClick={() => c.notify('')}>
-          {c.message}
+        <div key={c.noticeId} className="notification" role="status">
+          <span>{c.message}</span>
+          <button
+            type="button"
+            className="notice-close"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={() => c.notify('')}
+          >
+            <X aria-hidden="true" />
+          </button>
         </div>
       )}
     </main>

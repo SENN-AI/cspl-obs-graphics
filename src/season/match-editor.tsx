@@ -89,9 +89,9 @@ export function MatchEditor({ match, event, library, save, choose, openBp, bpEnt
       {!current && <button className="ss-end ss-primary" onClick={choose}>设为本场</button>}
     </div>}
     <div className="ss-fields ss-basics">
-      <label>比赛日期<input type="date" value={match.date} onChange={e => patch({ date: e.target.value })} /></label>
-      <label>开赛时间<input type="time" value={match.time} onChange={e => patch({ time: e.target.value })} /></label>
-      <label>比赛阶段<input maxLength={24} value={match.stage ?? ''} placeholder="例如 半决赛" onChange={e => patch({ stage: e.target.value })} /></label>
+      <label>日期<input type="date" value={match.date} onChange={e => patch({ date: e.target.value })} /></label>
+      <label>时间<input type="time" value={match.time} onChange={e => patch({ time: e.target.value })} /></label>
+      <label>阶段<input maxLength={24} value={match.stage ?? ''} placeholder="如 半决赛" onChange={e => patch({ stage: e.target.value })} /></label>
       <label>赛制<select value={match.bestOf} onChange={e => patch({ bestOf: e.target.value })}>
         {modes.map(mode => <option key={mode}>{mode}</option>)}
       </select></label>
@@ -106,13 +106,13 @@ export function MatchEditor({ match, event, library, save, choose, openBp, bpEnt
       <div className="ss-bar">
         <h3>地图 BP</h3>
         <span className={problem ? 'ss-warning' : ''}>{problem || pair.teamA.name + ' 先手'}</span>
-        <button className="ss-end" onClick={openBp}>重新导入 BP</button>
-        <button className="ss-subtle" title="清除 BP 后可更换队伍" onClick={() => setConfirm('clear')}>清除 BP</button>
+        <button className="ss-end" onClick={openBp}>重导 BP</button>
+        <button className="ss-subtle" title="清 BP 后可更换队伍" onClick={() => setConfirm('clear')}>清 BP</button>
       </div>
       <ol className="ss-maps" aria-label="七图顺序">
         {deriveBpCards(match.bp).map(({ map, actor, kind, sideChooser, side }, i) =>
           <li key={i} data-kind={kind}>
-            <span>{actor ? pair[actor].name + (kind === 'ban' ? ' 禁用' : ' 选图') : '剩余'}</span>
+            <span>{actor ? pair[actor].name + (kind === 'ban' ? ' Ban' : ' Pick') : '决胜图'}</span>
             <strong>{map.name}</strong>
             {sideChooser && <span>{pair[sideChooser].name} · {side}</span>}
           </li>)}
@@ -130,12 +130,12 @@ export function MatchEditor({ match, event, library, save, choose, openBp, bpEnt
       <label>内部备注<input value={match.note ?? ''} placeholder="选填" onChange={e => patch({ note: e.target.value })} /></label>
     </div>
     {confirm ? <div className="ss-bar" role="alert" data-keep-awake="true">
-      <span>{confirm === 'remove' ? '移除本场及其 BP？可撤销，播出不变。' : '清除本场 BP？可撤销，播出不变。'}</span>
+      <span>{confirm === 'remove' ? '删本场及 BP？可撤销，在播不变。' : '清本场 BP？可撤销，在播不变。'}</span>
       <button onClick={() => setConfirm(undefined)}>取消</button>
-      <button onClick={confirm === 'remove' ? remove : clearBp}>确认{confirm === 'remove' ? '移除' : '清除'}</button>
+      <button onClick={confirm === 'remove' ? remove : clearBp}>确认{confirm === 'remove' ? '删除' : '清除'}</button>
     </div> : <div className="ss-bar">
       <label className="ss-check"><input type="checkbox" checked={!!match.temporary} onChange={e => patch({ temporary: e.target.checked })} />临时场</label>
-      {remove && <button className="ss-end ss-subtle" onClick={() => setConfirm('remove')}>移除场次</button>}
+      {remove && <button className="ss-end ss-subtle" onClick={() => setConfirm('remove')}>删场次</button>}
     </div>}
   </section>;
 }

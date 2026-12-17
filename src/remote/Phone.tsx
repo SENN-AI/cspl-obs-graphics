@@ -64,7 +64,7 @@ function Phone() {
       </b>
       <span>
         <Connected size={16} />
-        {ended ? '未授权' : online ? '电脑已连接' : '电脑未连接'}
+        {ended ? '未授权' : online ? '已连电脑' : '未连电脑'}
       </span>
     </header>
   )
@@ -76,7 +76,7 @@ function Phone() {
           <h1>{ended || (code ? '手机已扫码' : '等待连接')}</h1>
           {code && (
             <>
-              <p>请核对手机和电脑上的数字</p>
+              <p>核对手机与电脑数字</p>
               <strong>
                 {code.slice(0, 3)} {code.slice(3)}
               </strong>
@@ -84,14 +84,14 @@ function Phone() {
           )}
           <p>
             {ended
-              ? '在电脑的「手机遥控」里刷新二维码，再用相机扫码。'
+              ? '在电脑「手机遥控」刷新二维码重扫。'
               : code && online
-                ? '一致后，在电脑点「允许本场控制」。'
+                ? '一致后在电脑点「允许控本场」。'
                 : notice}
           </p>
           {code && (
             <button disabled={!online} onClick={() => send('cancelPair')}>
-              放弃配对
+              取消配对
             </button>
           )}
         </section>
@@ -142,14 +142,14 @@ function Phone() {
   const volume = slider ?? s.volume
   const panic = busy === 'emergency'
   const message = !online
-    ? '手机已断线 · 改用电脑，重连后不补发操作'
+    ? '手机断线 · 改用电脑，重连不补发'
     : busy
       ? notice
       : unknown
         ? s.mediaPending
           ? '结果未知 · 媒体播放未确认，请核对 OBS'
           : '结果未知 · 请到 OBS 核实'
-        : s.reason || (!confirmed ? '等待输出确认' : checking ? '等待确认 · 当前画面继续' : notice)
+        : s.reason || (!confirmed ? '等待输出确认' : checking ? '待确认 · 当前画面继续' : notice)
   return (
     <>
       {header}
@@ -183,11 +183,11 @@ function Phone() {
             <small>电脑已放行 · {detail(s.next)}</small>
             {pair(s.next)}
           </div>
-          <p>立即切换到新对阵，停提示音。倒计时保持原状。</p>
+          <p>立即切到下场对阵并停提示音，计时不变。</p>
           <button className="accept" onClick={() => send('next')}>
-            播出下一场对阵
+            播下场对阵
           </button>
-          <button onClick={() => send('cancel')}>保留当前场次</button>
+          <button onClick={() => send('cancel')}>留在本场</button>
         </section>
       ) : (
         <section className="deck">
@@ -272,7 +272,7 @@ function Phone() {
                     <Icon />
                     <span>
                       {titles[k]}
-                      {k === 'game' ? <small>收包装 · 停音</small> : !allowed && <small>未放行</small>}
+                      {k === 'game' ? <small>藏包装 · 停音</small> : !allowed && <small>未放行</small>}
                     </span>
                   </button>
                 )
@@ -304,7 +304,7 @@ function Phone() {
                 {lost || volume === undefined
                   ? '—'
                   : slider === undefined && s.levels
-                    ? '暂停 ' + s.levels[0] + '% / 胜利 ' + s.levels[1] + '%'
+                    ? '暂停 ' + s.levels[0] + '% / 胜局 ' + s.levels[1] + '%'
                     : volume + '%'}
               </output>
             </label>
@@ -320,7 +320,7 @@ function Phone() {
                     onClick={() => send(active ? 'stop:' + k : k)}
                   >
                     <Icon />
-                    {active ? '停止' : ''}
+                    {active ? '停' : '播'}
                     {titles[k]}
                     {active && s.muted ? ' · 静音' : ''}
                   </button>
@@ -334,10 +334,14 @@ function Phone() {
         <p role="status" data-alert={!!(lost || locked)}>
           {message}
         </p>
-        <button disabled={!online || panic} onClick={() => send('emergency')}>
+        <button
+          disabled={!online || panic}
+          title="立即隐藏画面、停音并中断 BP 与动作"
+          onClick={() => send('emergency')}
+        >
           <OctagonPause size={22} />
-          {panic ? '正在急停' : stopped && confirmed && online ? '已紧急停止' : '紧急停止'}
-          <small>{online ? '收画面 · 停音' : '请在电脑操作'}</small>
+          {panic ? '急停中' : stopped && confirmed && online ? '已急停' : '急停'}
+          <small>{online ? '藏包装 · 停音' : '请用电脑'}</small>
         </button>
       </footer>
     </>

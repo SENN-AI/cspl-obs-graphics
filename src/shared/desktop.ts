@@ -6,11 +6,17 @@ export type Question = {
 }
 
 export type DesktopRequest = string | Question
-export const appearances = ['titanium', 'jade', 'swiss'] as const
+export const appearances = ['dark', 'light'] as const
 export type Appearance = (typeof appearances)[number]
-export const defaultAppearance: Appearance = 'swiss'
+export const defaultAppearance: Appearance = 'dark'
 export function isAppearance(value: unknown): value is Appearance {
   return appearances.some((id) => id === value)
+}
+
+export function normalizeAppearance(value: unknown): Appearance {
+  if (value === 'light' || value === 'swiss') return 'light'
+  if (value === 'dark' || value === 'titanium' || value === 'jade') return 'dark'
+  return defaultAppearance
 }
 
 export type LocalSettings = {
@@ -41,6 +47,7 @@ export function mergeSettings(base: LocalSettings, edit: LocalSettings, current:
 }
 
 export type DesktopBridge = {
+  initialAppearance: Appearance
   resume: boolean
   command: (key: string, value?: unknown) => Promise<unknown>
   onAppearance: (fn: (appearance: Appearance) => void) => () => void

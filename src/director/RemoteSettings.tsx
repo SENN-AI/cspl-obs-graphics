@@ -28,7 +28,7 @@ function Scope({ label, slot }: { label: string; slot: Slot }) {
         {label}　{pair(slot.fixture)}
       </b>
       　{detail(slot.fixture)}
-      <p>{[...slot.actions, ...slot.cues].map((k) => titles[k]).join(' · ')} · 进入比赛 · 急停</p>
+      <p>{[...slot.actions, ...slot.cues].map((k) => titles[k]).join(' · ')} · 进游戏 · 急停</p>
       {!!slot.notes.length && (
         <details>
           <summary>素材与画面提醒（{slot.notes.length}）</summary>
@@ -116,21 +116,21 @@ export function RemoteSettings({ c }: { c: Control }) {
       }}
     >
       <summary>手机遥控</summary>
-      <p>仅限同一可信局域网的一台手机。退出应用或关闭遥控即撤权，不控制 OBS 场景、推流或录制。</p>
+      <p>仅限同一可信局域网 1 台手机；退出应用或关闭遥控即撤权，不控 OBS 场景、推流或录制。</p>
       {!state?.enabled && !state?.starting && (
-        <p>自动模式会联网申请证书，公开随机域名和局域网地址。比赛资料与控制只在本地传输。</p>
+        <p>自动模式会联网签发证书，公开随机域名和局域网地址；比赛资料与控制仅在本地传输。</p>
       )}
       {error && <p role="alert">{error}</p>}
       {state?.notice && <p role="status">{state.notice}</p>}
       {!state ? (
-        <p>正在连接本机服务…</p>
+        <p>连接本机服务中…</p>
       ) : !state.enabled && state.starting ? (
         <button disabled={busy} onClick={() => act('disable')}>
           取消开启
         </button>
       ) : !state.enabled ? (
         <button disabled={busy || state.starting} onClick={() => act('enable')}>
-          {busy || state.starting ? '检查网络与证书…' : '开启手机遥控'}
+          {busy || state.starting ? '检查网络与证书…' : '开启遥控'}
         </button>
       ) : (
         <>
@@ -139,24 +139,24 @@ export function RemoteSettings({ c }: { c: Control }) {
               {phone?.approved
                 ? phone.online
                   ? '已授权 1 台手机'
-                  : '已授权 · 手机离线'
+                  : '已授权 · 离线'
                 : phone
                   ? '核对配对码'
                   : state.qr
                     ? '等待扫码'
                     : state.canRotate
-                      ? '正在更新二维码…'
+                      ? '更新二维码中…'
                       : state.ready
-                        ? '等待刷新二维码'
-                        : '暂时无法配对'}
+                        ? '待刷新二维码'
+                        : '暂不可配对'}
             </b>
             {phone?.approved && (
               <button onClick={() => act('revoke')} disabled={busy}>
-                收回控制权
+                撤权
               </button>
             )}
             <button onClick={() => act('disable')} disabled={busy}>
-              关闭手机遥控
+              关闭遥控
             </button>
           </div>
           <div className="remote-access" ref={panel}>
@@ -168,7 +168,7 @@ export function RemoteSettings({ c }: { c: Control }) {
                 <>
                   {phone ? (
                     <>
-                      <p>核对手机上的数字，一致后再允许控制。</p>
+                      <p>核对手机数字，一致后点「允许控本场」。</p>
                       <strong>
                         {phone.code?.slice(0, 3)} {phone.code?.slice(3)}
                       </strong>
@@ -177,8 +177,8 @@ export function RemoteSettings({ c }: { c: Control }) {
                     state.ready && !state.canRotate && (
                       <p>
                         {state.qr
-                          ? '用系统相机扫码，出现证书警告请停止并改用电脑。'
-                          : '二维码已失效，请刷新后重新扫码。'}
+                          ? '用系统相机扫码；遇证书警告请停止并改用电脑。'
+                          : '二维码已失效，请刷新后重扫。'}
                       </p>
                     )
                   )}
@@ -198,21 +198,21 @@ export function RemoteSettings({ c }: { c: Control }) {
                   </div>
                 </>
               )}
-              <small>{state.origin}　·　手机打不开时请核对同网、证书信任与网络隔离。</small>
+              <small>{state.origin}　·　打不开时请核对同网、证书信任与网络隔离。</small>
             </div>
           </div>
           {phone?.approved && !state.approved ? (
-            <p role="alert">资料已变化，只保留急停。请收回控制权后重新配对。</p>
+            <p role="alert">资料已变，仅留急停。请撤权后重新配对。</p>
           ) : (
             <>
-              <Scope label={state.approved ? '手机本场' : '允许范围'} slot={state.current} />
+              <Scope label={state.approved ? '本场范围' : '允许范围'} slot={state.current} />
               {phone && !phone.approved && (
                 <button
                   className="primary"
                   disabled={busy || !phone.online || !state.current.actions.includes('matchup')}
                   onClick={() => act('approve', state.current)}
                 >
-                  允许本场控制
+                  允许控本场
                 </button>
               )}
               {state.next && (
@@ -222,7 +222,7 @@ export function RemoteSettings({ c }: { c: Control }) {
                     disabled={busy || (!state.allowed && !state.next.actions.includes('matchup'))}
                     onClick={() => (state.allowed ? act('withdraw') : act('next', state.next))}
                   >
-                    {state.allowed ? '收回下一场' : '放行下一场'}
+                    {state.allowed ? '撤下场权' : '允许切下场'}
                   </button>
                 </>
               )}

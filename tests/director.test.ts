@@ -2,9 +2,11 @@ import { afterEach, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { version } from '../package.json'
+import { defaults, preferences } from '../desktop/settings'
 import { copyLibrary, separate } from '../desktop/storage'
 import { createReadyState } from './fixtures'
-import { mergeSettings } from '../src/shared/desktop'
+import { isAppearance, mergeSettings, normalizeAppearance } from '../src/shared/desktop'
 import { combine, combineStudio } from '../src/shared/reconcile.mjs'
 import { contentFingerprint } from '../src/shared/draft-content.mjs'
 import { activeEvent, nextMatchId, schedulePage } from '../src/season/model'
@@ -38,6 +40,75 @@ afterEach(async () => {
       throw Error('验收目录无效')
     await rm(dir, { recursive: true })
   }
+})
+it.each([
+  ['dark', 'dark'],
+  ['light', 'light'],
+  ['titanium', 'dark'],
+  ['jade', 'dark'],
+  ['swiss', 'light'],
+  [undefined, 'dark'],
+  ['unknown', 'dark'],
+])('外观 %s 读入时归一为 %s，写入只接受新版枚举', (input, expected) => {
+  expect(normalizeAppearance(input)).toBe(expected)
+  expect(isAppearance(input)).toBe(input === 'dark' || input === 'light')
+})
+it.each([
+  ['jade', 'dark'],
+  ['titanium', 'dark'],
+  ['swiss', 'light'],
+  ['bad', 'dark'],
+])('加载旧外观 %s 后直接读取 %s，查询设置不改写原文件', async (appearance, expected) => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const original = JSON.stringify({ appearance }, null, 2)
+  await writeFile(file, original)
+  const prefs = preferences(dir, source, [], version)
+  expect(prefs.currentAppearance()).toBe(expected)
+  expect(prefs.info().appearance).toBe(expected)
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+it('取窗口底色时不重读配置，也不要求资料库已就绪', async () => {
+  const { dir, dest } = await setup()
+  const file = path.join(dir, 'machine.json')
+  await writeFile(file, JSON.stringify({ appearance: 'swiss' }))
+  const prefs = preferences(dir, dest, [], version)
+  await writeFile(file, JSON.stringify({ appearance: 'dark' }))
+  expect(prefs.currentAppearance()).toBe('light')
+})
+async function unexpectedPrompt(): Promise<never> {
+  throw Error('保存本机设置不应弹出确认框')
+}
+it.each(['jade', 'titanium', 'swiss', 'unknown'])('拒写外观 %s，保留内存和磁盘设置', async (appearance) => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const original = JSON.stringify({ appearance: 'swiss' })
+  await writeFile(file, original)
+  const prefs = preferences(dir, source, [], version)
+  await expect(prefs.command('appearance', appearance, unexpectedPrompt)).rejects.toThrow('未知的界面外观')
+  expect(prefs.currentAppearance()).toBe('light')
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+it('首次启动默认暗黑，切换浅白后内存、设置和重启读取一致', async () => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  const prefs = preferences(dir, source, [], version)
+  expect(prefs.currentAppearance()).toBe('dark')
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(prefs.command('appearance', 'light', unexpectedPrompt)).resolves.toBe('light')
+  expect(prefs.currentAppearance()).toBe('light')
+  expect(prefs.info().appearance).toBe('light')
+  expect(JSON.parse(await readFile(file, 'utf8')).appearance).toBe('light')
+  expect(preferences(dir, source, [], version).currentAppearance()).toBe('light')
+})
+it('用户保存其他本机设置时一并写回归一后的外观', async () => {
+  const { dir, source } = await setup()
+  const file = path.join(dir, 'machine.json')
+  await writeFile(file, JSON.stringify({ appearance: 'swiss' }))
+  const prefs = preferences(dir, source, [], version)
+  const edit = { ...defaults, startAtLogin: true }
+  await prefs.command('settings', { base: defaults, edit }, unexpectedPrompt)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ appearance: 'light', startAtLogin: true })
 })
 it('复制、读取和校验旧库不改原文，导出文件随迁，损坏引用可识别', async () => {
   const { source, dest, file } = await setup()

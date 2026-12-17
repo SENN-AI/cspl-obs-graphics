@@ -33,7 +33,7 @@ function ImageField({
   return (
     <label className="asset-pick">
       {value ? <img alt="" src={value} /> : <Upload />}
-      {busy ? '正在上传' + label + '…' : label}
+      {busy ? '上传' + label + '中…' : label}
       <input
         disabled={busy}
         type="file"
@@ -46,7 +46,7 @@ function ImageField({
           try {
             const url = await upload(file)
             if (!current.current || value !== latestValue.current) {
-              c.notify(label + '已上传，但目标已变更，未替换图片')
+              c.notify(label + '已上传，目标已变，未替换')
               return
             }
             current.current(url)
@@ -82,33 +82,33 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
     ),
   )
   const save = async (item: Asset, remove = false) => {
-    if (remove && draft) return c.notify('请先保存或取消正在编辑的资料')
+    if (remove && draft) return c.notify('请先保存或取消当前编辑')
     if (document.querySelector('.editor input[type=file]:disabled'))
-      return c.notify('图片仍在上传，完成后再保存')
+      return c.notify('图片上传中，请稍候保存')
     const original = opened.current
     if (!remove && !creating && original?.id === item.id) {
       const latest = list.find((t) => t.id === item.id)
-      if (!latest) return c.notify('这项资料已被移除，请重新选择')
+      if (!latest) return c.notify('该项已移除，请重选')
       try {
         item = combine(original, item, latest)
       } catch {
-        return c.notify('同一项资料已被修改，请核对后重新编辑')
+        return c.notify('该项已在别处修改，请核对后重试')
       }
     }
     const name = item.name.trim()
-    if (!name) return c.notify('请先填写名称')
+    if (!name) return c.notify('请填写名称')
     const normalize = (v: string) => v.trim().toLocaleLowerCase()
     const names = (t: Asset) => [t.name, ...(t.aliases ?? [])].map(normalize)
     if (!remove && list.some((a) => a.id !== item.id && names(a).some((n) => names(item).includes(n))))
-      return c.notify('名称或别名与已有资料重复')
+      return c.notify('名称或别名重复')
     if (remove && studio.book.events.some((e) => e.mapIds.includes(item.id) || e.teamIds.includes(item.id)))
-      return c.notify('仍在赛事名单或七图池内，请先在赛事设置调整')
+      return c.notify('仍在赛事名单或七图池中，请先在赛事设置移除')
     if (
       remove &&
       !(await c.confirmEdit({
-        title: '移出资料库？',
-        message: '将移出「' + name + '」。已上传的文件和播出快照都会保留。',
-        action: '移出资料库',
+        title: '移出素材库？',
+        message: '将移出「' + name + '」，已传文件与在播快照保留。',
+        action: '移出',
         danger: true,
       }))
     )
@@ -117,7 +117,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
     if (!remove) next.push({ ...item, name })
     c.change({ ...studio, library: { ...studio.library, [type]: next } })
     edit(undefined)
-    c.notify(remove ? '已移出资料库，可撤销' : '已更新资料库草稿')
+    c.notify(remove ? '已移出，可撤销' : '已更新素材草稿')
   }
   return (
     <section className="subpage">
@@ -134,17 +134,17 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
               filter('')
             }}
           >
-            {['战队', '地图', '音乐与视频'][i]}
+            {['战队', '地图', '音视频'][i]}
           </button>
         ))}
         {type !== 'tracks' && (
           <>
             <input
               type="search"
-              aria-label="搜索名称或别名"
+              aria-label="搜名称或别名"
               value={q}
               onChange={(e) => filter(e.target.value)}
-              placeholder="搜索名称或别名"
+              placeholder="搜名称或别名"
             />
             <button
               className="primary"
@@ -160,7 +160,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
                 edit(fresh)
               }}
             >
-              添加{type === 'teams' ? '战队' : '地图'}
+              {type === 'teams' ? '+ 战队' : '+ 地图'}
             </button>
           </>
         )}
@@ -189,7 +189,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
               {'logo' in draft && (
                 <>
                   <label>
-                    播出名称
+                    播出名
                     <input
                       value={draft.displayName || ''}
                       onChange={(e) => edit({ ...draft, displayName: e.target.value })}
@@ -204,7 +204,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
                   </label>
                   <ImageField
                     c={c}
-                    label="备用标识"
+                    label="备用队标"
                     value={draft.alternate || ''}
                     onChange={(alternate) => edit({ ...draft, alternate })}
                   />
@@ -212,7 +212,7 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
               )}
               <ImageField
                 c={c}
-                label={type === 'teams' ? '战队标识' : '地图图片'}
+                label={type === 'teams' ? '队标' : '地图图片'}
                 value={'logo' in draft ? draft.logo : draft.image}
                 onChange={(url) => edit({ ...draft, [type === 'teams' ? 'logo' : 'image']: url })}
               />
@@ -256,14 +256,14 @@ export function Library({ s, c, mixer }: Props & { mixer: MediaPanelProps }) {
           {!list.length && (
             <p>
               {type === 'teams'
-                ? '还没有战队。可先粘贴赛程，未入库队伍也能参赛。'
-                : '还没有地图。先添加地图，再到赛事设置中选择七图池。'}
+                ? '暂无战队，可先贴赛程用临时队。'
+                : '暂无地图，添加后到赛事设置选七图池。'}
             </p>
           )}
           {!!list.length && !matches.length && (
             <p role="status">
-              没有匹配的{type === 'teams' ? '战队' : '地图'}。
-              <button onClick={() => filter('')}>清除搜索</button>
+              无匹配{type === 'teams' ? '战队' : '地图'}。
+              <button onClick={() => filter('')}>清空搜索</button>
             </p>
           )}
         </>
@@ -280,11 +280,11 @@ export function BrandPanel({ s, c, patch }: Props) {
     if (
       !enabled &&
       !(await c.confirmEdit({
-        title: '恢复赛事默认配置？',
+        title: '恢复赛事默认？',
         message:
-          '本场将使用赛事的' +
-          (key === 'customMedia' ? '音乐与视频列表' : '赞助商') +
-          '。可用撤销找回本场设置。',
+          '本场将改用赛事' +
+          (key === 'customMedia' ? '音视频列表' : '赞助商') +
+          '，可撤销。',
         action: '恢复默认',
       }))
     )
@@ -307,7 +307,7 @@ export function BrandPanel({ s, c, patch }: Props) {
               (brand.background || brand.logo || brand.accent !== '#ff5a00') &&
               !(await c.confirmEdit({
                 title: '切回 CSPL S15 包装？',
-                message: '草稿会移除自定义标识、背景和主题色。已上传文件保留，播出不变，可撤销。',
+                message: '将清除自定义 Logo、背景与主题色；已传文件保留，在播不变，可撤销。',
                 action: '切回 CSPL S15',
               }))
             )
@@ -343,7 +343,7 @@ export function BrandPanel({ s, c, patch }: Props) {
             />
             <ImageField
               value={brand.logo}
-              label="赛事标识"
+              label="赛事 Logo"
               c={c}
               onChange={(logo) => patch({ brand: { ...brand, logo } })}
             />
@@ -359,7 +359,7 @@ export function BrandPanel({ s, c, patch }: Props) {
       <div className="fields">
         {(['opening', 'ending', 'announcement', 'zero'] as const).map((key, i) => (
           <label key={key}>
-            {['开场文案', '结束文案', '临时公告', '倒计时归零提示'][i]}
+            {['开场文案', '结束文案', '临时公告', '归零提示'][i]}
             <input
               maxLength={key === 'zero' ? 14 : 60}
               value={brand[key]}
@@ -371,7 +371,7 @@ export function BrandPanel({ s, c, patch }: Props) {
       {current && (
         <details key={current.id} open>
           <summary>
-            本场单独设置 · {current.teamA.name} vs {current.teamB.name}
+            本场独立设置 · {current.teamA.name} vs {current.teamB.name}
           </summary>
           <div className="inline">
             <label>
@@ -380,7 +380,7 @@ export function BrandPanel({ s, c, patch }: Props) {
                 checked={!!current.customSponsors}
                 onChange={(e) => override('customSponsors', e.target.checked)}
               />
-              仅本场使用下方赞助商
+              仅本场用下方赞助商
             </label>
             <label>
               <input
@@ -388,7 +388,7 @@ export function BrandPanel({ s, c, patch }: Props) {
                 checked={!!current.customMedia}
                 onChange={(e) => override('customMedia', e.target.checked)}
               />
-              仅本场使用独立音乐与视频列表
+              仅本场用独立音视频
             </label>
           </div>
         </details>
@@ -495,7 +495,7 @@ export function History({ s, c }: Props) {
   if (!s.versions.length) return null
   return (
     <details open className="subpage">
-      <summary>当前比赛的历史版本 · {s.versions.length}</summary>
+      <summary>本场历史版本 · {s.versions.length}</summary>
       {s.versions.map((v) => (
         <div className="inline" key={v.at}>
           <span>
@@ -505,8 +505,8 @@ export function History({ s, c }: Props) {
             onClick={async () => {
               if (
                 await c.confirmEdit({
-                  title: '恢复这份草稿？',
-                  message: '将恢复到 ' + new Date(v.at).toLocaleString() + ' 的草稿。播出画面保持不变。',
+                  title: '恢复此草稿？',
+                  message: '恢复至 ' + new Date(v.at).toLocaleString() + ' 的草稿，在播画面不变。',
                   action: '恢复草稿',
                 })
               )

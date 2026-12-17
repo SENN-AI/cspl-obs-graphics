@@ -56,11 +56,11 @@ export function MatchTabs({ tabs, active, current, select, close, add, popOut }:
           {match.id === current && <i aria-label="本场" />}
           <time>{match.time || '--:--'}</time><span>{fixture(match)}</span>
         </button>
-        <button type="button" className="ss-close" title="关闭标签，保留场次"
-          aria-label={'关闭标签 ' + fixture(match)} onClick={() => dismiss(match.id)}><X size={15} /></button>
+        <button type="button" className="ss-close" title="关标签（保留场次）"
+          aria-label={'关标签 ' + fixture(match)} onClick={() => dismiss(match.id)}><X size={15} /></button>
       </div>)}
     </div>
-    <button ref={plus} className="ss-new" aria-label="添加场次" title="添加场次" onClick={add}><Plus size={18} /></button>
-    {popOut && <button className="ss-popout" onClick={popOut}><PanelsTopLeft size={16} />独立编辑窗口</button>}
+    <button ref={plus} className="ss-new" aria-label="+ 新场次" title="新场次" onClick={add}><Plus size={18} /></button>
+    {popOut && <button className="ss-popout" onClick={popOut}><PanelsTopLeft size={16} />独立窗口</button>}
   </div>;
 }

@@ -77,9 +77,9 @@ try {
     await set('offline', null)
     const section = (name) => a.w.getByRole('button', { name, exact: true }).click()
     await section('设置')
-    await section('手机遥控')
+    await a.w.locator('#setting-6 > summary').click()
     await a.w.locator('.remote-access svg').waitFor()
-    await section('版本与更新')
+    await section('高级')
     const panelOffscreen = () => a.w.locator('.remote-access').evaluate((el) => el.getBoundingClientRect().bottom < 0)
     assert(await panelOffscreen())
     hostname = new URL(first.origin).hostname

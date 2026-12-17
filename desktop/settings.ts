@@ -4,7 +4,15 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readState } from '../server/state-format.mjs'
 import { copyLibrary, readJson, writeJson, separate } from './storage'
-import { defaultAppearance, isAppearance, mergeSettings, type LocalSettings, type Question } from '../src/shared/desktop'
+import {
+  defaultAppearance,
+  isAppearance,
+  mergeSettings,
+  normalizeAppearance,
+  type Appearance,
+  type LocalSettings,
+  type Question,
+} from '../src/shared/desktop'
 
 const repository = 'SENN-AI/senn-studio'
 const releasesUrl = `https://github.com/${repository}/releases`
@@ -52,9 +60,10 @@ export function protectedLibraries(profile: string) {
   const { root, pending, moveTo } = readJson<Partial<Local>>(path.join(profile, 'machine.json'), {})
   return [profile, root, pending, moveTo].filter((dir): dir is string => !!dir)
 }
-export function preferences(profile: string, isolated: string | undefined, protectedRoots: string[]) {
+export function preferences(profile: string, isolated: string | undefined, protectedRoots: string[], version = app.getVersion()) {
   const file = path.join(profile, 'machine.json')
   let config: Local = { ...defaults, ...readJson(file, {}) }
+  config.appearance = normalizeAppearance(config.appearance)
   const original = config.root || isolated || path.join(profile, 'Library')
   let root = original
   let warning = ''
@@ -142,8 +151,9 @@ export function preferences(profile: string, isolated: string | undefined, prote
       }
     }
   }
+  const currentAppearance = (): Appearance => config.appearance
   const info = () => ({
-    appearance: isAppearance(config.appearance) ? config.appearance : defaultAppearance,
+    appearance: currentAppearance(),
     enabled: config.enabled,
     keys: config.keys,
     startAtLogin: config.startAtLogin,
@@ -152,7 +162,7 @@ export function preferences(profile: string, isolated: string | undefined, prote
     root,
     warning: secretWarning || warning,
     nextRoot: config.moveTo ?? config.pending,
-    version: app.getVersion(),
+    version,
     freeGB: Math.floor((fs.statfsSync(root).bavail * fs.statfsSync(root).bsize) / 2 ** 30),
     passwordSet: !!config.obsKey,
   })
@@ -209,7 +219,7 @@ export function preferences(profile: string, isolated: string | undefined, prote
         .readdirSync(logDir)
         .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
         .map((name) => fs.readFileSync(path.join(logDir, name), 'utf8'))
-      writeJson(dest.filePath, { version: app.getVersion(), arch: process.arch, logs })
+      writeJson(dest.filePath, { version, arch: process.arch, logs })
       return '日志已导出'
     }
     if (['migrate', 'backup', 'relocate'].includes(key)) {
@@ -259,6 +269,7 @@ export function preferences(profile: string, isolated: string | undefined, prote
     hasShortcuts: () => bound,
     bind,
     command,
+    currentAppearance,
     info,
   }
 }

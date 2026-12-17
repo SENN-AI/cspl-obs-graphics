@@ -371,6 +371,7 @@ async function selectAppearance(w, id) {
   await w.getByRole('button', { name: '设置', exact: true }).click()
   const group = w.getByRole('group', { name: '界面外观' })
   const option = group.locator(`[data-option="${id}"]`)
+  assert.deepEqual(await group.getByRole('button').allTextContents(), ['暗黑（默认）', '浅白'])
   await option.click()
   await w.locator(`.director[data-appearance="${id}"]`).waitFor()
   assert.equal(await group.locator('[aria-pressed=true]').count(), 1)
@@ -399,7 +400,7 @@ async function layouts({ w, app, log }, appearance) {
       return frame && media && ['left', 'top', 'right', 'bottom'].every((k) => Math.abs(frame[k] - media[k]) < 2)
     })
     await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    const name = (appearance === 'swiss' ? '' : appearance + '-') + x + '-' + scale
+    const name = appearance + '-' + x + '-' + scale
     const report = await w.evaluate(() => {
       const canvas = document.querySelector('.canvas')
       const rect = (s) => document.querySelector(s).getBoundingClientRect()
@@ -407,17 +408,23 @@ async function layouts({ w, app, log }, appearance) {
         width: innerWidth,
         height: innerHeight,
         overflow: canvas.scrollWidth - canvas.clientWidth,
+        guide: [...document.querySelectorAll('.onboarding-step')].filter((step) =>
+          step.scrollWidth <= step.clientWidth && step.getBoundingClientRect().right <= rect('.canvas').right,
+        ).length,
         toolbar: rect('.utilities').right <= innerWidth && rect('.top nav').right <= rect('.utilities').left,
         split: rect('.op-pane').right <= rect('.screen').left && rect('.screen').width > 0,
         exports: rect('.exports').bottom <= rect('.transport').top,
         panic: rect('.panic').bottom <= innerHeight,
         common: rect('.cue-buttons').bottom <= rect('.transport').top,
+        cueHint: rect('.op-pane .cue-hint').bottom <= rect('.op-pane').bottom,
+        shortcuts: innerHeight < 680 || rect('.pinned').bottom <= rect('.op-pane').bottom,
         publish: rect('.publish .primary').bottom <= rect('.transport').top,
       }
     })
     await log('layout', { name, ...report })
     assert(
-      report.toolbar && report.split && report.exports && report.overflow <= 2 && report.panic && report.common && report.publish,
+      report.toolbar && report.split && report.exports && report.overflow === 0 && report.guide === 3 &&
+        report.panic && report.common && report.cueHint && report.shortcuts && report.publish,
       JSON.stringify(report),
     )
     await snapshot(app, w, name)
@@ -435,8 +442,12 @@ async function editDuringBroadcast(a) {
   const second = (p) => p.getByRole('tab', { name: /暮光/ })
   const note = (p) => p.getByLabel('内部备注', { exact: true })
   assert.equal(await w.locator('.cspl-media-strip').count(), 6)
+  await button(w, 'PGM 对比').click()
+  assert.equal(await w.locator('.screens .screen:visible').count(), 2)
+  await button(w, '单屏').click()
+  assert.equal(await w.locator('.screens .screen:visible').count(), 1)
   assert.equal(await w.locator('details:not([open])').count(), 0)
-  for (const option of ['公告', '中场', '地图 BP', '对阵']) {
+  for (const option of ['公告', '中场', 'BP', '对阵']) {
     const scene = w.getByRole('group', { name: '准备画面' }).getByRole('button', { name: '预览' + option, exact: true })
     await scene.click()
     assert.equal(await scene.getAttribute('aria-pressed'), 'true')
@@ -446,7 +457,8 @@ async function editDuringBroadcast(a) {
   assert.equal(await w.getByRole('tab').count(), 2)
   assert.equal(await w.locator('.ss-maps li:visible').count(), 7)
   assert(await note(w).isVisible())
-  await button(w, '独立编辑窗口').click()
+  await snapshot(app, w, 'season')
+  await button(w, '独立窗口').click()
   const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
   editor.setDefaultTimeout(6000)
   await assertWindowsMuted(app, '打开独立编辑窗后')
@@ -454,7 +466,7 @@ async function editDuringBroadcast(a) {
   assert.equal(await first(w).getAttribute('aria-selected'), 'true')
   const bp = editor.getByLabel('本场 BP 文本')
   await bp.fill('尚未导入')
-  await editor.getByText('BP 未导入', { exact: true }).waitFor()
+  await editor.getByText('BP 未导', { exact: true }).waitFor()
   await button(editor, '直播台').click()
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().includes('editor=1')).close(),
@@ -464,21 +476,21 @@ async function editDuringBroadcast(a) {
   await w.evaluate(() => window.director.command('quit'))
   await w.getByRole('alertdialog').getByText('放弃未导入的 BP 并退出？').waitFor()
   await button(w, '取消').click()
-  await button(w, '独立编辑窗口').click()
+  await button(w, '独立窗口').click()
   await button(editor, '赛程').click()
   assert.equal(await bp.inputValue(), '尚未导入')
   await note(editor).fill('第二场备注')
   await bp.fill('输入错误')
-  await selectAppearance(w, 'jade')
-  await editor.locator('[data-appearance=jade]').waitFor()
+  await selectAppearance(w, 'dark')
+  await editor.locator('.director[data-appearance=dark]').waitFor()
   assert.equal(await bp.inputValue(), '输入错误')
-  await selectAppearance(w, 'swiss')
-  await w.locator('[data-appearance=swiss]').waitFor()
+  await selectAppearance(w, 'light')
+  await editor.locator('.director[data-appearance=light]').waitFor()
   await button(w, '赛程').click()
   assert(await button(editor, '确认导入').isDisabled())
   assert.equal((await event()).matches[1].bp, undefined)
   await bp.fill(bpText)
-  await button(editor, '关闭标签 暮光 vs 北极').click()
+  await button(editor, '关标签 暮光 vs 北极').click()
   assert.equal(await first(editor).getAttribute('aria-selected'), 'true')
   await editor.locator('.ss-list button').filter({ hasText: '暮光' }).click()
   assert.equal(await note(editor).inputValue(), '第二场备注')
@@ -507,7 +519,7 @@ async function switchTools({ w, monitor }) {
   const frame = w.locator('.preview-frame')
   const bounds = await frame.boundingBox()
   const beforeTools = (await monitor()).live
-  for (const [name, content] of [['中场计时', '开始计时'], ['混音器', '混音器'], ['现场', '一键播出']]) {
+  for (const [name, content] of [['计时', '开始计时'], ['混音', '混音'], ['现场', '快捷切画']]) {
     await w.getByRole('button', { name, exact: true }).click()
     const tool = w.locator('.desk-content:visible')
     await tool.getByText(content, { exact: true }).waitFor()
@@ -524,13 +536,14 @@ async function switchTools({ w, monitor }) {
 async function pasteSchedule(a) {
   const { w, monitor, call, raw, ack, openOutput, log } = a
   await assertWindowsMuted(a.app, '主窗口加载后')
-  assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
+  assert.equal(await w.evaluate(() => window.director.initialAppearance), 'dark')
+  assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'dark')
   await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
   const button = (name) => w.getByRole('button', { name, exact: true })
   const onboarding = w.locator('.onboarding-bar')
   await onboarding.waitFor()
   assert.equal(await onboarding.locator('.onboarding-step').count(), 3)
-  assert.equal(await onboarding.getByText('已完成 0 / 3', { exact: true }).isVisible(), true)
+  assert.equal(await onboarding.getByText('0 / 3', { exact: true }).isVisible(), true)
   assert.equal(
     await onboarding.locator('.onboarding-step[data-state=current]').getAttribute('data-step'),
     '1',
@@ -547,8 +560,8 @@ async function pasteSchedule(a) {
   })
   assert(onboardingFits, '空态 3 步开播引导横向溢出')
   await snapshot(a.app, w, 'start')
-  await button('导入赛程').click()
-  const schedule = w.getByRole('dialog', { name: '导入赛程' })
+  await button('导赛程').click()
+  const schedule = w.getByRole('dialog', { name: '导赛程' })
   const lines = Array.from({ length: 17 }, (_, i) => '18:30 主队' + i + ' vs 客队' + i + ' BO3')
   await schedule.locator('textarea').fill([...lines, lines[16]].join('\n'))
   await schedule.getByText('查看待确认').click()
@@ -583,24 +596,34 @@ async function pasteSchedule(a) {
   const exit = await closing.jsonValue()
   await closing.dispose()
   assert(exit.inert && exit.delta < 1, '关闭时应立即归还焦点并保持弹窗宽度')
-  assert(await button('导入赛程').evaluate((el) => document.activeElement === el))
+  assert(await button('导赛程').evaluate((el) => document.activeElement === el))
   assert.equal((await call('studio')).studio.book.events[0].matches.length, 0)
   await log('schedule-review', { crossPage: true, cancelled: true })
   await button('素材').click()
-  await button('添加战队').click()
+  await button('+ 战队').click()
   const name = w.locator('.editor input').first()
   await name.fill('未保存的战队')
   await button('直播台').click()
   await w.getByRole('alertdialog').getByRole('button', { name: '取消' }).click()
   assert.equal(await name.inputValue(), '未保存的战队')
+  await w.locator('dialog.shade').waitFor({ state: 'detached' })
+  await snapshot(a.app, w, 'team')
   await button('地图').click()
   await w.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click()
   assert.equal((await call('studio')).studio.library.teams.length, 0)
+  await button('音视频').click()
+  await w.locator('.cspl-media-tabs').getByRole('button', { name: /^中场音乐/ }).click()
+  const source = w.getByRole('group', { name: '中场声源' })
+  assert.deepEqual(await source.getByRole('button').allTextContents(), ['中场音乐', '视频原声', '静音'])
+  assert.equal(await source.locator('[aria-pressed=true]').count(), 1)
+  await w.locator('.media-advanced > summary').click()
+  await w.locator('.media-advanced[open]').waitFor()
+  await snapshot(a.app, w, 'media')
   await button('直播台').click()
   const decision = w.getByRole('alertdialog')
   const importSchedule = async () => {
-    await button('导入赛程').click()
-    const dialog = w.getByRole('dialog', { name: '导入赛程' })
+    await button('导赛程').click()
+    const dialog = w.getByRole('dialog', { name: '导赛程' })
     await dialog.locator('textarea').fill('2026年12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 北极 BO1')
     await button('合并 2 场').click()
     {
@@ -613,13 +636,13 @@ async function pasteSchedule(a) {
   }
   await importSchedule()
   await until(() => button('现场').evaluate((el) => el === document.activeElement), '合并后焦点回到现场')
-  assert(await button('播放暂停曲').isDisabled())
-  assert(await button('播放胜利曲').isDisabled())
-  await w.locator('.choose').getByText('地图 BP').click()
+  assert(await button('播暂停曲').isDisabled())
+  assert(await button('播胜局曲').isDisabled())
+  await w.locator('.choose').getByText('BP').click()
   await w.locator('.no-bp').waitFor()
-  await button('撤销编辑').click()
+  await button('撤销').click()
   await w.locator('.screen .event-card').waitFor()
-  await until(() => button('导入赛程').evaluate((el) => el === document.activeElement), '撤销后焦点回到导入')
+  await until(() => button('导赛程').evaluate((el) => el === document.activeElement), '撤销后焦点回到导入')
   await importSchedule()
   {
     const st = await call('studio')
@@ -628,7 +651,7 @@ async function pasteSchedule(a) {
     await w.locator('.save-label', { hasText: '已保存' }).waitFor({ state: 'visible' })
     await button('预览对阵').click()
   }
-  await w.getByRole('button', { name: '粘贴 BP' }).click()
+  await w.getByRole('button', { name: '贴 BP' }).click()
   const field = w.locator('.dialog textarea')
   const example = await field.getAttribute('placeholder')
   await field.fill('错误内容')
@@ -643,13 +666,16 @@ async function pasteSchedule(a) {
   const s = await call('studio')
   assert.equal(s.studio.book.events[0].matches.length, 2)
   assert.equal(s.studio.book.events[0].matches[0].bp.maps.length, 7)
-  assert(await button('一键播出地图 BP').isVisible())
-  assert(await button('预览地图 BP').isVisible())
+  const notice = w.locator('.inline-message[role=status]')
+  await notice.getByRole('button', { name: '关闭提示' }).press('Enter')
+  await notice.waitFor({ state: 'detached' })
+  assert(await button('切画 · 地图 BP').isVisible())
+  assert(await button('预览BP').isVisible())
   assert(!s.live.visible)
-  assert.equal(await button('预览地图 BP').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button('预览BP').getAttribute('aria-pressed'), 'true')
   await button('预览对阵').click()
   const page = await openOutput()
-  for (const id of ['titanium', 'jade', 'swiss']) {
+  for (const id of ['dark', 'light']) {
     await selectAppearance(w, id)
     await button('直播台').click()
     await layouts(a, id)
@@ -667,21 +693,22 @@ async function pasteSchedule(a) {
     withMaterialConfirmation: true,
   })
   const onAir = await monitor()
-  await button('中场计时').click()
-  for (const id of ['titanium', 'jade', 'swiss']) {
+  await button('计时').click()
+  for (const id of ['dark', 'light']) {
     await selectAppearance(w, id)
     await button('直播台').click()
-    await button('中场计时').click()
+    await button('计时').click()
     assert(await button('开始计时').isVisible())
     const dial = w.locator('.timer-tools .clock-readout i')
     const face = dial.locator('svg')
-    assert.equal(await dial.isVisible(), id !== 'titanium')
-    assert.equal(await face.isVisible(), id === 'swiss')
-    if (id === 'swiss') {
-      const box = await dial.boundingBox()
-      assert(box.width >= 60 && box.width === box.height)
-      assert.deepEqual(await face.boundingBox(), box)
-    }
+    assert(await dial.isVisible())
+    assert(await face.isVisible())
+    const box = await dial.boundingBox()
+    assert(box.width >= 60 && box.width === box.height)
+    assert.deepEqual(await face.boundingBox(), box)
+    assert(await face.locator('circle[pathLength="72"][stroke-dasharray]').isVisible())
+    assert(await face.locator('circle[pathLength="1"][stroke-dasharray]').isVisible())
+    await snapshot(a.app, w, id + '-timer')
     const status = await monitor()
     assert.deepEqual(status.live, onAir.live)
     assert.deepEqual(status.clock, onAir.clock)
@@ -690,11 +717,11 @@ async function pasteSchedule(a) {
     assert.equal(await page.locator('[data-appearance]').count(), 0)
   }
   await button('现场').click()
-  await log('appearance', { themes: 3, liveUnchanged: true, clockUnchanged: true, draftUnchanged: true })
+  await log('appearance', { themes: 2, liveUnchanged: true, clockUnchanged: true, draftUnchanged: true })
   await editDuringBroadcast(a)
   const before = await monitor()
   await switchTools(a)
-  await w.getByRole('button', { name: /^准备下一场/ }).click()
+  await w.getByRole('button', { name: /^备下一场/ }).click()
   assert.equal(await decision.count(), 0)
   await until(
     async () => (await call('studio')).studio.book.events[0].currentId === s.studio.book.events[0].matches[1].id,
@@ -711,7 +738,7 @@ async function pasteSchedule(a) {
   await page.screenshot({ path: path.join(root, 'program.png') })
   await w.locator('.air-info b').filter({hasText:/星火/}).waitFor()
   await w.locator('.transport .panic').click()
-  await button('显示其他场次…').click()
+  await button('显示原场已同步版…').click()
   assert.match(await decision.innerText(), /星火.*北辰/)
   assert.match(await decision.innerText(), /暮光.*北极/)
   {
@@ -719,38 +746,40 @@ async function pasteSchedule(a) {
     assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
     await w.keyboard.press('Escape')
     await decision.waitFor({ state: 'hidden' })
-    assert.equal(await button('显示其他场次…').evaluate((el) => el === document.activeElement), true)
+    assert.equal(await button('显示原场已同步版…').evaluate((el) => el === document.activeElement), true)
     assert.equal((await monitor()).live.visible, false)
-    await button('显示其他场次…').click()
+    await button('显示原场已同步版…').click()
     await decision.waitFor({ state: 'visible' })
     await cancel.click()
   }
   assert(!(await monitor()).live.visible)
-  await w.getByRole('button', { name: '撤销编辑' }).click()
+  await w.getByRole('button', { name: '撤销' }).click()
   await w.locator('.match-strip').getByText(/星火/).waitFor()
   await w.locator('.save-label', { hasText: '已保存' }).waitFor({ state: 'visible' })
   assert.equal((await call('studio')).studio.book.events[0].currentId, s.studio.book.events[0].currentId)
-  await button('上屏本场对阵').click()
+  await button('上屏 · 对阵').click()
   await until(async () => (await monitor()).live.visible, '同场直接恢复')
   assert.equal((await monitor()).live.match.id,before.live.match.id)
   await w.locator('.pinned').getByText('地图 BP').click()
   await w.getByRole('button', { name: '确认继续' }).click()
   await until(async () => (await monitor()).live.template === 'bp', 'BP')
-  await button('恢复上一版').click()
+  await button('回退上版').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal((await monitor()).live.template, 'bp')
   await button('设置').click()
-  await button('退出直播台').click()
+  await w.locator('dialog.shade').waitFor({ state: 'detached' })
+  await snapshot(a.app, w, 'settings')
+  await button('退出').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert((await monitor()).live.visible)
   await button('直播台').click()
-  await button('恢复上一版').click()
-  await decision.getByRole('button', { name: '紧急停止' }).click()
+  await button('回退上版').click()
+  await decision.getByRole('button', { name: '急停：立即隐藏画面、停音并中断 BP 与动作' }).click()
   await until(async () => !(await monitor()).live.visible, '紧急停止')
   assert.equal((await monitor()).live.template, 'bp')
   await log('dialogs', { cancel: true, focus: true, switch: true, exitCancel: true, emergency: true })
   await button('赛程').click()
-  await button('导入赛程').click()
+  await button('导赛程').click()
   const text = w.locator('.ss-split textarea')
   const batch = [...lines.slice(0, 10), '19:00 星火 vs 北辰 BO3'].join('\n')
   await text.fill('原始输入')
@@ -773,7 +802,7 @@ async function pasteSchedule(a) {
   await text.fill(replacement.replace('主队0', '新队'))
   await text.press('ControlOrMeta+z')
   assert.equal(await text.inputValue(), replacement)
-  await w.getByLabel('未写日期时使用').fill('2026-12-13')
+  await w.getByLabel('默认日期').fill('2026-12-13')
   await text.press('ControlOrMeta+z')
   assert.equal(await text.inputValue(), batch)
   assert(await button('合并 10 场').isDisabled())
@@ -803,6 +832,11 @@ async function integration(a) {
   const { w, app, call, raw, action, ack, monitor, origin, log, openOutput } = a
   await assertWindowsMuted(app, '集成流程主窗口加载后')
   assert((await w.evaluate(() => window.director.command('info'))).warning.includes('密钥'))
+  const issue = w.locator('button.issue', { hasText: '密钥' })
+  await issue.locator('.issue-arrow').waitFor()
+  await issue.click()
+  await w.locator('#setting-0').waitFor()
+  await w.getByRole('button', { name: '直播台', exact: true }).click()
   const page = await openOutput()
   for (const route of ['/studio', '/api/studio', '/api/state', '/api/monitor', '/api/trigger', '/control']) {
     assert.equal((await fetch(origin + route)).status, 403, route)
@@ -896,14 +930,31 @@ async function integration(a) {
   const mini = await until(() => app.windows().find((p) => p.url().includes('mini=1')), '迷你台')
   await mini.locator('.compact').waitFor()
   await assertWindowsMuted(app, '打开迷你台后')
-  await selectAppearance(w, 'titanium')
+  await snapshot(app, mini, 'dark-mini')
+  await w.getByRole('button', { name: '赛程', exact: true }).click()
+  await w.getByRole('button', { name: '独立窗口', exact: true }).click()
+  const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '三窗同步')
+  await editor.locator('.director[data-appearance=dark]').waitFor()
+  await mini.locator('.mini[data-appearance=dark]').waitFor()
+  await selectAppearance(w, 'light')
+  await editor.locator('.director[data-appearance=light]').waitFor()
+  await mini.locator('.mini[data-appearance=light]').waitFor()
+  await assertWindowsMuted(app, '三窗同步浅白外观后')
   await w.getByRole('button', { name: '直播台', exact: true }).click()
-  await mini.locator('.mini[data-appearance=titanium]').waitFor()
   const settings = JSON.parse(await readFile(path.join(root + '.profile', 'machine.json'), 'utf8'))
-  assert.equal(settings.appearance, 'titanium')
+  assert.equal(settings.appearance, 'light')
+  const pin = mini.getByRole('button', { name: '已置顶', exact: true })
+  await pin.click()
+  await mini.getByRole('button', { name: '置顶', exact: true }).click()
+  await pin.waitFor()
+  assert.equal(await pin.getAttribute('aria-pressed'), 'true')
   await snapshot(app, mini, 'mini')
+  await log('appearance-sync', { windows: 3, muted: true, appearance: settings.appearance })
   await mini.locator('.panic').click()
   await until(async () => (await monitor()).epoch > beforeMini.epoch, '迷你台急停')
+  const notice = mini.locator('.notification[role=status]')
+  await notice.getByRole('button', { name: '关闭提示' }).press('Enter')
+  await notice.waitFor({ state: 'detached' })
   const recovered = app.waitForEvent('window', { timeout: 12000 })
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
@@ -913,12 +964,14 @@ async function integration(a) {
   const replacement = await recovered
   await replacement.locator('.live-grid').waitFor({ timeout: 9000 })
   await assertWindowsMuted(app, '主窗口恢复后')
-  assert.equal(await replacement.locator('.director').getAttribute('data-appearance'), 'titanium')
+  assert.equal(await replacement.locator('.director').getAttribute('data-appearance'), 'light')
+  assert.equal(await replacement.evaluate(() => window.director.initialAppearance), 'light')
   a.useWindow(replacement)
   assert.equal((await call('studio')).studio.book.events[0].matches[1].note, 'independent')
   assert(!(await monitor()).live.visible)
   await log('desktop', await a.metrics())
   await tray(a)
+  await assertWindowsMuted(app, '托盘重开后')
 }
 async function endurance(a) {
   const { w, log, action, ack, monitor, metrics } = a

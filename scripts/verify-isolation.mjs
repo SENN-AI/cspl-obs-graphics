@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { verifyStaging, verifySyncedOutput } from './verify-staging.mjs'
 import { verifyRecovery } from './verify-recovery.mjs'
+import { assertWideBanner, pickAppearance } from './verify-windows.mjs'
 import { verifyOperator } from './verify-operator.mjs'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -47,7 +48,10 @@ async function migrateImages({ w, log }) {
 async function uploadDuringClose({ app, w, log }, root) {
   const select = (name) => w.getByRole('button', { name, exact: true }).first().click()
   await select('素材')
-  await select('音乐与视频')
+  await select('音视频')
+  const handle = w.locator('.cspl-media-handle[draggable=true]').first()
+  await handle.waitFor()
+  assert.equal(await handle.evaluate((el) => getComputedStyle(el).cursor), 'grab')
   const session = await w.context().newCDPSession(w)
   await session.send('Network.enable')
   await session.send('Network.emulateNetworkConditions', {
@@ -86,10 +90,18 @@ async function uploadDuringClose({ app, w, log }, root) {
 
 async function serviceFailure({ app, w, call, log, errors }) {
   const before = (await call('studio')).studio
+  const win = await app.browserWindow(w)
+  await win.evaluate((window) => window.setContentSize(1306, 784))
+  await win.dispose()
+  await w.waitForFunction(() => innerWidth >= 1180 && innerHeight >= 630)
   await call('service/stop', {})
   await w.locator('.offline').waitFor()
   assert.equal(app.windows().length, 1)
-  await w.locator('.offline').getByRole('button', { name: '立即重试' }).click()
+  for (const id of ['dark', 'light']) {
+    await pickAppearance(w, id)
+    await assertWideBanner(w, '.offline')
+  }
+  await w.locator('.offline').getByRole('button', { name: '重连' }).click()
   await w.locator('.offline').waitFor({ state: 'hidden' })
   assert.equal(w.isClosed(), false)
   assert.equal(app.windows()[0], w)
@@ -213,7 +225,7 @@ async function reviewedChanges(port, exe) {
     assert.equal((await send('pause', changed)).status, 409)
     const button = (name) => w.getByRole('button', { name, exact: true })
     await button('赛程').click()
-    await button('重新导入 BP').click()
+    await button('重导 BP').click()
     const input = w.locator('[data-entry=bp] textarea')
     const text = '尚未导入的 BP'
     await input.fill(text)

@@ -151,17 +151,17 @@ export function Connection(props: ConnectionProps) {
         </label>
         <button type="button" disabled={busy || !password} onClick={() => void updatePassword(password)}>保存密码</button>
         {clearing ? <>
-          <button type="button" disabled={busy} className="bcast-alert" onClick={() => void updatePassword('')}>确认清除密码</button>
+          <button type="button" disabled={busy} className="bcast-alert" onClick={() => void updatePassword('')}>确认清除</button>
           <button type="button" onClick={() => setClearing(false)}>取消</button>
         </> : <button type="button" disabled={busy || !!password} onClick={() => setClearing(true)}>清除密码</button>}
       </div>
       <div className="bcast-row">
         <button type="button" className="bcast-main" disabled={busy || !portValid || !!password}
-          onClick={() => void execute('obs:check')}>{status?.busy === 'obs:check' ? '正在检查…' : '检查连接'}</button>
-        {connected && <button type="button" disabled={busy} onClick={() => void execute('obs:disconnect')}>断开连接</button>}
-        {password && <small>请先保存密码或清空输入框</small>}
+          onClick={() => void execute('obs:check')}>{status?.busy === 'obs:check' ? '检查中…' : '检查连接'}</button>
+        {connected && <button type="button" disabled={busy} onClick={() => void execute('obs:disconnect')}>断开</button>}
+        {password && <small>请先保存密码或清空输入</small>}
       </div>
-      {status?.obsError && <p className="bcast-alert" role="alert">上次联动提示 · {status.obsError}</p>}
+      {status?.obsError && <p className="bcast-alert" role="alert">上次联动 · {status.obsError}</p>}
       {connected && status?.overview && <>
         <Diagnostic info={status.overview} />
         <Sources {...props} />

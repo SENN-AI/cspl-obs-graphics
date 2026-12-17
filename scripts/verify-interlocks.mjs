@@ -24,7 +24,7 @@ export async function cueDuringSave({ w, call, monitor, action, log }) {
   try {
     await w.getByLabel('内部备注', { exact: true }).fill('本次暂停')
     await button('直播台').click()
-    await button('播放暂停曲').click()
+    await button('播暂停曲').click()
     await until(() => !!held, '暂停曲等待保存')
     const { revision, studio } = await call('studio')
     studio.book.events[0].matches[1].note = '另一场的备注'

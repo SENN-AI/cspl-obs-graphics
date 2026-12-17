@@ -60,8 +60,8 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
         {modes.map(mode => <option key={mode}>{mode}</option>)}
       </select></label>
     </div>
-    <div className="ss-bar"><h4>赛事图池 · {mapItems.length} / 7</h4>
-      <small>从「素材」选择，换图时先取消原图。</small></div>
+    <div className="ss-bar"><h4>七图池 · {mapItems.length} / 7</h4>
+      <small>从「素材」选择，换图先取消原图。</small></div>
     <div className="ss-options">
       {library.maps.map(map => <label key={map.id}>
         <input type="checkbox" checked={mapIds.includes(map.id)}

@@ -13,7 +13,7 @@ node senn dev
 
 `dev` 使用系统临时目录中的新库和独立端口，不作为长期资料。要保留开发库，同时指定独立的绝对路径 `CSPL_INSTALL_ROOT` 与空闲的非 3190 端口 `PORT` 后运行 `npm run dev`。勿让多个服务写入同一目录。
 
-修改 OBS 播出模板或 CSPL 赛事包装视觉时，先完整阅读[视觉规范](docs/design/CSPL_VISUAL_SYSTEM.md)。桌面控制台的三套外观见 `src/director/appearance.css`。
+修改 OBS 播出模板或 CSPL 赛事包装视觉时，先完整阅读[视觉规范](docs/design/CSPL_VISUAL_SYSTEM.md)。桌面控制台提供暗黑（默认，`dark`）与浅白（`light`）两套外观，统一继承简洁圆角左轨排版，在「设置 → 外观与包装」切换，见 `src/director/appearance.css`，不影响 OBS 播出画面与声音。
 
 ## Orca
 
@@ -27,7 +27,7 @@ node senn check
 
 在登录图形桌面的用户会话执行。命令组成、隔离资料库和验收证据目录以 `senn.js`、`package.json` 和脚本输出为准。
 
-Mac 首次验收时，确认导播台能粘贴赛程、⌘Z 撤销，打开终端给出的输出地址并核对画面。用菜单栏或 Dock 重新打开收起的主台，用「设置 → 退出导播台」退出，确认端口释放，再跑上述检查。涉及密钥的验收需要可用的登录钥匙串。手机遥控默认关闭，[自动证书和专项演练](docs/operator/REMOTE.md)使用 Windows 网络配置与测试工具，不是 Mac 本地开发的前提。
+Mac 首次验收时，确认导播台能粘贴赛程、⌘Z 撤销，打开终端给出的输出地址并核对画面。用菜单栏或 Dock 重新打开收起的主台，用「设置 → 退出」退出，确认端口释放，再跑上述检查。涉及密钥的验收需要可用的登录钥匙串。手机遥控默认关闭，[自动证书和专项演练](docs/operator/REMOTE.md)使用 Windows 网络配置与测试工具，不是 Mac 本地开发的前提。
 
 Windows x64 的 `node senn pack` 在 `releases/` 下独立打包，不发布。`npm run dist:win` 保留原输出路径。`npm run test:soak` 运行八小时稳定性测试。涉及真实播出时，用单独的 OBS 场景检查输出尺寸、动画和音频录制轨道。
 

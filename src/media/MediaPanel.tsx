@@ -82,7 +82,7 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
 }
 
 const sources: ReadonlyArray<[MediaPanelProps['config']['holdingSource'], string]> = [
-  ['music', '挂机音乐'], ['video', '视频原声'], ['silent', '静音'],
+  ['music', '中场音乐'], ['video', '视频原声'], ['silent', '静音'],
 ];
 
 function SourceSwitch({ config, onChange }: Pick<MediaPanelProps, 'config' | 'onChange'>) {
@@ -110,14 +110,14 @@ function AdvancedSettings({ panel, kind }: { panel: MediaPanelProps; kind: Chann
   const { config, onChange } = panel;
   const groups = [...new Set(config.videos.map(v => v.group).filter(Boolean))];
   return <details className="media-advanced">
-    <summary>高级播放选项（播放模式 / 分组 / 淡入淡出）</summary>
+    <summary>高级选项（模式 / 分组 / 淡入淡出）</summary>
     <div className="cspl-media-line cspl-media-advanced-body">
       {kind !== 'effect' ? <label className="cspl-media-field">播放模式
         <select value={config.channels[kind].mode} onChange={event =>
           updateSettings(panel, kind, { mode: event.currentTarget.value as Mode })}>
           {Object.entries(modes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
         </select>
-      </label> : <span>音效仅播放一次</span>}
+      </label> : <span>音效仅播一次</span>}
       {kind === 'video' && <label className="cspl-media-field">播出分组
         <select value={config.videoGroup} onChange={event => onChange({ ...config, videoGroup: event.currentTarget.value })}>
           <option value="">全部分组</option>
@@ -128,9 +128,9 @@ function AdvancedSettings({ panel, kind }: { panel: MediaPanelProps; kind: Chann
         <label key={key} className="cspl-media-field">{key === 'fadeInMs' ? '淡入' : '淡出'}
           <input type="number" min={0} max={10000} step={50} value={config[key]}
             onChange={event => onChange({ ...config, [key]: Math.max(0, Math.min(10000, Number(event.currentTarget.value))) })} />
-          毫秒
+          ms
         </label>)}
-      <span className="cspl-media-hint">暂停或胜利提示音播出时，背景音量降至 20%</span>
+      <span className="cspl-media-hint">播提示音时背景压低至 20%</span>
     </div>
   </details>;
 }
@@ -153,9 +153,9 @@ function TrackEditor({ kind, item, change, remove }: {
       <span>单条音量</span>
       <Level title={item.name + '单条音量'} value={item.volume ?? 100} change={volume => change({ volume })} />
       <button type="button" aria-pressed={!!item.muted}
-        onClick={() => change({ muted: !item.muted })}>{item.muted ? '解除静音' : '单条静音'}</button>
+        onClick={() => change({ muted: !item.muted })}>{item.muted ? '取消静音' : '静音'}</button>
     </div>
-    <button type="button" onClick={remove}>移出列表</button>
+    <button type="button" onClick={remove}>移出</button>
   </div>;
 }
 
@@ -206,7 +206,7 @@ function Rows({ panel, kind, query }: { panel: MediaPanelProps; kind: Channel; q
         remove={() => commit(items.filter(t => t !== item))} />
     </li>;
   });
-  if (!rows.some(Boolean)) return <div className="cspl-media-empty">{query ? '没有匹配的素材' : '列表为空，可批量添加本机文件'}</div>;
+  if (!rows.some(Boolean)) return <div className="cspl-media-empty">{query ? '无匹配素材' : '暂无素材，可批量添加本机文件'}</div>;
   return <ol className="cspl-media-list">{rows}</ol>;
 }
 
@@ -217,8 +217,8 @@ export function MediaPanel(panel: MediaPanelProps) {
   return <section className="cspl-media cspl-media-panel" aria-label="播放列表">
     <div className="cspl-media-line">
       <strong className="cspl-media-title">播放列表</strong>
-      <span>控制台静音 · 仅 OBS 发声</span>
-      <span className="cspl-media-grow">{!status ? '等待 OBS 回执' : status.cold ? '尚未播出' : status.muted ? '输出已静音' : ''}</span>
+      <span>控制台静音 · 仅 OBS 出声</span>
+      <span className="cspl-media-grow">{!status ? '等 OBS 回执' : status.cold ? '未播出' : status.muted ? '已全静音' : ''}</span>
     </div>
     <Warning {...panel} />
     <div className="cspl-media-tabs" role="group" aria-label="媒体分类">
@@ -228,11 +228,11 @@ export function MediaPanel(panel: MediaPanelProps) {
     <PlaylistSettings panel={panel} kind={kind} />
     <FilePicker key={'upload-' + kind + panel.uploads?.scope} panel={panel} kind={kind} />
     <div className="cspl-media-line">
-      <input className="cspl-media-search" type="search" aria-label="搜索素材" placeholder="搜索名称或分组"
+      <input className="cspl-media-search" type="search" aria-label="搜索素材" placeholder="搜名称或分组"
         value={query} onChange={event => setQuery(event.currentTarget.value)} />
       <span>{tracks(config, kind).length} / {fileLimit(kind)}</span>
       {kind === 'video' && <button type="button" disabled={!status?.channels.video || available(config, kind).length < 2}
-        onClick={() => send(command('skip'))}>跳到下一条</button>}
+        onClick={() => send(command('skip'))}>切下一条</button>}
     </div>
     <Rows key={'tracks-' + kind} panel={panel} kind={kind} query={query.trim().toLowerCase()} />
     <AdvancedSettings panel={panel} kind={kind} />

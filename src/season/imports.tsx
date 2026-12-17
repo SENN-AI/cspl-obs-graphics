@@ -155,37 +155,37 @@ export function ScheduleImport({ event, library, date, apply, cancel }: Props) {
   }
 
   return <section className="ss-surface ss-stack" data-unsaved={reading || !!source.trim()} data-entry="schedule">
-    <div className="ss-bar"><h3>导入赛程</h3>
+    <div className="ss-bar"><h3>导赛程</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
       <button className="ss-primary" disabled={reading || review.stale || !preview?.next || !(additions + updates)} onClick={commit}>合并 {additions + updates} 场</button>
     </div>
     {review.stale && <div className="ss-bar ss-warning" role="alert">
-      赛程或资料已变更。请保留输入，按最新资料重新核对各场次。
+      赛程或资料已变，保留输入，请重新核对。
       <button ref={focusRecheck} onClick={() => { bulk.current = { undo: [], redo: [] }; setDecisions({}); setPage(0); review.refresh(); }}>重新核对</button>
     </div>}
     <div className="ss-split">
       <div className="ss-stack">
         <div className="ss-fields">
-          <label>未写日期时使用<input type="date" value={fallback} onChange={e => { setFallback(e.target.value); setDecisions({}); }} /></label>
+          <label>默认日期<input type="date" value={fallback} onChange={e => { setFallback(e.target.value); setDecisions({}); }} /></label>
           <label>本地 CSV / JSON<input type="file" accept=".csv,.json,.tsv,.txt" disabled={reading} onChange={e => {
             const file = e.target.files?.[0];
             e.target.value = '';
             if (file) void read(file);
           }} /></label>
         </div>
-        <label>粘贴 QQ 通知、表格或 JSON
+        <label>粘贴赛程（QQ 通知 / 表格 / JSON）
           <textarea ref={textarea} rows={10} disabled={reading} spellCheck={false} value={source} onChange={e => load(e.target.value)}
             placeholder={'12月12日 小组赛\n18:30 星火 vs 北辰 BO3\n20:00 暮光 vs 待定 BO1'} />
         </label>
-        <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列。带表头可换列序。未入库队名按临时队处理。</small>
+        <small>表格按日期、时间、左队、右队、赛制、阶段、备注、比分、赛况排列；带表头可换列序，未入库按临时队处理。</small>
         <details><summary>JSON 示例</summary>
           <pre>{'[{"date":"2026-12-12", "time":"18:30",\n  "teamA":"星火", "teamB":"北辰", "bestOf":"BO3"}]'}</pre>
         </details>
       </div>
       <div className="ss-stack">
-        <h4>合并前核对</h4>
+        <h4>合并预检</h4>
         {fileError && <p className="ss-warning" role="alert">{fileError}</p>}
-        {!preview && <small>{reading ? '正在读取…' : '粘贴后自动预检。合并仅更新选中的场次。'}</small>}
+        {!preview && <small>{reading ? '读取中…' : '粘贴后自动预检，仅合并选中场次。'}</small>}
         {preview && <>
           <div role="status">{message}{pending > 0 && ' · 待确认 ' + pending}{preview.untouched > 0 && ' · 其余 ' + preview.untouched + ' 场保留'}</div>
           {rows.length > pageSize && <div className="ss-bar">
@@ -245,7 +245,7 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
     </div>
     {warning}
     <textarea rows={2} spellCheck={false} value={source} aria-label="本场 BP 文本"
-      placeholder="粘贴 BP 文本，自动核对队名、地图和选边"
+      placeholder="粘贴 BP 文本，自动校验队名、地图与选边"
       onChange={e => { setSource(e.target.value); setOverride(false); }} />
     {result?.error && <p className="ss-warning" role="alert">{result.error}</p>}
     {conflict}
@@ -254,9 +254,9 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
   </div>;
   return <section className="ss-surface ss-stack" data-unsaved={!!source.trim()} data-entry="bp">
     <div className="ss-bar">
-      <h3>{match ? '按场导入 BP' : '快速导入 BP'}</h3>
+      <h3>{match ? '导本场 BP' : '快导 BP'}</h3>
       <button className="ss-end" onClick={cancel}>返回</button>
-      <button className="ss-primary" disabled={review.stale || !result?.next} onClick={commit}>{result?.target?.bp ? '替换所选场次 BP' : '确认导入'}</button>
+      <button className="ss-primary" disabled={review.stale || !result?.next} onClick={commit}>{result?.target?.bp ? '替换 BP' : '确认导入'}</button>
     </div>
     {warning}
     <div className="ss-split">
@@ -270,15 +270,15 @@ export function BpImport({ event, library, date, apply, cancel, match, entry }: 
             <option value="new">新建临时场 · {date || '日期待定'}</option>
           </select>
         </label>}
-        <label>完整 BP 文本
+        <label>BP 文本
           <textarea spellCheck={false} rows={13} value={source} placeholder={example}
             onChange={e => { setSource(e.target.value); setOverride(false); }} />
         </label>
-        <small>自动识别 BO1 / BO3 / BO5。旧写法可省略 Left，选边可写 pick side CT。</small>
+        <small>自动识别 BO1 / BO3 / BO5；旧写法可省 Left，选边写 pick side CT。</small>
       </div>
       <div className="ss-stack">
-        <h4>导入预览{result?.bp && ' · ' + result.bp.mode}</h4>
-        {!result && <small>粘贴后检查队名、七图顺序与选边。</small>}
+        <h4>BP 预览{result?.bp && ' · ' + result.bp.mode}</h4>
+        {!result && <small>粘贴后核对队名、七图顺序与选边。</small>}
         {result?.error && <p className="ss-warning" role="alert">{result.error}</p>}
         {result?.actors && <span>文本先手 · {result.actors.team1?.name || 'Team1'} / {result.actors.team2?.name || 'Team2'}</span>}
         {result?.target && <strong>{identity(result.target)}</strong>}

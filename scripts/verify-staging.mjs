@@ -37,7 +37,7 @@ export async function verifySyncedOutput(port, exe) {
     }
     const prompt = w.getByRole('alertdialog')
     const next = await call('studio')
-    for (const label of ['显示其他场次…', '重播其他场次 BP…']) {
+    for (const label of ['显示原场已同步版…', '重播原场 BP…']) {
       await click(label)
       await prompt.getByText(/只恢复已同步/).waitFor()
       await prompt.getByRole('button', { name: '取消' }).click()
@@ -46,17 +46,17 @@ export async function verifySyncedOutput(port, exe) {
     }
     next.studio.book.events[0].currentId = event.matches[0].id
     await save(next)
-    await w.getByRole('button', { name: /^显示(已同步)?地图 BP$/ }).click()
+    await w.getByRole('button', { name: '显示BP', exact: true }).click()
     await until(async () => (await monitor()).live.visible, '仅显示已同步的 BP')
     assert.equal((await monitor()).live.revision, synced.revision)
     assert.equal((await monitor()).live.template, 'bp')
-    await w.locator('.transport').getByRole('button', { name: '紧急停止', exact: true }).click()
+    await w.locator('.transport').getByRole('button', { name: '急停：立即隐藏画面、停音并中断 BP 与动作', exact: true }).click()
     await until(async () => !(await monitor()).live.visible, '恢复后底栏急停隐藏 BP')
     await click('赛程')
     const first = async () => (await call('studio')).studio.book.events[0].matches[0]
     await w.getByLabel('内部备注', { exact: true }).fill('刚保存的备注')
     await until(async () => (await first()).note === '刚保存的备注', '备注已保存')
-    await click('导入赛程')
+    await click('导赛程')
     const input = w.locator('.ss-split textarea')
     const text = '2026-12-12 19:00 星火 vs 北辰 BO3'
     await input.fill(text)
@@ -64,7 +64,7 @@ export async function verifySyncedOutput(port, exe) {
     changed.studio.book.activeId = other.id
     await save(changed)
     await w.locator('.inline-message').filter({ hasText: '另一个窗口切换了赛事' }).waitFor()
-    await click('撤销编辑')
+    await click('撤销')
     await until(async () => (await first()).note === event.matches[0].note, '仅撤销原赛事备注')
     await w.locator('.save-label[data-saving=false] .schedule-pending').waitFor()
     assert.equal(await input.inputValue(), text)
@@ -111,17 +111,17 @@ export async function verifyStaging(port, exe) {
     await w.locator('.panic').click()
     await until(async () => !(await monitor()).live.visible, '急停隐藏开场')
     await click('赛程')
-    await click('清除 BP')
+    await click('清 BP')
     await click('确认清除')
     const first = (s) => s.studio.book.events[0].matches[0]
-    await until(async () => !first(await call('studio')).bp, '保存清除 BP')
+    await until(async () => !first(await call('studio')).bp, '保存清 BP')
     const edited = await call('studio')
     first(edited).teamB = { name: 'Charlie', id: 'temporary-charlie' }
     await call('studio', { revision: edited.revision, studio: edited.studio }, 'PUT')
     await w.locator('.panic').click()
     await w.locator('.ss-editor h2').filter({ hasText: 'Charlie' }).waitFor()
-    await click('撤销编辑')
-    await w.getByText(/无法撤销。请重新核对 BP/).waitFor()
+    await click('撤销')
+    await w.getByText(/无法撤销，请重核 BP/).waitFor()
     assert(!first(await call('studio')).bp)
     const allowed = Promise.withResolvers()
     let held
@@ -134,9 +134,9 @@ export async function verifyStaging(port, exe) {
     try {
       await w.getByLabel('内部备注', { exact: true }).fill('准备期间的本机备注')
       await click('直播台')
-      await click('混音器')
+      await click('混音')
       await click('暂停播放')
-      await until(() => !!held, '混音器等待草稿保存')
+      await until(() => !!held, '混音等待草稿保存')
       const next = await call('studio')
       const other = next.studio.book.events[0]
       other.currentId = other.matches[1].id
