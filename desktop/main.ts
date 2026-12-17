@@ -9,6 +9,9 @@ import { acceptsShortcuts, controlsLoaded, interruptShortcuts, request, watchReq
 import { showFailure } from './failure'
 import { remoteIdentity } from './remote-identity'
 import { inspectIsolation, resolveIsolation } from './isolation'
+import {
+  exitPending, initialLifecycle, isQuitting, shouldQuitIdle, sleepBlocked, transition, type LifecycleEvent,
+} from './lifecycle-state'
 import type { Question } from '../src/shared/desktop'
 
 export { resolveIsolation }
@@ -34,33 +37,24 @@ let main: BrowserWindow | undefined
 let editor: BrowserWindow | undefined
 let mini: BrowserWindow | undefined
 let tray: Tray
-let quitting = false
-let stopping = false
-let stopIssued = false
-let serviceReady = false
+let lifecycle = initialLifecycle
 let libraryId = ''
-let started = false
-let reopen = false
-let idleClose = false
-let quitWhenReady = false
-let busyTasks = 0
 let service: Electron.UtilityProcess | undefined
 let prefs: ReturnType<typeof preferences>
 const sleeping = new Map<'main' | 'editor', string>()
 const sleepTimers = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
 
+function dispatch(event: LifecycleEvent) {
+  lifecycle = transition(lifecycle, event)
+}
 function log(key: string, params: Record<string, string | number | boolean> = {}) {
   logEvent(prefs.logDir, key, params)
 }
 function activateMain() {
-  idleClose = false
-  if (stopIssued) {
-    reopen = true
-    return
-  }
-  if (quitting) return
-  if (serviceReady || main) openWindow(false)
-  else if (started) launch()
+  dispatch('activate')
+  if (lifecycle.phase === 'stop-sent' || isQuitting(lifecycle)) return
+  if (lifecycle.service === 'ready' || main) openWindow(false)
+  else if (lifecycle.service !== 'cold') launch()
 }
 function backgroundNotice() {
   if (quiet || process.platform !== 'win32' || tray.isDestroyed()) return
@@ -74,12 +68,12 @@ function hideWindow(win: BrowserWindow, small: boolean, role: 'main' | 'editor')
   win.hide()
   clearTimeout(sleepTimers.get(win))
   const timer = setTimeout(async () => {
-    if (win.isDestroyed() || stopping || quitting || win.isVisible() || !serviceReady) return
+    if (win.isDestroyed() || sleepBlocked(lifecycle) || win.isVisible() || lifecycle.service !== 'ready') return
     if (win === main && prefs.hasShortcuts()) return
     let session: string | undefined
     const canSleep = await request(win, 'sleep', (data) => { session = data })
     if (!canSleep || win.isDestroyed() || win.isVisible() || sleepTimers.get(win) !== timer ||
-        stopping || quitting || (win === main && prefs.hasShortcuts())) return
+        sleepBlocked(lifecycle) || (win === main && prefs.hasShortcuts())) return
     if (!small && session) sleeping.set(role, session)
     win.destroy()
   }, 1400)
@@ -131,14 +125,14 @@ function openWindow(small: boolean, editing = false, background = false) {
   win.webContents.setAudioMuted(true)
   watchRequests(win)
   win.on('close', (event) => {
-    if (quitting) return
+    if (isQuitting(lifecycle)) return
     event.preventDefault()
-    if (stopping || stopIssued) return
+    if (exitPending(lifecycle)) return
     hideWindow(win, small, role)
-    if (win === main) idleClose = true
+    if (win === main) dispatch('main-closed')
     // An editor or mini desk can still be opening or minimized. Only its own close releases it.
     const auxiliaryOpen = [editor, mini].some((w) => w && !w.isDestroyed() && !sleepTimers.has(w))
-    if (idleClose && !auxiliaryOpen && !main?.isVisible())
+    if (shouldQuitIdle(lifecycle, auxiliaryOpen, !!main?.isVisible()))
       void quit(win, 'idle')
   })
   win.on('closed', () => {
@@ -153,9 +147,9 @@ function openWindow(small: boolean, editing = false, background = false) {
   })
   win.webContents.on('render-process-gone', (_event, details) => {
     log('renderer.gone', { reason: details.reason, mini: small })
-    if (!quitting && !win.isDestroyed())
+    if (!isQuitting(lifecycle) && !win.isDestroyed())
       setTimeout(() => {
-        if (quitting || win.isDestroyed()) return
+        if (isQuitting(lifecycle) || win.isDestroyed()) return
         const reopen = win.isVisible() || (!small && !editing)
         win.destroy()
         if (small) mini = undefined
@@ -166,7 +160,7 @@ function openWindow(small: boolean, editing = false, background = false) {
   })
   const url = origin + '/studio' + (small ? '?mini=1' : editing ? '?editor=1' : '')
   void win.loadURL(url).catch(() => {
-    if (!win.isDestroyed() && !quitting) {
+    if (!win.isDestroyed() && !isQuitting(lifecycle)) {
       log('renderer.load-failed')
       win.destroy()
       if (!editing && !small && !editor && !mini)
@@ -177,7 +171,7 @@ function openWindow(small: boolean, editing = false, background = false) {
 }
 
 async function post(route: string, body: unknown, onConflict?: (code: string) => void) {
-  if (!serviceReady) throw Error('本机服务未连接，请重试连接后再操作。')
+  if (lifecycle.service !== 'ready') throw Error('本机服务未连接，请重试连接后再操作。')
   const response = await fetch(origin + '/api/' + route, {
     method: 'POST',
     headers: { 'x-cspl-token': token, 'Content-Type': 'application/json' },
@@ -189,8 +183,8 @@ async function post(route: string, body: unknown, onConflict?: (code: string) =>
   if (!response.ok) throw Error('本机服务未能完成请求')
 }
 function trigger(action: string) {
-  if (quitting || ((stopIssued || stopping) && action !== 'emergency')) return
-  if (!serviceReady) return activateMain()
+  if (isQuitting(lifecycle) || (exitPending(lifecycle) && action !== 'emergency')) return
+  if (lifecycle.service !== 'ready') return activateMain()
   if (action === 'emergency') {
     void post('action', { action }).catch(() => openWindow(false))
     for (const win of [main, editor, mini]) interruptShortcuts(win)
@@ -213,12 +207,9 @@ function trigger(action: string) {
   })
 }
 async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' = 'confirm') {
-  if (stopping || quitting || stopIssued) return
-  if (!started) {
-    quitWhenReady = true
-    return
-  }
-  stopping = true
+  if (lifecycle.phase !== 'running') return
+  dispatch('request-exit')
+  if (lifecycle.service === 'cold') return
   const idle = mode === 'idle'
   const participants = [main, editor, mini].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
   let blocked: BrowserWindow | undefined
@@ -229,12 +220,12 @@ async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' =
   }
   try {
     // A tray-only session after a child crash has no editor or active output left to confirm.
-    if (!service && !participants.length && !busyTasks && !idle) return finishExit()
+    if (!service && !participants.length && !lifecycle.busyTasks && !idle) return finishExit()
     if (idle) {
-      if (serviceReady && prefs.hasShortcuts()) return backgroundNotice()
+      if (lifecycle.service === 'ready' && prefs.hasShortcuts()) return backgroundNotice()
       let active = false
       await post('service/activity', {}, () => { active = true })
-      if (!idleClose) return
+      if (lifecycle.intent !== 'idle-close') return
       if (active) return backgroundNotice()
     }
     let discardBp = false
@@ -242,7 +233,7 @@ async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' =
       const pending = await Promise.all(participants.map((win) => request(win, 'prepare-exit')))
       discardBp = pending.includes(true)
       const notice = '先保存草稿，再隐藏画面、停止声音和手机遥控，关闭本机服务。'
-      const prompt = owner ?? (main || serviceReady ? openWindow(false) : openWindow(!editor, !!editor))
+      const prompt = owner ?? (main || lifecycle.service === 'ready' ? openWindow(false) : openWindow(!editor, !!editor))
       if (!participants.includes(prompt)) participants.push(prompt)
       const accepted = await request(prompt, {
         title: discardBp ? '放弃未导入的 BP 并退出？' : '退出导播台？',
@@ -254,28 +245,28 @@ async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' =
       })
       if (!accepted) return
     }
-    if (busyTasks) throw Error('正在处理文件或保存设置，请完成后再退出。')
+    if (lifecycle.busyTasks) throw Error('正在处理文件或保存设置，请完成后再退出。')
     const operation = idle ? 'flush-idle' : discardBp ? 'flush-exit' : 'flush'
     const flushed = await Promise.all(participants.map((win) => request(win, operation)))
-    if (idle && !idleClose) return
+    if (idle && lifecycle.intent !== 'idle-close') return
     blocked = participants.find((_win, i) => !flushed[i])
     if (blocked) throw Error('这个窗口还有未保存内容、未导入的 BP 或上传任务。输入已保留，请先处理。')
-    if (busyTasks || [main, editor, mini].some((win) => win && !participants.includes(win)))
+    if (lifecycle.busyTasks || [main, editor, mini].some((win) => win && !participants.includes(win)))
       throw Error('有新的窗口或任务，请核对后再退出。')
     if (idle && prefs.hasShortcuts()) return backgroundNotice()
     if (!service && mode === 'confirm') {
       finishExit()
       return
     }
-    if (!service || !serviceReady) throw Error('本机服务未就绪，请重新连接后再试。')
+    if (!service || lifecycle.service !== 'ready') throw Error('本机服务未就绪，请重新连接后再试。')
     // The child either rejects this request or exits. A slow disk must not release the edit lock early.
-    stopIssued = true
+    dispatch('stop-sent')
     service.postMessage({ type: 'stop-service', idleOnly: idle })
   } catch (error) {
-    stopIssued = false
+    dispatch('send-failed')
     log('desktop.exit-blocked', { editor: !!blocked && blocked === editor, mode })
     resume()
-    if (!quitting && mode !== 'silent') {
+    if (!isQuitting(lifecycle) && mode !== 'silent') {
       const target = blocked ?? main ?? editor ?? mini
       await request(openWindow(!!target && target === mini, !!target && target === editor), {
         title: '暂未退出',
@@ -283,20 +274,17 @@ async function quit(owner?: BrowserWindow, mode: 'confirm' | 'idle' | 'silent' =
       })
     }
   } finally {
-    stopping = false
-    if (!quitting && !stopIssued) {
+    dispatch('checks-finished')
+    if (lifecycle.phase === 'running') {
       resume()
-      if (reopen) {
-        reopen = false
-        activateMain()
-      }
+      if (lifecycle.intent === 'reopen') activateMain()
     }
   }
 }
 function finishExit() {
-  quitting = true
+  dispatch('quit')
   log('desktop.exit')
-  if (reopen && !quiet) app.relaunch()
+  if (lifecycle.intent === 'reopen' && !quiet) app.relaunch()
   app.quit()
 }
 let credentialQueue = Promise.resolve()
@@ -313,8 +301,8 @@ async function syncCredentials(child: Electron.UtilityProcess | undefined) {
   if (child && service === child) child.postMessage(credentials)
 }
 function failStudio(title: string, message: string) {
-  if (quitting) return
-  quitting = true
+  if (isQuitting(lifecycle)) return
+  dispatch('quit')
   globalShortcut.unregisterAll()
   tray?.destroy()
   editor?.destroy()
@@ -323,31 +311,29 @@ function failStudio(title: string, message: string) {
 }
 
 function launch() {
-  if (service || quitting) return
+  if (service || isQuitting(lifecycle)) return
   const child = utilityProcess.fork(path.join(app.getAppPath(), 'server', 'index.mjs'), [], {
     env: {
       ...process.env,
       CSPL_INSTALL_ROOT: prefs.root,
       PORT: String(port),
       CSPL_DESKTOP_TOKEN: token,
-      CSPL_SERVICE_EPOCH: started ? String(Date.now()) : '0',
+      CSPL_SERVICE_EPOCH: lifecycle.service !== 'cold' ? String(Date.now()) : '0',
       CSPL_LIBRARY_ID: libraryId,
       CSPL_TEST_LEGACY: '0',
     },
     stdio: 'pipe',
     serviceName: 'CSPL 本地播出',
   })
-  let ready = false
   service = child
   child.on('message', async (message) => {
     if (service !== child) return
-    if (message?.type === 'stop-rejected' && stopIssued) {
-      stopIssued = false
+    if (message?.type === 'stop-rejected' && lifecycle.phase === 'stop-sent') {
+      dispatch('stop-rejected')
       for (const win of [main, editor, mini]) {
         if (win && !win.isDestroyed()) win.webContents.send('request', '', 'resume-editing')
       }
-      const restore = reopen
-      reopen = false
+      const restore = lifecycle.intent === 'reopen'
       if (restore) activateMain()
       if (message.code === 'ACTIVE') {
         if (!restore) backgroundNotice()
@@ -364,9 +350,9 @@ function launch() {
       if (service === child) child.postMessage({ type: message.type, id: message.id, result })
       return
     }
-    if (message?.type === 'ready' && !ready && service === child && !quitting) {
+    if (message?.type === 'ready' && lifecycle.service !== 'ready' && service === child && !isQuitting(lifecycle)) {
       try {
-        if (!started) {
+        if (lifecycle.service === 'cold') {
           prefs.activate()
           libraryId = message.libraryId
         }
@@ -375,12 +361,12 @@ function launch() {
         if (service === child) child.postMessage({ type: 'abort-start' })
         return
       }
-      if (service !== child || quitting) return
-      started = serviceReady = ready = true
+      if (service !== child || isQuitting(lifecycle)) return
+      dispatch('service-ready')
       log('service.ready')
       activateMain()
       prefs.bind(trigger)
-      if (quitWhenReady) void quit(main, quiet ? 'silent' : 'confirm')
+      if (lifecycle.onReady === 'quit') void quit(main, quiet ? 'silent' : 'confirm')
     }
     if (message?.type === 'audit' && /^[\w.-]{1,40}$/.test(message.event)) {
       // Stop commands can also come from another window while the main window is waking up.
@@ -399,22 +385,21 @@ function launch() {
   child.on('exit', (code) => {
     if (service !== child) return
     service = undefined
-    serviceReady = false
-    if (quitting) return
-    if (stopIssued && code === 0) {
+    if (lifecycle.phase === 'stop-sent' && code === 0) {
+      dispatch('service-stopped')
       finishExit()
       return
     }
-    stopIssued = false
-    if (!started && prefs.fallback()) {
+    dispatch('service-lost')
+    if (isQuitting(lifecycle)) return
+    if (lifecycle.service === 'cold' && prefs.fallback()) {
       log('migration.reverted')
       launch()
       return
     }
     log('service.exit', { code })
-    if (started) {
+    if (lifecycle.service !== 'cold') {
       globalShortcut.unregisterAll()
-      reopen = false
       for (const win of [main, editor, mini]) {
         interruptShortcuts(win)
         if (win && !win.isDestroyed()) win.webContents.send('request', '', 'resume-editing')
@@ -453,7 +438,7 @@ async function boot() {
   session.defaultSession.setPermissionRequestHandler((_web, _permission, answer) => answer(false))
   session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
     if (new URL(details.url).origin === origin) {
-      if (!serviceReady) return done({ cancel: true })
+      if (lifecycle.service !== 'ready') return done({ cancel: true })
       details.requestHeaders['x-cspl-token'] = token
     }
     done({ requestHeaders: details.requestHeaders })
@@ -467,7 +452,7 @@ async function boot() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开导播台', click: activateMain },
-      { label: '迷你台', click: () => { if (serviceReady && !stopping && !stopIssued) openWindow(true) } },
+      { label: '迷你台', click: () => { if (lifecycle.service === 'ready' && !exitPending(lifecycle)) openWindow(true) } },
       { type: 'separator' },
       { label: '紧急停止 CSPL', click: () => trigger('emergency') },
       { label: '退出导播台', click: () => void quit() },
@@ -477,7 +462,7 @@ async function boot() {
     const owner = [main, mini, editor].find(
       (win) => win && !win.isDestroyed() && win.webContents === event.sender,
     )
-    if (quitting || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
+    if (isQuitting(lifecycle) || !owner || event.senderFrame !== event.sender.mainFrame) throw Error('操作来源无效')
     const ask = (question: Question) => request(owner, question)
     const role = owner === editor ? 'editor' : 'main'
     if (key === 'resume' && owner !== mini) return sleeping.get(role)
@@ -487,21 +472,21 @@ async function boot() {
       return
     }
     if (key === 'reconnect') {
-      if (!service && !stopping && started) launch()
+      if (!service && lifecycle.phase !== 'checking' && lifecycle.service !== 'cold') launch()
       return
     }
     if (key === 'quit') {
       void quit(owner)
       return
     }
-    if (key === 'background' && owner === main && !stopping && !stopIssued) {
-      idleClose = false
+    if (key === 'background' && owner === main && !exitPending(lifecycle)) {
+      dispatch('background')
       hideWindow(owner, false, 'main')
       backgroundNotice()
       return
     }
-    if ((stopping || stopIssued) && key !== 'info') throw Error('导播台正在退出')
-    if (!serviceReady && ['mini', 'editor', 'export'].includes(key)) throw Error('请先重新连接本机服务')
+    if (exitPending(lifecycle) && key !== 'info') throw Error('导播台正在退出')
+    if (lifecycle.service !== 'ready' && ['mini', 'editor', 'export'].includes(key)) throw Error('请先重新连接本机服务')
     if (key === 'appearance') {
       const appearance = await prefs.command(key, value, ask)
       for (const win of [main, editor, mini]) {
@@ -525,7 +510,7 @@ async function boot() {
       mini?.setAlwaysOnTop(!!value)
       return
     }
-    busyTasks++
+    dispatch('task-started')
     try {
       if (key === 'export')
         return await exportPng(
@@ -538,7 +523,7 @@ async function boot() {
       return await serializeCredentials(async () => {
         const result = await prefs.command(key, value, ask)
         if (key === 'showKey' || key === 'info') return result
-        if (key === 'settings' && serviceReady) {
+        if (key === 'settings' && lifecycle.service === 'ready') {
           prefs.bind(trigger)
           if (prefs.hasShortcuts() && !main) openWindow(false, false, true)
         }
@@ -549,7 +534,7 @@ async function boot() {
         return prefs.info()
       })
     } finally {
-      busyTasks--
+      dispatch('task-finished')
     }
   })
   launch()
@@ -560,7 +545,7 @@ else {
   app.on('second-instance', activateMain)
   app.on('activate', activateMain)
   app.on('before-quit', (event) => {
-    if (!quitting) {
+    if (!isQuitting(lifecycle)) {
       event.preventDefault()
       void quit(undefined, quiet ? 'silent' : 'confirm')
     }
