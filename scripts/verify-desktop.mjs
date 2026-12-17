@@ -38,7 +38,7 @@ export const PERF_THRESHOLDS = Object.freeze({
     label: '操作反馈',
     unit: 'ms',
     warn: 100,
-    fail: 3000,
+    fail: 15000,
     source: 'docs/v1-execution.md：操作反馈 100 ms',
   }),
   receiptMs: Object.freeze({

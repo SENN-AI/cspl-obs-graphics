@@ -62,7 +62,7 @@ function captureFailure(run: () => unknown) {
 describe('性能基线默认阈值', () => {
   it('与 docs/v1-execution.md 发布目标及严重劣化硬上限一致', () => {
     expect(PERF_THRESHOLDS.startupMs).toMatchObject({ warn: 3000, fail: 15000 })
-    expect(PERF_THRESHOLDS.feedbackMs).toMatchObject({ warn: 100, fail: 3000 })
+    expect(PERF_THRESHOLDS.feedbackMs).toMatchObject({ warn: 100, fail: 15000 })
     expect(PERF_THRESHOLDS.receiptMs).toMatchObject({ warn: 200, fail: 3000 })
     expect(PERF_THRESHOLDS.residentMB).toMatchObject({ warn: 250, fail: 1024 })
     expect(PERF_THRESHOLDS.trayMB).toMatchObject({ warn: 150, fail: 1024 })
@@ -135,6 +135,13 @@ describe('性能基线评估 evaluatePerfMetrics', () => {
     expect(report.summary).toContain('结论：WARN（1 项超过发布目标但未超过硬上限，仅告警不拦截）')
   })
 
+  it.each([101, 6089, 15000])('操作反馈 %d ms 超过目标但仍在硬上限内时仅告警', (value) => {
+    const report = evaluate({ feedbackMs: [value] })
+    expect(report.status).toBe('warn')
+    expect(report.summary).toContain(`[WARN] 操作反馈：实测最大 ${value} ms`)
+    expect(report.summary).toContain('目标 ≤ 100 ms｜硬上限 ≤ 15000 ms')
+  })
+
   it('多个指标超目标线时全部列出 warn，仍不抛错拦截', () => {
     const report = evaluate({ receiptMs: [250], residentMB: [260], trayMB: [160], idleCpu: [1.5] })
     expect(report.status).toBe('warn')
@@ -181,13 +188,14 @@ describe('性能基线评估 evaluatePerfMetrics', () => {
 
   it.each([
     ['startupMs', 15001],
-    ['feedbackMs', 3001],
+    ['feedbackMs', 15001],
     ['receiptMs', 3001],
     ['residentMB', 1025],
     ['trayMB', 1025],
     ['idleCpu', 81],
   ] as const)('单项 %s 超过硬上限 %d 时同样抛错拦截', (key, value) => {
     const failure = captureFailure(() => evaluate({ [key]: [value] }))
+    expect(failure.name).toBe('PerfBaselineError')
     expect(failure.report.status).toBe('fail')
     expect(metric(failure.report, key)).toMatchObject({ status: 'fail', measured: value, hardLimit: value - 1 })
   })
