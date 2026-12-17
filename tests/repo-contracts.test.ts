@@ -44,6 +44,12 @@ describe('契约 1：私有资料与密钥不入 Git', () => {
     }
   })
 
+  it('Windows 目录分隔符不能绕过私有目录检查', () => {
+    const result = auditPrivateTrackedFiles(['.\\data\\state.json'])
+    expect(result.ok).toBe(false)
+    expect(result.errors[0]).toContain('data/state.json')
+  })
+
   it('合法源码与示例配置全部通过', () => {
     const result = auditPrivateTrackedFiles([
       'src/main.ts',
@@ -123,6 +129,16 @@ describe('契约 2：Markdown 内部相对链接有效', () => {
     )
     expect(result.ok).toBe(false)
     expect(result.errors[0]).toContain('越出仓库')
+  })
+
+  it('按 POSIX 路径检查 Windows 文档的链接，并保留 CRLF 行号', () => {
+    const result = auditMarkdownLinks(
+      [{ path: 'docs\\operator\\REMOTE.md', content: '[快速开始](.\\QUICK_START.md)\r\n[越界](..\\..\\..\\outside.md)' }],
+      existsIn(files),
+    )
+    expect(result.ok).toBe(false)
+    expect(result.errors).toHaveLength(1)
+    expect(result.errors[0]).toContain('REMOTE.md:2 相对链接越出仓库')
   })
 })
 

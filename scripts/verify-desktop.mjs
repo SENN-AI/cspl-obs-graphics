@@ -7,7 +7,6 @@ import { runAcceptance } from './desktop-lifecycle.mjs'
 import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { readFile, writeFile, appendFile } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -1018,19 +1017,9 @@ async function run(test) {
   })
 }
 
-function isMainModule() {
-  const entry = process.argv[1]
-  if (!entry) return false
-  try {
-    return import.meta.url === pathToFileURL(realpathSync(entry)).href
-  } catch {
-    return import.meta.url === pathToFileURL(path.resolve(entry)).href
-  }
-}
-
 async function main() {
   soak = process.argv.includes('--soak')
-  exe = process.env.CSPL_TEST_EXECUTABLE || ''
+  exe = process.env.CSPL_TEST_EXECUTABLE ? path.resolve(process.env.CSPL_TEST_EXECUTABLE) : ''
   root = await fixture()
   console.log('evidence', root)
   obsPort = soak ? Number(process.env.CSPL_TEST_OBS_PORT) : 0
@@ -1056,4 +1045,4 @@ async function main() {
   })
 }
 
-if (isMainModule()) await main()
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) await main()

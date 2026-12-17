@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
@@ -128,8 +129,8 @@ function spawnService(root: string, port: number) {
   })
   children.add(child)
   let output = ''
-  child.stdout?.on('data', (chunk) => { output += chunk.toString() })
-  child.stderr?.on('data', (chunk) => { output += chunk.toString() })
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk })
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { output += chunk })
   return { child, origin: 'http://127.0.0.1:' + port, logs: () => output }
 }
 
@@ -175,9 +176,9 @@ async function startServer(root: string, port: number): Promise<ServerProcess> {
 async function expectStartupRejected(root: string, port: number) {
   const service = spawnService(root, port)
   try {
-    const { code, signal } = await waitForExit(service.child, 10000)
+    const [code, signal] = await once(service.child, 'close', { signal: AbortSignal.timeout(10000) })
     expect(code ?? signal).not.toBe(0)
-    expect(service.logs()).toMatch(/资料库/)
+    expect(service.logs()).toContain('同一资料库目录')
     expect(service.logs()).toMatch(/占用/)
     return service.logs()
   } finally {

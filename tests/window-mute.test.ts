@@ -81,6 +81,10 @@ vi.mock('electron', () => {
 const mainSourcePath = fileURLToPath(new URL('../desktop/main.ts', import.meta.url))
 const failureSourcePath = fileURLToPath(new URL('../desktop/failure.ts', import.meta.url))
 
+async function readSource(filename: string) {
+  return (await fs.readFile(filename, 'utf8')).replace(/\r\n/g, '\n')
+}
+
 function stripComments(source: string) {
   let result = ''
   let quote: string | undefined
@@ -228,7 +232,7 @@ describe('桌面捕获与主窗口静音契约', () => {
   })
 
   it('主窗口创建 helper 必调用 win.webContents.setAudioMuted(true)，删除调用时校验失败', async () => {
-    const source = await fs.readFile(mainSourcePath, 'utf8')
+    const source = await readSource(mainSourcePath)
     const helper = validateMainWindowMute(source)
     expect(helper).toContain('win.webContents.setAudioMuted(true)')
 
@@ -238,7 +242,7 @@ describe('桌面捕获与主窗口静音契约', () => {
   })
 
   it('把静音调用移到 loadURL 之后时校验失败', async () => {
-    const source = await fs.readFile(mainSourcePath, 'utf8')
+    const source = await readSource(mainSourcePath)
     const line = '  win.webContents.setAudioMuted(true)\n'
     const anchor = '  return win\n}'
     expect(source).toContain(line)
@@ -250,7 +254,7 @@ describe('桌面捕获与主窗口静音契约', () => {
   })
 
   it('失败提示窗口在加载页面前调用 webContents.setAudioMuted(true)', async () => {
-    const source = stripComments(await fs.readFile(failureSourcePath, 'utf8'))
+    const source = stripComments(await readSource(failureSourcePath))
     const mute = source.indexOf('setAudioMuted(true)')
     const load = source.indexOf(".loadURL('data:text/html")
     expect(mute).toBeGreaterThanOrEqual(0)

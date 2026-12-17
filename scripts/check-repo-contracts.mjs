@@ -1,14 +1,17 @@
-#!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, posix, relative, resolve, sep } from 'node:path'
+import path, { join, posix, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 const PRIVATE_DIRECTORIES = new Set(['data', 'exports', 'backups', 'logs', 'qa', 'work'])
 const PRIVATE_EXTENSIONS = /\.(pem|key|p12|pfx|mp4|mkv)$/i
 const SKIPPED_MARKDOWN_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'work', '.git', 'releases'])
+
+function normalizeRepoPath(value) {
+  return value.replace(/\\/g, '/')
+}
 
 /**
  * @typedef {{ ok: boolean, errors: string[] }} AuditResult
@@ -23,7 +26,7 @@ const SKIPPED_MARKDOWN_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '
 export function auditPrivateTrackedFiles(trackedFiles) {
   const errors = []
   for (const raw of trackedFiles) {
-    const file = String(raw).replace(/\\/g, '/').replace(/^\.\//, '')
+    const file = normalizeRepoPath(String(raw)).replace(/^\.\//, '')
     const reason = matchPrivateReason(file)
     if (!reason) continue
     errors.push(
@@ -211,17 +214,18 @@ function isIgnoredLink(target) {
 }
 
 function resolveRepoPath(fromFile, target) {
-  const normalizedTarget = target.replace(/\\/g, '/')
+  const normalizedTarget = normalizeRepoPath(target)
   const absolute = normalizedTarget.startsWith('/')
-  const base = absolute ? '.' : posix.dirname(fromFile.replace(/\\/g, '/'))
+  const base = absolute ? '.' : posix.dirname(normalizeRepoPath(fromFile))
   const joined = posix.normalize(posix.join(base, normalizedTarget.replace(/^\/+/, '')))
   if (joined === '..' || joined.startsWith('../')) return null
   return joined
 }
 
-function repoPathExists(repoRoot, repoPath) {
-  const absolute = resolve(repoRoot, repoPath)
-  if (absolute !== repoRoot && !absolute.startsWith(repoRoot + sep)) return false
+function repoPathExists(repoRoot, file) {
+  const absolute = path.resolve(repoRoot, file)
+  const local = normalizeRepoPath(relative(repoRoot, absolute))
+  if (local === '..' || local.startsWith('../') || path.isAbsolute(local)) return false
   return existsSync(absolute)
 }
 
@@ -237,7 +241,7 @@ function gitTrackedFiles(repoRoot) {
 function collectMarkdownFiles(repoRoot, trackedFiles) {
   const files = new Set()
   for (const file of trackedFiles) {
-    if (/\.md$/i.test(file)) files.add(file.replace(/\\/g, '/'))
+    if (/\.md$/i.test(file)) files.add(normalizeRepoPath(file))
   }
   const walk = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -246,7 +250,7 @@ function collectMarkdownFiles(repoRoot, trackedFiles) {
       if (entry.isDirectory()) {
         walk(fullPath)
       } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-        files.add(relative(repoRoot, fullPath).split(sep).join('/'))
+        files.add(normalizeRepoPath(relative(repoRoot, fullPath)))
       }
     }
   }
@@ -310,5 +314,4 @@ function main() {
   console.log(`仓库契约检查全部通过（扫描 ${markdownPaths.length} 个 Markdown 文件）。`)
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : ''
-if (invokedPath === import.meta.url) main()
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) main()

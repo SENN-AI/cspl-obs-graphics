@@ -117,21 +117,21 @@ function libraryLockAlive(socketPath) {
   });
 }
 async function acquireLibraryLock() {
-  if (process.platform === 'win32') {
-    const lock = net.createServer(socket => socket.destroy());
-    await listenLibraryLock(lock, { path: '\\\\.\\pipe\\senn-library-' + libraryKey, exclusive: true });
-    return { lock, socketPath: null };
-  }
-  const socketPath = path.join(tmpdir(), 'senn-library-' + libraryKey.slice(0, 32) + '.sock');
+  const socketPath = process.platform === 'win32'
+    ? null
+    : path.join(tmpdir(), 'senn-library-' + libraryKey.slice(0, 32) + '.sock');
+  const options = socketPath
+    ? { path: socketPath }
+    : { path: '\\\\.\\pipe\\senn-library-' + libraryKey, exclusive: true };
   for (let attempt = 0; attempt < 4; attempt++) {
     const lock = net.createServer(socket => socket.destroy());
     try {
-      await listenLibraryLock(lock, { path: socketPath });
+      await listenLibraryLock(lock, options);
       return { lock, socketPath };
     } catch (error) {
       if (error?.code !== 'EADDRINUSE') throw error;
-      if (await libraryLockAlive(socketPath))
-        throw Error('同一资料库已被另一个 SENN Studio 服务占用，请先关闭该实例：' + installRoot);
+      if (!socketPath || await libraryLockAlive(socketPath))
+        throw Error('同一资料库目录已被另一个 SENN Studio 服务占用，请先关闭该实例：' + installRoot, { cause: error });
       try {
         fs.unlinkSync(socketPath);
       } catch (cleanupError) {
