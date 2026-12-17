@@ -85,6 +85,7 @@
       "build/remote.js",
       "build/remote.css",
       "server/index.mjs",
+      "server/library-lock.mjs",
       "server/state-*.mjs",
       "server/export-runtime.mjs",
       "src/shared/draft-*.mjs",
