@@ -41,6 +41,10 @@ export function BroadcastPanel({ run, ...props }: PanelProps) {
   return <section className="bcast-panel" aria-label="OBS 与动作">
     <Connection {...props} execute={execute} />
     <Receipt status={status} execute={execute} />
-    <Actions {...props} execute={execute} />
+    <details className="broadcast-advanced">
+      <summary>高级：自定义动作编排（预设按钮已覆盖常规直播）</summary>
+      <p className="broadcast-advanced-note">常规直播用直播台的预设按钮就够了。只有需要把多个步骤串起来、加延时或联动 OBS 场景时，才在这里编排动作。</p>
+      <Actions {...props} execute={execute} />
+    </details>
   </section>;
 }

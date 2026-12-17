@@ -1,6 +1,6 @@
 # 开源与标识说明
 
-本仓库中的原创代码、随仓库提供的 CSPL 视觉素材、人物素材和背景素材，均由权利人授权按 [MIT License](LICENSE) 使用。
+本仓库中的原创代码、随仓库提供的 CSPL 视觉素材和背景素材，均由权利人授权按 [MIT License](LICENSE) 使用。
 
 `src/director/appearance/` 中的三套 SENN Studio 标识和界面纹理由项目原创，随项目以 [MIT License](LICENSE) 提供。
 
@@ -8,7 +8,7 @@
 
 第三方依赖仍分别受其自身许可证约束，主要包括：
 
-- `@fontsource/*` 字体文件采用 SIL Open Font License 1.1。仓库内附的 Barlow Condensed 字体见[许可全文](public/transition/fonts/OFL.txt)。
+- `@fontsource/barlow-condensed`、`@fontsource-variable/noto-sans-sc` 等 `@fontsource/*` 字体文件采用 SIL Open Font License 1.1，许可全文见对应 npm 包内的 LICENSE 文件。
 - Playwright：Apache License 2.0
 - Lucide：ISC License
 - React、Express、Socket.IO、Multer 等：各自的软件包许可证

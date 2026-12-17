@@ -37,6 +37,7 @@ import { Mixer, type MediaPanelProps } from '../media'
 import { listActions } from '../broadcast'
 import { type Control, desktop } from './control'
 import { captions, profile, scene, scenes, matchProfile, outputLabel, differentOutput, immediateStop, validateScene, type Snapshot, type Profile } from './model'
+import { OnboardingBar } from './OnboardingBar'
 
 type Props = { s: Snapshot; c: Control }
 const pinIcons: Record<string, LucideIcon> = {
@@ -200,7 +201,7 @@ function Cues({ s, c }: Props) {
         </button>
       </div>
       {!!missing.length && (
-        <small className="cue-hint">到「素材库 → 音乐与视频」添加或启用{missing.join('、')}曲</small>
+        <small className="cue-hint">到「素材」→「音乐与视频」添加或启用{missing.join('、')}曲</small>
       )}
     </>
   )
@@ -232,10 +233,10 @@ export function OutputLine({ s, c }: Props) {
     <div className="air-info">
       <span key={String(air.visible) + c.online} className={air.visible && c.online ? 'lit' : ''}>
         <Radio />
-        {!c.online ? '最后状态' : air.visible ? '输出显示中' : '输出已隐藏'}
+        {!c.online ? '最后状态' : air.visible ? '画面显示中' : '画面已隐藏'}
       </span>
       {air.revision > 0 && <b title={outputLabel(air)}>{outputLabel(air)}</b>}
-      {c.online && <small>{!m?.connected ? '未接入 OBS' : ack?.error ? '输出异常' : arrived ? '输出已确认' : '等待回执'}</small>}
+      {c.online && <small>{!m?.connected ? '未接入 OBS' : ack?.error ? '画面异常' : arrived ? '画面已确认' : '等待确认'}</small>}
     </div>
   )
 }
@@ -297,7 +298,7 @@ export function LiveDesk({
     c.change({ ...studio, book: chooseCurrent(studio.book, id) })
     select('matchup')
     setTool('现场')
-    c.notify('准备 ' + fixture(match) + ' · 播出不变')
+    c.notify('准备 ' + fixture(match) + ' · 上屏画面不变')
   }
   function temporaryMatch() {
     const now = new Date()
@@ -307,7 +308,7 @@ export function LiveDesk({
     c.change({ ...studio, book: chooseCurrent(book, item.id) })
     select('matchup')
     setTool('调整本场')
-    c.notify('已添加临时场，可撤销 · 播出不变')
+    c.notify('已添加临时场，可撤销 · 上屏画面不变')
   }
   function editMatch(match: SeasonMatch) {
     c.change({ ...studio, book: updateEvent(studio.book, setMatch(event, match)) })
@@ -347,13 +348,13 @@ export function LiveDesk({
       const target = activeEvent(book)
       if (onair.visible && !(await c.confirmEdit({
         title: '切换赛事准备区？',
-        message: '将准备「' + target.name + ' ' + target.season + '」。当前播出画面保持不变。',
+        message: '将准备「' + target.name + ' ' + target.season + '」。当前上屏画面保持不变。',
         action: '切换赛事',
       }))) return
       c.change({ ...studio, book })
       select(target.currentId ? 'matchup' : 'today')
       setTool('现场')
-      c.notify('已切换准备赛事 · 播出不变')
+      c.notify('已切换准备赛事 · 上屏画面不变')
     }}>
       {events.map((item) => <option key={item.id} value={item.id}>{item.name} {item.season} · {item.matches.length} 场</option>)}
     </select>
@@ -385,6 +386,7 @@ export function LiveDesk({
       className="live-grid"
       data-keep-awake={!!exporting || compare || tool !== '现场'}
     >
+      <OnboardingBar s={s} c={c} onAddMatch={temporaryMatch} onImportSchedule={() => manage('schedule')} />
       <aside className="op-pane" aria-label="现场操作">
         {empty ? (
           <div className="desk-setup">
@@ -393,25 +395,13 @@ export function LiveDesk({
             </small>
             <h1>准备本场比赛</h1>
             {events.some((item) => item.matches.length) ? (
-              <p>当前赛事还没有场次，可切回已有赛事继续准备。</p>
-            ) : <p>粘贴赛程或 BP，核对后写入草稿。只有一场也可以直接填写。</p>}
+              <p>当前赛事还没有场次，按上方引导添加一场，或切回已有赛事继续准备。</p>
+            ) : <p>按上方 3 步开播：先建一场比赛，再接进 OBS，最后点「上屏」。只有一场也能直接开始。</p>}
             {eventPicker}
             <div className="inline">
-              <button className="primary" onClick={() => manage('schedule')}>
-                导入赛程
-                <ChevronRight />
-              </button>
               <button onClick={() => manage('bp')}>粘贴 BP</button>
-              <button onClick={temporaryMatch}>＋ 临时场</button>
               <button onClick={() => manage('manage')}>管理场次</button>
             </div>
-            {!c.monitor?.connected && <div className="first-source">
-              <span>OBS 浏览器来源</span>
-              <button disabled={!c.monitor?.outputUrl} onClick={c.copyOutput}>
-                复制地址
-              </button>
-              <code>{c.monitor?.outputUrl}</code>
-            </div>}
           </div>
         ) : (
           <>
@@ -444,7 +434,7 @@ export function LiveDesk({
               ) : <button onClick={temporaryMatch}>＋ 临时场</button>}
             </header>
 
-            <div className="desk-switch" role="group" aria-label="导播工具">
+            <div className="desk-switch" role="group" aria-label="直播台工具">
               {['现场', '中场计时', '混音器'].map((name) => (
                 <button
                   key={name}
@@ -591,11 +581,11 @@ export function LiveDesk({
             )}
           </div>
           {comparing && (
-            <div className="screen" title="已同步版本">
+            <div className="screen" title="当前输出版本">
               {visible && (
                 <PreviewFrame data={{ ...onair, visible: true, holdingCountdown: c.monitor?.clock }} />
               )}
-              <span>{onair.visible ? '正在显示' : '已同步 · 隐藏'} · {previewLabels[outputScene]}</span>
+              <span>{onair.visible ? '已上屏' : '未显示'} · {previewLabels[outputScene]}</span>
             </div>
           )}
         </div>
@@ -623,7 +613,7 @@ export function LiveDesk({
               {selected === 'bp' && active?.bp && !issue && (
                 <button onClick={() => manage('bp')}>重新导入 BP</button>
               )}
-              <small>{!c.online ? '服务断开' : empty ? '当前赛事暂无场次' : sync ? onair.visible ? '与输出一致' : '已同步 · 隐藏' : '预览未上播'}</small>
+              <small>{!c.online ? '服务断开' : empty ? '当前赛事暂无场次' : sync ? onair.visible ? '与画面一致' : '已就绪 · 未显示' : '预览未上屏'}</small>
             </div>
             <div className="inline exports">
               {[...(!empty ? ['draft'] : []), ...(onair.revision > 0 ? ['live'] : [])].map((mode) => (
@@ -671,16 +661,17 @@ export function LiveDesk({
               {!empty && !sync && !problem && (
                 <button
                   disabled={publish.secondaryDisabled}
+                  title="更新 OBS 里的画面内容，但暂时不显示"
                   onClick={() => c.act(selected, {
                     hidden: true, liveRevision: onair.revision, liveVisible: onair.visible,
                   })}
                 >
-                  同步并隐藏
+                  只更新，不上屏
                 </button>
               )}
               {onair.revision > 0 && !onair.visible && (empty || !sync || mapped || !!problem) && (
                 <button title={outputTitle} onClick={() => displayOutput('show')}>
-                  {differs ? '显示其他场次…' : '显示已同步' + previewLabels[outputScene]}
+                  {differs ? '显示其他场次…' : '显示' + previewLabels[outputScene]}
                 </button>
               )}
               {onair.template === 'bp' && onair.revision > 0 && (
@@ -694,10 +685,10 @@ export function LiveDesk({
                     const expected = c.monitor?.previous
                     if (
                       await c.ask({
-                        title: '恢复上一播出版本？',
+                        title: '恢复上一版上屏画面？',
                         message: [
                           '将恢复：' + (c.monitor?.previousLabel || '版本 ' + expected),
-                          '画面的显示状态和中场计时保持不变。',
+                          '上屏状态和中场计时保持不变。',
                         ],
                         action: '确认恢复',
                       })
@@ -730,7 +721,7 @@ export function LiveDesk({
                   onClick={() => sync && !mapped ? displayOutput('show') : launch(selected)}
                 >
                   <Play />
-                  {sync && !mapped ? onair.visible ? '正在显示' : '显示' + label(selected) : '播出' + label(selected)}
+                  {sync && !mapped && onair.visible ? '已上屏' : '上屏' + label(selected)}
                 </button>
               )}
             </div>

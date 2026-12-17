@@ -43,7 +43,7 @@ export function byName<T extends { name: string; aliases?: string[] }>(name: str
   const key = keyOf(name);
   if (!key) return undefined;
   const matches = items.filter(item => [item.name, ...item.aliases ?? []].some(alias => keyOf(alias) === key));
-  if (matches.length > 1) throw new Error(`「${name}」对应多个名称，请在素材库核对别名`);
+  if (matches.length > 1) throw new Error(`「${name}」对应多个名称，请在「素材」核对别名`);
   return matches[0];
 }
 

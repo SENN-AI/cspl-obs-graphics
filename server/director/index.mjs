@@ -14,6 +14,39 @@ import { installPairing } from '../remote/pairing.mjs'
 export { remoteDeployment } from '../remote/automatic.mjs'
 import { remoteDesk } from '../remote/desk.mjs'
 
+/**
+ * @typedef {import('./store.mjs').ActiveState} State
+ * @typedef {import('./store.mjs').ServerState} ServerState
+ * @typedef {import('../../src/director/model.ts').Studio} Studio
+ * @typedef {import('../../src/director/model.ts').Scene} Scene
+ * @typedef {import('../../src/director/model.ts').Live} Live
+ * @typedef {import('../../src/broadcast/model.ts').BroadcastConfig} BroadcastConfig
+ * @typedef {import('../../src/media/model.ts').MediaConfig} MediaConfig
+ * @typedef {import('../../src/shared/state.ts').GraphicDraft} GraphicDraft
+ * @typedef {import('../../src/shared/state.ts').BpPlayback} BpPlayback
+ * @typedef {{
+ *   studio: Studio
+ *   draft: GraphicDraft
+ *   studioRevision: number
+ *   live: Scene & { visible: boolean, revision: number }
+ * }} CheckState
+ * @typedef {{
+ *   draft: Scene
+ *   errors: string[]
+ *   warnings: string[]
+ *   proof: string
+ *   confirmation?: { title: string, action: string }
+ * }} CheckResult
+ * @typedef {{
+ *   errors: string[]
+ *   warnings: string[]
+ *   proof: string
+ *   confirmation: { title: string, action: string }
+ * }} CheckDisplayResult
+ * @typedef {CheckResult | CheckDisplayResult} RequirementCheck
+ */
+
+/** @param {Live} live @returns {BpPlayback} */
 function staticBp(live) {
   return {
     ...createDefaultBpPlayback(),
@@ -24,15 +57,34 @@ function staticBp(live) {
   }
 }
 
+/** @param {Live} live @returns {string} */
 function restoreLabel(live) {
   const label = outputLabel(live)
   if (live.template !== 'bp') return label
   return label + (live.bpPlayback?.phase === 'matchup' ? ' · 恢复最终对阵，不播放 BP 音乐' : ' · 静态显示七张地图，不播放 BP 音乐')
 }
 
+/** @type {Record<string, string>} */
 const actionNames = { ...actionLabels, game: '进入比赛', pause: '播放暂停曲', victory: '播放胜利曲' }
+/** @type {(value: string) => import('node:buffer').Buffer} */
 const hash = (value) => createHash('sha256').update(value).digest()
+/** @type {(a: string, b: string) => boolean} */
 const equal = (a, b) => timingSafeEqual(hash(a), hash(b))
+
+/**
+ * @param {{
+ *   get: () => State
+ *   commit: (patch: Partial<ServerState>, urgent?: boolean) => void
+ *   app: import('express').Express
+ *   io: import('socket.io').Server
+ *   dataDir: string
+ *   exists: (url: string) => boolean
+ *   cancelBp: () => void
+ *   startBp: () => boolean
+ *   clock: (input: { action?: string, seconds?: number }) => void
+ *   port: number
+ * }} ctx
+ */
 export function installDirector(ctx) {
   const { get, commit, app, io, exists, cancelBp, startBp, clock, port } = ctx
   const store = createStore(ctx)
@@ -64,14 +116,20 @@ export function installDirector(ctx) {
       studio: s.studio,
       draft: s.draft,
       live: s.live,
-      previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
-      previousLabel: canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
+      previous: s.previousLive && canRestore(s.previousLive) ? s.previousLive.revision : undefined,
+      previousLabel: s.previousLive && canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
       clock: s.holdingCountdown,
       epoch,
       versions: store.versions(),
     }
   }
+  /** @returns {BroadcastConfig} */
   const configuration = () => ({ ...get().studio.obs, actions: profile(get().studio).actions })
+  /**
+   * @param {string} action
+   * @param {CheckState} [s]
+   * @returns {CheckResult}
+   */
   function check(action, s = get()) {
     const draft = scene(s.studio, s.draft, action)
     const result = validateScene(draft, exists)
@@ -88,6 +146,11 @@ export function installDirector(ctx) {
     const proof = hash(JSON.stringify([action, contentFingerprint(draft), warnings])).toString('hex')
     return { draft, errors: result.errors, warnings, proof }
   }
+  /**
+   * @param {string} action
+   * @param {CheckState} state
+   * @returns {CheckDisplayResult | undefined}
+   */
   function checkDisplay(action, state) {
     const live = state.live
     if (action === 'show' && live.visible) return
@@ -108,18 +171,33 @@ export function installDirector(ctx) {
         : { title: '重播另一场 BP？', action: '重播已同步 BP' },
     }
   }
+  /**
+   * @param {Scene & { revision: number, visible: boolean }} old
+   * @param {Scene} draft
+   * @param {boolean} hidden
+   * @param {MediaConfig} [selectedMedia]
+   * @returns {{ same: boolean, live: Live | (Scene & { revision: number, visible: boolean }) }}
+   */
   function publication(old, draft, hidden, selectedMedia) {
     const same = old.eventId === draft.eventId &&
       programFingerprint(old, selectedMedia && get().liveMedia) === programFingerprint(draft, selectedMedia)
     if (same && old.visible && !hidden) return { same, live: old }
     return { same, live: { ...draft, revision: old.revision + 1, visible: !hidden } }
   }
+  /**
+   * @param {string} action
+   * @param {Record<string, any>} payload
+   * @param {boolean} nativeDisplay
+   * @returns {RequirementCheck[]}
+   */
   function requirements(action, payload, nativeDisplay) {
     if (action === 'emergency') return []
     const config = configuration()
     const steps = nativeDisplay ? undefined : config.actions.find((a) => a.id === action)?.steps
     const targets = steps ? steps.filter((step) => step.kind === 'local').map((s) => s.action) : [action]
+    /** @type {CheckState} */
     let state = get()
+    /** @type {RequirementCheck[]} */
     const checks = []
     const remapped = steps && Object.hasOwn(actionLabels, action) &&
       (steps.length !== 1 || steps[0].kind !== 'local' || steps[0].action !== action || steps[0].delayMs)
@@ -155,6 +233,11 @@ export function installDirector(ctx) {
     }
     return checks
   }
+  /**
+   * @param {string} action
+   * @param {Record<string, any>} payload
+   * @param {Studio} [approvedStudio]
+   */
   function publish(action, payload, approvedStudio) {
     const studio = approvedStudio ?? get().studio
     const { draft, errors, warnings, proof } = check(action, { ...get(), studio })
@@ -189,6 +272,7 @@ export function installDirector(ctx) {
     else if (action === 'bp' && (!same || old.bpPlayback?.phase === 'hidden')) command('bp')
     else command('show')
   }
+  /** @param {boolean} emergency */
   function hide(emergency) {
     epoch++
     cancelBp()
@@ -207,10 +291,15 @@ export function installDirector(ctx) {
     }
     changed()
   }
+  /** @param {Record<string, any>} payload */
   function currentProgram(payload) {
     const s = get()
     return payload.epoch === epoch && payload.revision === s.studioRevision && payload.liveRevision === s.live.revision
   }
+  /**
+   * @param {string} action
+   * @param {Record<string, any>} payload
+   */
   async function local(action, payload) {
     const s = get()
     if (action !== 'emergency' && !currentProgram(payload))
@@ -263,7 +352,7 @@ export function installDirector(ctx) {
     }
     if (['pause', 'victory'].includes(action)) {
       const config = profile(s.studio).media
-      if (!config.playlists[action]?.length) throw Error('请先在素材库添加对应音乐')
+      if (!config.playlists[/** @type {'pause' | 'victory'} */ (action)]?.length) throw Error('请先在「素材」添加对应音乐')
       playback = forMixer(playback, config, action)
       changed()
     }
@@ -276,6 +365,11 @@ export function installDirector(ctx) {
     local,
     notify: () => {},
   })
+  /**
+   * @param {string} action
+   * @param {MediaConfig | undefined} media
+   * @param {number | undefined} volume
+   */
   function remoteMix(action, media, volume) {
     if (action === 'stop:pause' || action === 'stop:victory') {
       command(action)
@@ -291,7 +385,7 @@ export function installDirector(ctx) {
       if (action !== 'volume') playback = forMixer(playback, media, action)
       if (volume !== undefined) {
         const channels = { ...playback.channels }
-        for (const key of ['pause', 'victory']) channels[key] = { ...channels[key], volume }
+        for (const key of /** @type {Array<'pause' | 'victory'>} */ (['pause', 'victory'])) channels[key] = { ...channels[key], volume }
         playback = { ...playback, channels }
       }
     }
@@ -301,6 +395,7 @@ export function installDirector(ctx) {
   const desk = remoteDesk({
     get, check, output, clock, broadcast, hide, exists, failed: () => !!storageError,
     mix: remoteMix,
+    /** @param {string} action @param {Studio} studio */
     publish(action, studio) {
       const { proof } = check(action, { ...get(), studio })
       publish(action, { approved: [proof] }, studio)
@@ -308,6 +403,7 @@ export function installDirector(ctx) {
   })
   const phones = installPairing(app, desk)
   output.onReceipt(phones.update)
+  /** @param {string} action */
   function desktop(action) {
     desk.desktop(action)
     phones.update()
@@ -320,22 +416,24 @@ export function installDirector(ctx) {
       desktop('save')
       res.json(snapshot())
     } catch (error) {
-      const disk = !!error.syscall
-      const conflict = error.code === 'CONFLICT'
+      const failure = /** @type {NodeJS.ErrnoException & { missingBase?: boolean }} */ (error)
+      const disk = !!failure.syscall
+      const conflict = failure.code === 'CONFLICT'
       res
-        .status(disk ? 507 : conflict || error.code === 'EXPIRED' || error.code === 'RECHECK' ? 409 : 422)
+        .status(disk ? 507 : conflict || failure.code === 'EXPIRED' || failure.code === 'RECHECK' ? 409 : 422)
         .json({
-          error: disk ? '资料保存失败，请检查磁盘空间和写入权限' : error.message,
+          error: disk ? '资料保存失败，请检查磁盘空间和写入权限' : failure.message,
           conflict,
-          missingBase: error.missingBase === true,
-          recheck: error.code === 'RECHECK',
+          missingBase: failure.missingBase === true,
+          recheck: failure.code === 'RECHECK',
           revision: get().studioRevision,
         })
     }
   })
   app.get('/api/monitor', (req, res) => {
     const s = get()
-    const readiness = check(Object.hasOwn(scenes, req.query.scene) ? req.query.scene : 'matchup')
+    const queryScene = /** @type {any} */ (req.query.scene)
+    const readiness = check(Object.hasOwn(scenes, queryScene) ? queryScene : 'matchup')
     res.json({
       outputUrl,
       ...output.status(),
@@ -344,8 +442,8 @@ export function installDirector(ctx) {
       revision: s.studioRevision,
       live: s.live,
       liveMediaMatches: programFingerprint(s.live, s.liveMedia) === programFingerprint(s.live, profile(s.studio).media),
-      previous: canRestore(s.previousLive) ? s.previousLive.revision : undefined,
-      previousLabel: canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
+      previous: s.previousLive && canRestore(s.previousLive) ? s.previousLive.revision : undefined,
+      previousLabel: s.previousLive && canRestore(s.previousLive) ? restoreLabel(s.previousLive) : undefined,
       obs: broadcast.status(),
       errors: [...readiness.errors, ...(storageError ? [storageError] : [])],
       warnings: readiness.warnings,
@@ -371,9 +469,15 @@ export function installDirector(ctx) {
       desktop('clock')
       res.json(get().holdingCountdown)
     } catch (error) {
-      res.status(422).json({ error: error.message })
+      const failure = /** @type {{ message?: string }} */ (error)
+      res.status(422).json({ error: failure.message })
     }
   })
+  /**
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   * @param {boolean} remote
+   */
   async function run(req, res, remote) {
     const started = Date.now()
     const { action } = req.body
@@ -398,6 +502,7 @@ export function installDirector(ctx) {
           (confirming || payload.hidden || payload.synced || !store.unchangedCue(payload.revision, action))))
     )
       return res.status(409).json({ error: '已取消过期操作，请检查当前场次' })
+    /** @param {boolean} ok */
     const audit = (ok) =>
       process.parentPort?.postMessage({
         type: 'audit',
@@ -409,7 +514,7 @@ export function installDirector(ctx) {
       if (action === 'restore') {
         if (broadcast.status().busy) throw Error('请等待当前动作完成或执行紧急停止')
         const old = get().previousLive
-        if (!canRestore(old) || old.revision !== payload.expected) throw Error('上一版已经变化')
+        if (!old || !canRestore(old) || old.revision !== payload.expected) throw Error('上一版已经变化')
         const media = get().previousMedia ?? emptyPlayback()
         const { visible, revision } = get().live
         const live = {
@@ -469,9 +574,10 @@ export function installDirector(ctx) {
       res.json({ ok: true })
     } catch (error) {
       audit(false)
-      if (payload.immediateOnly && error.code === 'ACTION_BUSY')
-        return res.status(409).json({ code: error.code, error: error.message })
-      res.status(422).json({ error: error.message })
+      const failure = /** @type {{ code?: string, message?: string }} */ (error)
+      if (payload.immediateOnly && failure.code === 'ACTION_BUSY')
+        return res.status(409).json({ code: failure.code, error: failure.message })
+      res.status(422).json({ error: failure.message })
     }
   }
   app.post('/api/action', (req, res) => run(req, res, false))

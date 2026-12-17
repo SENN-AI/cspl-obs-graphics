@@ -25,23 +25,42 @@ export type SeasonPanelProps = {
 };
 
 type View = 'list' | 'schedule' | 'bp' | 'quick' | SettingsAction;
-type Filter = { date: string; page: number; query: string; status: string };
+type Scope = 'today' | 'upcoming' | 'all';
+type Filter = { scope: Scope; date: string; page: number; query: string };
 const allDates = '*';
-const emptyFilter: Filter = { date: allDates, page: 0, query: '', status: '' };
+const emptyFilter: Filter = { scope: 'all', date: allDates, page: 0, query: '' };
+const quickFilters: Array<[Scope, string]> = [['today', '今日'], ['upcoming', '待开赛'], ['all', '全部']];
 function today() {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+function showDate(date: string, page: number): Filter {
+  return date === today()
+    ? { ...emptyFilter, scope: 'today', page }
+    : { ...emptyFilter, date, page };
+}
+
 function locate(matches: SeasonMatch[], match: SeasonMatch): Filter {
   const index = matches.filter(item => item.date === match.date).findIndex(item => item.id === match.id);
-  return { ...emptyFilter, date: match.date, page: Math.max(0, Math.floor(index / 4)) };
+  return showDate(match.date, Math.max(0, Math.floor(index / 4)));
+}
+
+function dateKeywords(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
+  const [year, month, day] = date.split('-');
+  const m = Number(month);
+  const d = Number(day);
+  return [
+    date, `${year}/${month}/${day}`, `${year}年${m}月${d}日`,
+    `${m}/${d}`, `${month}月${day}日`, `${m}月${d}日`, `${m}月${d}`,
+  ].join(' ');
 }
 
 function searchable(m: SeasonMatch, library: LibraryState) {
   const aliases = library.teams.filter(t => t.id === m.teamA.libraryId || t.id === m.teamB.libraryId)
     .flatMap((t: { aliases?: string[]; name: string }) => t.aliases ?? []);
-  return keyOf([identity(m), m.note, ...aliases].join(' '));
+  return keyOf([identity(m), m.stage ?? '', dateKeywords(m.date), m.note, ...aliases].join(' '));
 }
 
 function PendingBp({ label, text, reason, reopen, discard, notify }: {
@@ -84,12 +103,12 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
   const schedule = schedulePage(event);
   const dates = [...new Set(matches.map(m => m.date))];
   const [filter, setFilter] = useState<Filter>(() => {
-    if (dates.includes(today())) return { ...emptyFilter, date: today() };
-    return current ? locate(matches, current) : { ...emptyFilter, date: dates[0] ?? allDates };
+    if (dates.includes(today())) return { ...emptyFilter, scope: 'today' };
+    return emptyFilter;
   });
   const initialFilter = useRef(filter);
-  const filteredView = !!filter.query || !!filter.status ||
-    filter.date !== initialFilter.current.date || filter.page !== initialFilter.current.page;
+  const filteredView = !!filter.query || filter.date !== initialFilter.current.date ||
+    filter.scope !== initialFilter.current.scope || filter.page !== initialFilter.current.page;
   const [session, setSession] = useState<TabSession>(() => {
     if (initialTabs?.eventId === event.id) return initialTabs;
     const ids = [...new Set([...(current ? [current.id] : []), ...schedule.matches.map(m => m.id)])];
@@ -122,17 +141,22 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
     changeTabs(ids, selected?.id === id ? ids[index] ?? ids[index - 1] : selected?.id);
   }
   const query = keyOf(filter.query);
-  const date = filter.date === allDates ? today() : filter.date;
+  const todayDate = today();
+  const viewDate = filter.date !== allDates ? filter.date : filter.scope === 'today' ? todayDate : null;
+  const date = viewDate ?? todayDate;
   const filtered = matches.filter(item => {
     if (query && !searchable(item, library).includes(query)) return false;
-    if (filter.date !== allDates && item.date !== filter.date) return false;
-    if (filter.status === 'missing') return missingFields(item).length || bpProblem(item, event, library);
-    return !filter.status || item.status === filter.status;
+    if (viewDate !== null) return item.date === viewDate;
+    if (filter.scope === 'upcoming') return item.status !== 'finished' || missingFields(item).length > 0;
+    return true;
   });
   const pages = Math.max(1, Math.ceil(filtered.length / 4));
   const page = Math.min(filter.page, pages - 1);
   const visible = filtered.slice(page * 4, page * 4 + 4);
-  const isSchedule = !query && !filter.status && schedule.date === filter.date && schedule.page === page;
+  const isSchedule = !query && viewDate !== null && schedule.date === viewDate && schedule.page === page;
+  const todayEmpty = !!matches.length && !filter.query && filter.date === allDates &&
+    filter.scope === 'today' && !matches.some(item => item.date === todayDate);
+  const showItemDate = viewDate === null;
   const changeFilter = (patch: Partial<Filter>) => setFilter({ ...filter, page: 0, ...patch });
   const save = (value: SeasonEvent) => onChange(updateEvent(book, value));
   const close = () => {
@@ -184,7 +208,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
   function edit(item: SeasonMatch) {
     const value = setMatch(event, item);
     save(value);
-    if (item.date !== selected?.date || item.time !== selected?.time) focus(value, item.id);
+    if (item.date !== selected?.date) focus(value, item.id);
   }
   function remove(id: string) {
     const remaining = matches.filter(m => m.id !== id);
@@ -237,16 +261,20 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
           <button onClick={() => setView('schedule')}>导入赛程</button>
         </div>
         <div className="ss-filters" data-keep-awake={filteredView}>
-          <select aria-label="按日期筛选" value={filter.date} onChange={e => changeFilter({ date: e.target.value })}>
-            <option value={allDates}>全部日期</option>
-            {filter.date !== allDates && !dates.includes(filter.date) && <option value={filter.date}>{filter.date || '日期待定'}</option>}
-            {dates.map(d => <option key={d} value={d}>{d === today() ? '今天 · ' + d.slice(5) : d || '日期待定'}</option>)}
-          </select>
-          <select aria-label="按赛况筛选" value={filter.status} onChange={e => changeFilter({ status: e.target.value })}>
-            <option value="">全部赛况</option><option value="missing">待补资料</option>
-            {Object.entries(statuses).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-          </select>
-          <input type="search" aria-label="搜索赛程" value={filter.query} placeholder="队名 / 阶段 / 备注" onChange={e => changeFilter({ query: e.target.value })} />
+          <div className="ss-segments" role="group" aria-label="赛程筛选">
+            {quickFilters.map(([value, label]) => <button key={value} type="button"
+              aria-pressed={filter.date === allDates && filter.scope === value}
+              onClick={() => changeFilter({ scope: value, date: allDates })}>{label}</button>)}
+          </div>
+          <input type="search" aria-label="搜索赛程" value={filter.query} placeholder="队名 / 阶段 / 日期"
+            onChange={e => {
+              const value = e.target.value;
+              changeFilter(value.trim() ? { query: value, scope: 'all', date: allDates } : { query: value });
+            }} />
+          {filter.date !== allDates && <button type="button" className="ss-date-focus"
+            title="取消指定日期筛选" onClick={() => changeFilter({ date: allDates, scope: 'all' })}>
+            仅看 {filter.date || '日期待定'} · 清除
+          </button>}
         </div>
         <div className="ss-list">
           {visible.map(item => {
@@ -254,14 +282,17 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
               item.status !== 'upcoming' ? statuses[item.status] : item.temporary ? '临时' : '';
             return <button key={item.id} aria-pressed={selected?.id === item.id} onClick={() => openTab(item.id)}
               title={identity(item) + ' · ' + (bpProblem(item, event, library) || 'BP 已齐')}>
-              <span><b>{item.time || '--:--'}</b>{filter.date === allDates && <small>{item.date?.slice(5) || '待定'}</small>}</span>
+              <span><b>{item.time || '--:--'}</b>{showItemDate && <small>{item.date?.slice(5) || '待定'}</small>}</span>
               <strong>{fixture(item)}</strong>
               <span>{item.id === event.currentId && <b className="ss-current">本场</b>}{status && <small>{status}</small>}</span>
             </button>;
           })}
           {!visible.length && <div className="ss-empty">
-            {matches.length ? <><span>没有匹配场次</span><button onClick={() => setFilter(emptyFilter)}>清除筛选</button></>
-              : <><span>尚无场次，可批量粘贴赛程或直接添加。</span><button onClick={() => setView('schedule')}>粘贴赛程</button></>}
+            {!matches.length
+              ? <><span>尚无场次，可批量粘贴赛程或直接添加。</span><button onClick={() => setView('schedule')}>粘贴赛程</button></>
+              : todayEmpty
+                ? <><span>今日暂无比赛</span><button onClick={() => setFilter({ ...emptyFilter, scope: 'all' })}>查看全部</button></>
+                : <><span>没有匹配场次</span><button onClick={() => setFilter(emptyFilter)}>清除筛选</button></>}
           </div>}
         </div>
         {pages > 1 && <div className="ss-bar">
@@ -272,9 +303,9 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
         {current && !visible.some(m => m.id === current.id) &&
           <button onClick={() => focus(event, current.id)}>定位本场 · {fixture(current)}</button>}
         {!!matches.length && !isSchedule && <div className="ss-bar ss-rule">
-          <button onClick={() => setFilter({ ...emptyFilter, date: schedule.date, page: schedule.page })}>定位预告页</button>
-          {!isSchedule && !!visible.length && !query && !filter.status && filter.date !== allDates &&
-            <button onClick={() => { save({ ...event, schedule: { date, page } }); notify('赛程预告已使用此页'); }}>用此页做预告</button>}
+          <button onClick={() => setFilter(showDate(schedule.date, schedule.page))}>定位预告页</button>
+          {!isSchedule && !!visible.length && !query && viewDate !== null &&
+            <button onClick={() => { save({ ...event, schedule: { date: viewDate, page } }); notify('赛程预告已使用此页'); }}>用此页做预告</button>}
         </div>}
         <div className="ss-event ss-stack">
           <select aria-label="赛事与赛季" value={event.id} onChange={e => onChange({ ...book, activeId: e.target.value })}>
@@ -311,7 +342,7 @@ function Workspace({ book, library, onChange, notify, event, initialTabs, remove
 
 export function SeasonPanel(props: SeasonPanelProps) {
   const event = activeEvent(props.book);
-  return <section className="ss-panel" aria-label="赛事管理">
+  return <section className="ss-panel" aria-label="赛程">
     {event ? <Workspace key={event.id} {...props} event={event} /> :
       <button onClick={() => {
         const value = newEvent(crypto.randomUUID(), '新赛事', '', props.library);

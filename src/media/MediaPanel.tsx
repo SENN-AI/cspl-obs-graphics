@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, GripVertical, Play, Upload } from 'lucide-react';
-import { ChannelVolume, IconButton, Level, Source, updateSettings, Warning } from './controls';
+import { ChannelVolume, IconButton, Level, updateSettings, Warning } from './controls';
 import { checkFiles, fileLimit, move, updateList, uploaded } from './library';
 import {
   available, channels, command, mediaId, modes, names, tracks,
@@ -74,46 +74,63 @@ function FilePicker({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) 
     </button>
     <span>{video ? 'MP4 / WebM · 单条 ≤ 1 GB' : 'MP3 / WAV / OGG · 单首 ≤ 20 MB'}</span>
     {!!reusable.length&&<select aria-label="复用已有素材" value="" onChange={e=>reuse(e.target.value)} disabled={existing.length>=fileLimit(kind)}>
-      <option value="">从素材库添加…</option>
+      <option value="">从「素材」添加…</option>
       {reusable.map(t=><option key={t.url} value={t.url}>{t.name}</option>)}
     </select>}
     {message && <span className="cspl-media-message" role="status">{message}</span>}
   </div>;
 }
 
+const sources: ReadonlyArray<[MediaPanelProps['config']['holdingSource'], string]> = [
+  ['music', '挂机音乐'], ['video', '视频原声'], ['silent', '静音'],
+];
+
+function SourceSwitch({ config, onChange }: Pick<MediaPanelProps, 'config' | 'onChange'>) {
+  return <div className="cspl-media-field cspl-media-source">
+    <span>中场声源</span>
+    <div className="cspl-media-segments" role="group" aria-label="中场声源">
+      {sources.map(([value, label]) => <button key={value} type="button"
+        aria-pressed={config.holdingSource === value}
+        onClick={() => {
+          if (config.holdingSource !== value) onChange({ ...config, holdingSource: value }, 'holdingSource');
+        }}>{label}</button>)}
+    </div>
+  </div>;
+}
+
 function PlaylistSettings({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) {
   const { config, onChange } = panel;
-  const groups = [...new Set(config.videos.map(v => v.group).filter(Boolean))];
   return <div className="cspl-media-line">
-    {kind !== 'effect' && <label className="cspl-media-field">播放模式
-      <select value={config.channels[kind].mode} onChange={event =>
-        updateSettings(panel, kind, { mode: event.currentTarget.value as Mode })}>
-        {Object.entries(modes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-      </select>
-    </label>}
-    {kind === 'effect' && <span>音效仅播放一次</span>}
-    {kind === 'video' && <label className="cspl-media-field">播出分组
-      <select value={config.videoGroup} onChange={event => onChange({ ...config, videoGroup: event.currentTarget.value })}>
-        <option value="">全部分组</option>
-        {groups.map(group => <option key={group} value={group}>{group}</option>)}
-      </select>
-    </label>}
-    {(kind === 'video' || kind === 'holding') && <Source {...panel} />}
+    {(kind === 'video' || kind === 'holding') && <SourceSwitch config={config} onChange={onChange} />}
     <ChannelVolume panel={panel} kind={kind} />
   </div>;
 }
 
-function TransitionSettings({ config, onChange }: MediaPanelProps) {
-  return <details open className="cspl-media-transitions">
-    <summary>全局淡入淡出</summary>
-    <div className="cspl-media-line">
+function AdvancedSettings({ panel, kind }: { panel: MediaPanelProps; kind: Channel }) {
+  const { config, onChange } = panel;
+  const groups = [...new Set(config.videos.map(v => v.group).filter(Boolean))];
+  return <details className="media-advanced">
+    <summary>高级播放选项（播放模式 / 分组 / 淡入淡出）</summary>
+    <div className="cspl-media-line cspl-media-advanced-body">
+      {kind !== 'effect' ? <label className="cspl-media-field">播放模式
+        <select value={config.channels[kind].mode} onChange={event =>
+          updateSettings(panel, kind, { mode: event.currentTarget.value as Mode })}>
+          {Object.entries(modes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+        </select>
+      </label> : <span>音效仅播放一次</span>}
+      {kind === 'video' && <label className="cspl-media-field">播出分组
+        <select value={config.videoGroup} onChange={event => onChange({ ...config, videoGroup: event.currentTarget.value })}>
+          <option value="">全部分组</option>
+          {groups.map(group => <option key={group} value={group}>{group}</option>)}
+        </select>
+      </label>}
       {(['fadeInMs', 'fadeOutMs'] as const).map(key =>
         <label key={key} className="cspl-media-field">{key === 'fadeInMs' ? '淡入' : '淡出'}
           <input type="number" min={0} max={10000} step={50} value={config[key]}
             onChange={event => onChange({ ...config, [key]: Math.max(0, Math.min(10000, Number(event.currentTarget.value))) })} />
           毫秒
         </label>)}
-      <span>暂停或胜利提示音播出时，背景音量降至 20%</span>
+      <span className="cspl-media-hint">暂停或胜利提示音播出时，背景音量降至 20%</span>
     </div>
   </details>;
 }
@@ -218,6 +235,6 @@ export function MediaPanel(panel: MediaPanelProps) {
         onClick={() => send(command('skip'))}>跳到下一条</button>}
     </div>
     <Rows key={'tracks-' + kind} panel={panel} kind={kind} query={query.trim().toLowerCase()} />
-    <TransitionSettings {...panel} />
+    <AdvancedSettings panel={panel} kind={kind} />
   </section>;
 }

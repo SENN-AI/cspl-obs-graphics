@@ -46,7 +46,7 @@ async function migrateImages({ w, log }) {
 
 async function uploadDuringClose({ app, w, log }, root) {
   const select = (name) => w.getByRole('button', { name, exact: true }).first().click()
-  await select('素材库')
+  await select('素材')
   await select('音乐与视频')
   const session = await w.context().newCDPSession(w)
   await session.send('Network.enable')
@@ -212,7 +212,7 @@ async function reviewedChanges(port, exe) {
     await action('emergency')
     assert.equal((await send('pause', changed)).status, 409)
     const button = (name) => w.getByRole('button', { name, exact: true })
-    await button('赛事管理').click()
+    await button('赛程').click()
     await button('重新导入 BP').click()
     const input = w.locator('[data-entry=bp] textarea')
     const text = '尚未导入的 BP'

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { fixture, seed, launch, until } from './desktop-harness.mjs'
 
+async function openDetails(page, selector) {
+  const details = page.locator(selector)
+  if (!(await details.evaluate((el) => el.open))) await details.locator(':scope > summary').click()
+}
+
 async function interruptedBp(a, output) {
   for (const resume of ['show', 'bp']) {
     await a.action('replay')
@@ -19,6 +24,7 @@ async function interruptedBp(a, output) {
 }
 
 async function changedProgram({ w, call }, save) {
+  await openDetails(w, '.broadcast-advanced')
   const editor = w.locator('[data-entry=action]')
   const action = editor.getByLabel('选择动作')
   await action.selectOption('custom:cue')
@@ -48,6 +54,7 @@ async function removedEvent({ w, call, monitor }, save, click, other) {
   await save(current)
   await until(async () => (await w.getByLabel('赛事与赛季').inputValue()) === other.id, '切换到待移除赛事')
   await click('设置')
+  await openDetails(w, '#setting-3')
   const keys = w.getByLabel('全局快捷键', { exact: true })
   const enabled = await keys.isChecked()
   await keys.click()
@@ -119,6 +126,7 @@ export async function verifyRecovery(port, exe) {
     await interruptedBp(a, output)
     await click('设置')
     await changedProgram(a, save)
+    await openDetails(w, '#setting-3')
     await w.getByLabel('全局快捷键', { exact: true }).click()
     await switchEvent(other.id)
     const epoch = (await monitor()).epoch
@@ -139,7 +147,7 @@ export async function verifyRecovery(port, exe) {
     await click('放弃更改')
     changed.studio.book.activeId = event.id
     await save(changed)
-    await click('赛事管理')
+    await click('赛程')
     await w.locator('.transport .panic').click()
     const selected = w.getByLabel('赛事与赛季')
     await until(async () => (await selected.inputValue()) === event.id, '回到原赛事')

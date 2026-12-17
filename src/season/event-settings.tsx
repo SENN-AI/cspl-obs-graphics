@@ -61,7 +61,7 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
       </select></label>
     </div>
     <div className="ss-bar"><h4>赛事图池 · {mapItems.length} / 7</h4>
-      <small>从全局素材库选择，换图时先取消原图。</small></div>
+      <small>从「素材」选择，换图时先取消原图。</small></div>
     <div className="ss-options">
       {library.maps.map(map => <label key={map.id}>
         <input type="checkbox" checked={mapIds.includes(map.id)}
@@ -85,6 +85,6 @@ export function EventSettings({ action, event, library, accept, cancel }: Props)
         {team.name}
       </label>)}
     </div>
-    {!teams.length && <small>{query ? '没有匹配的队伍' : '可先用临时队排赛，正式队伍在素材库维护。'}</small>}
+    {!teams.length && <small>{query ? '没有匹配的队伍' : '可先用临时队排赛，正式队伍在「素材」维护。'}</small>}
   </section>;
 }

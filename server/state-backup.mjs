@@ -1,10 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/**
+ * @param {Date} date
+ * @returns {string}
+ */
 function timestampForFile(date) {
   return date.toISOString().replace(/[:.]/g, '-');
 }
 
+/**
+ * @param {string} statePath
+ * @param {Date} [now]
+ * @returns {string | null}
+ */
 export function createCorruptStateBackup(statePath, now = new Date()) {
   if (!fs.existsSync(statePath)) return null;
 

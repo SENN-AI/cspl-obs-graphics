@@ -448,7 +448,7 @@ export function useDirector(
     change(next)
     // A completed batch can outlive its panel and even the visible window.
     void flush().catch(() => {})
-    if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在素材库')
+    if (next.book === latest.book) notify('原播放列表已变动，上传的文件已保存在「素材」')
   }
   const reverse = () => {
     const prev = undo.current.at(-1)

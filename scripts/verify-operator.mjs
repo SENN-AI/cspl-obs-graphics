@@ -6,6 +6,10 @@ const button = (page, name) => page.getByRole('button', { name, exact: true })
 const key = (page, name) => page.locator('#setting-3').getByLabel(name, { exact: true })
 const command = (page, name, value) =>
   page.evaluate(([name, value]) => window.director.command(name, value), [name, value])
+async function openDetails(page, selector) {
+  const details = page.locator(selector)
+  if (!(await details.evaluate((el) => el.open))) await details.locator(':scope > summary').click()
+}
 
 async function staleDisplay({ w, action, raw, call, monitor }, editor) {
   const { revision, studio } = await call('studio')
@@ -56,6 +60,7 @@ async function localSettings(w, editor) {
   await editor.reload()
   for (const page of [w, editor]) {
     await button(page, '设置').click()
+    await openDetails(page, '#setting-3')
     await until(async () => await key(page, '紧急停止').inputValue() === second, '共用初始快捷键')
   }
   const login = key(w, '登录时启动')
@@ -83,6 +88,7 @@ async function localSettings(w, editor) {
   assert.equal(await key(w, '紧急停止').inputValue(), 'Ctrl+Alt+Shift+F19')
   assert(!(await login.isChecked()))
   const delay = w.getByLabel('执行前延时（毫秒）')
+  await openDetails(w, '.broadcast-advanced')
   await delay.fill('101')
   const prompt = w.getByRole('alertdialog')
   await button(w, '直播台').click()
@@ -240,6 +246,8 @@ async function pendingPassword({ w, call, raw, monitor, log }) {
   await button(prompt, '放弃输入').click()
   await w.locator('.live-grid').waitFor()
   await button(w, '设置').click()
+  await openDetails(w, '#setting-3')
+  await openDetails(w, '.broadcast-advanced')
   assert.equal(await password.inputValue(), '')
   assert(!(await command(w, 'info')).passwordSet)
   assert(!JSON.stringify(await call('studio')).includes(text))
@@ -259,6 +267,8 @@ async function pendingPassword({ w, call, raw, monitor, log }) {
   await button(prompt, '放弃修改').click()
   await w.locator('.live-grid').waitFor()
   await button(w, '设置').click()
+  await openDetails(w, '#setting-3')
+  await openDetails(w, '.broadcast-advanced')
   assert.equal(await password.inputValue(), '')
   assert(await login.isChecked())
   assert.equal(await delay.inputValue(), '0')

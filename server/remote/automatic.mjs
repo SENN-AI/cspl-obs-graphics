@@ -7,12 +7,40 @@ import { resolve } from 'node:path'
 import { openListener, privateIP } from './listener.mjs'
 import { networkProfiles } from './network-profile.mjs'
 
+/**
+ * @typedef {import('./listener.mjs').RemoteListener} RemoteListener
+ * @typedef {import('./listener.mjs').PhoneHandler} PhoneHandler
+ * @typedef {{ address?: string, cidr?: string | null, netmask?: string, mac?: string, internal?: boolean }} InterfaceEntry
+ * @typedef {{
+ *   name?: string
+ *   profile?: string
+ *   address: string
+ *   netmask?: string
+ *   mac?: string
+ *   wifi?: boolean
+ * }} NetworkChoice
+ * @typedef {{
+ *   lab?: string
+ *   broker: string
+ *   port?: number
+ *   dns?: string | number
+ *   suffix: string
+ *   ca?: string | Buffer
+ * }} RemoteSettings
+ * @typedef {{ host: string, key: string, csr: string, cert?: string }} Device
+ */
+
 const storageFailure = '无法读取或保护本机密钥，请检查 Windows 账户和配置目录权限'
 const dnsFailure = '域名还未指向这台电脑。请检查专网 DNS 是否允许局域网地址，正在自动重试'
 const connectFailure = '暂时连不上证书服务，请检查互联网和电脑时间，正在自动重试'
 const noNetwork = '未找到可用的局域网，请连接现场 Wi-Fi 或有线专网，正在自动重试'
 const trustFailure = '证书过期或未通过信任检查，请核对时间和网络，正在自动重试'
 
+/**
+ * @param {Record<string, ReadonlyArray<InterfaceEntry> | undefined>} interfaces
+ * @param {Map<string, string> | null} [profiles]
+ * @returns {NetworkChoice | undefined}
+ */
 export function chooseNetwork(interfaces, profiles = null) {
   const choices = []
   for (const [name, entries] of Object.entries(interfaces)) {
@@ -24,7 +52,7 @@ export function chooseNetwork(interfaces, profiles = null) {
     )
       continue
     for (const nic of entries ?? []) {
-      if (nic.internal || !privateIP(nic.address) || !nic.cidr || Number(nic.cidr.split('/')[1]) > 30)
+      if (nic.internal || !nic.address || !privateIP(nic.address) || !nic.cidr || Number(nic.cidr.split('/')[1]) > 30)
         continue
       choices.push({
         name,
@@ -39,8 +67,10 @@ export function chooseNetwork(interfaces, profiles = null) {
   return choices.sort((a, b) => Number(b.wifi) - Number(a.wifi))[0]
 }
 
-export const remoteDeployment = import.meta.env.remoteConfig
+/** @type {{ broker: string, suffix: string } | null | undefined} */
+export const remoteDeployment = /** @type {any} */ (import.meta).env.remoteConfig
 
+/** @returns {RemoteSettings | null | undefined} */
 function config() {
   if (process.env.CSPL_ACCEPTANCE !== '1') return remoteDeployment
   const lab = process.env.CSPL_REMOTE_LAB
@@ -56,6 +86,11 @@ function config() {
   }
 }
 
+/**
+ * @param {RemoteSettings} settings
+ * @param {Map<string, string> | undefined} profiles
+ * @returns {NetworkChoice | undefined}
+ */
 function network(settings, profiles) {
   if (!profiles) return
   if (!settings.lab) return chooseNetwork(networkInterfaces(), profiles)
@@ -64,17 +99,24 @@ function network(settings, profiles) {
   if (profile && privateIP(address)) return { address, profile }
 }
 
+/**
+ * @param {string} suffix
+ * @param {string} [cert]
+ * @returns {Promise<Device>}
+ */
 function identity(suffix, cert) {
   return new Promise((resolve, reject) => {
     const id = randomUUID()
     const port = process.parentPort
     const timeout = setTimeout(() => finish(null), 8000)
+    /** @param {any} data */
     function finish(data) {
       clearTimeout(timeout)
       port?.off('message', receive)
       if (data) resolve(data)
       else reject(Error(storageFailure))
     }
+    /** @param {{ data?: any }} message */
     function receive({ data }) {
       if (data?.id === id && data.type === 'remote-identity') finish(data.result)
     }
@@ -83,6 +125,13 @@ function identity(suffix, cert) {
   })
 }
 
+/**
+ * @param {RemoteSettings} settings
+ * @param {{ key: string, csr: string }} device
+ * @param {string} address
+ * @param {AbortSignal} signal
+ * @returns {Promise<any>}
+ */
 function lease(settings, { key, csr }, address, signal) {
   const stamp = Date.now()
   const signed = Buffer.from('SENN-lease-v1\n' + stamp + '\n' + address + '\n' + csr)
@@ -124,6 +173,12 @@ function lease(settings, { key, csr }, address, signal) {
   })
 }
 
+/**
+ * @param {RemoteSettings} settings
+ * @param {string} host
+ * @param {string} address
+ * @returns {Promise<boolean>}
+ */
 async function resolves(settings, host, address) {
   let timer
   try {
@@ -147,24 +202,34 @@ async function resolves(settings, host, address) {
   }
 }
 
+/**
+ * @param {PhoneHandler} connect
+ * @param {(service: RemoteListener | undefined, message: string, available?: boolean) => void} change
+ * @returns {() => void}
+ */
 export function automatic(connect, change) {
-  const settings = config()
+  const settings = /** @type {RemoteSettings} */ (config())
   if (!settings) throw Error('此版本未接入自动证书服务，请使用已配置的版本或联系管理员设置高级 HTTPS')
   if (process.platform !== 'win32') throw Error('自动证书服务需要 Windows 网络配置，请使用高级 HTTPS')
   const monitor = networkProfiles(() => tick(false), settings.lab)
-  let candidate,
-    unsaved = false
-  let device,
-    nic,
-    active,
-    stopped = false,
+  /** @type {string | undefined} */
+  let candidate
+  let unsaved = false
+  /** @type {Device | undefined} */
+  let device
+  /** @type {NetworkChoice | undefined} */
+  let nic
+  /** @type {RemoteListener | undefined} */
+  let active
+  let stopped = false,
     running = false,
     generation = 0
   let nextLease = 0,
     nextCheck = 0,
     warning = '',
-    failures = 0,
-    controller
+    failures = 0
+  /** @type {AbortController | undefined} */
+  let controller
   function drop() {
     generation++
     controller?.abort()
@@ -180,10 +245,12 @@ export function automatic(connect, change) {
         console.warn('remote.lease.cleanup-pending')
       })
   }
+  /** @param {number} epoch */
   async function prepare(epoch) {
     const current = () => !stopped && epoch === generation
     device ??= await identity(settings.suffix)
     if (!current()) return
+    if (!nic) return
     const { host, key } = device
     const now = Date.now()
     if (now >= nextLease) {
@@ -202,7 +269,7 @@ export function automatic(connect, change) {
         if (result.chain) candidate = result.chain
       } catch (error) {
         if (!current()) return
-        warning = error.message === 'quota' ? '证书服务繁忙或已达限额，请稍后重试' : connectFailure
+        warning = error instanceof Error && error.message === 'quota' ? '证书服务繁忙或已达限额，请稍后重试' : connectFailure
         nextLease = Date.now() + Math.min(180000, 3000 * 2 ** failures++)
       }
     }
@@ -212,7 +279,7 @@ export function automatic(connect, change) {
     if (!current()) return
     if (!ready) return change(active, dnsFailure, false)
     if (active?.cert !== cert) {
-      const endpoint = { ...nic, host, ...(settings.lab && { address: '127.0.0.1' }) }
+      const endpoint = { ...nic, host, ...(settings.lab ? { address: '127.0.0.1' } : {}) }
       try {
         const leaf = new X509Certificate(cert)
         if (leaf.subjectAltName !== 'DNS:' + host || (active && Date.parse(leaf.validTo) <= active.expires))
@@ -249,8 +316,10 @@ export function automatic(connect, change) {
     }
     if (current()) change(active, warning, true)
   }
+  /** @param {boolean} [poll] */
   function tick(poll = true) {
     if (stopped) return
+    /** @type {NetworkChoice | undefined} */
     let selected
     try {
       selected = network(settings, monitor.read(poll))

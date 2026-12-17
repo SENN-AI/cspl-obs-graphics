@@ -1,14 +1,37 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Copy, ChevronUp, FolderOpen } from 'lucide-react'
 import { activeEvent, updateEvent } from '../season/model'
 import { BroadcastPanel, listActions } from '../broadcast'
-import { mergeSettings, sameShortcuts, type LocalSettings } from '../shared/desktop'
+import { mergeSettings, sameShortcuts, type Appearance, type LocalSettings } from '../shared/desktop'
 import { profile, type Profile, type Snapshot } from './model'
 import { desktop, type Machine, type Control } from './control'
 import { RemoteSettings } from './RemoteSettings'
 
-type Props = { s: Snapshot; c: Control; patch: (p: Partial<Profile>) => void }
-export function Settings({ s, c, patch, info, reload }: Props & { info: Machine; reload: (saved?: Machine) => void }) {
+const appearanceNames: Record<Appearance, string> = {
+  swiss: '瑞士印记（默认）',
+  titanium: '钛黑控制台',
+  jade: '翡翠光幕',
+}
+const appearanceOrder: Appearance[] = ['swiss', 'titanium', 'jade']
+
+type Props = {
+  s: Snapshot
+  c: Control
+  patch: (p: Partial<Profile>) => void
+  appearance?: Appearance
+  onAppearance?: (next: Appearance) => void
+  brandPanel?: ReactNode
+}
+export function Settings({
+  s,
+  c,
+  patch,
+  info,
+  reload,
+  appearance,
+  onAppearance,
+  brandPanel,
+}: Props & { info: Machine; reload: (saved?: Machine) => void }) {
   const [draft, setDraft] = useState<{ base: LocalSettings; edit: LocalSettings }>()
   const { value: local, conflict } = draft
     ? mergeSettings(draft.base, draft.edit, info)
@@ -53,14 +76,18 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
       lock('')
     }
   }
+  const showLook = Boolean(brandPanel) || Boolean(appearance && onAppearance)
+  const sections: Array<[string, string]> = [['开播连接', 'setting-0']]
+  if (showLook) sections.push(['界面外观与赛事包装', 'setting-1'])
+  sections.push(['资料、备份与版本', 'setting-2'], ['高级设置', 'setting-3'])
   return (
     <div className="subpage settings">
       <nav aria-label="设置分区">
-        {['开播检查', 'OBS 连接', '常用操作', '快捷键与启动', '资料与备份', '版本与更新', '手机遥控'].map((title, i) => (
+        {sections.map(([title, id]) => (
           <button
-            key={title}
+            key={id}
             onClick={() => {
-              const section = document.getElementById('setting-' + i)
+              const section = document.getElementById(id)
               if (section instanceof HTMLDetailsElement) section.open = true
               section?.scrollIntoView({ block: 'start' })
             }}
@@ -70,7 +97,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
         ))}
       </nav>
       <div>
-        <h2 id="setting-0">设置与检查</h2>
+        <h2 id="setting-0">开播连接</h2>
         <div className="inline">
           <span>{m?.outputUrl}</span>
           <button disabled={!m?.outputUrl} onClick={c.copyOutput}>
@@ -110,9 +137,8 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
               <p key={item}>{item}</p>
             ))}
         </details>
-        <RemoteSettings c={c} />
-        <details id="setting-1" open>
-          <summary>OBS 连接与自动动作</summary>
+        <details id="setting-obs" open>
+          <summary>OBS 连接与画面来源</summary>
           <BroadcastPanel
             eventId={s.studio.book.activeId}
             config={config}
@@ -134,8 +160,105 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
             notify={c.notify}
           />
         </details>
-        <details id="setting-2" open>
-          <summary>常用操作与排列</summary>
+        <RemoteSettings c={c} />
+        {showLook && (
+          <>
+            <h2 id="setting-1">界面外观与赛事包装</h2>
+            {appearance && onAppearance && (
+              <>
+                <div className="inline">
+                  <span>界面外观</span>
+                  <div className="appearance-switch" role="group" aria-label="界面外观">
+                    {appearanceOrder.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        data-option={id}
+                        title={appearanceNames[id]}
+                        aria-label={appearanceNames[id]}
+                        aria-pressed={appearance === id}
+                        onClick={() => {
+                          if (id !== appearance) onAppearance(id)
+                        }}
+                      >
+                        {appearanceNames[id]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <small>只改变电脑端界面配色与质感，不影响 OBS 画面和声音。</small>
+              </>
+            )}
+            {brandPanel && (
+              <details>
+                <summary>赛事包装（Logo / 配色 / 背景）</summary>
+                {brandPanel}
+              </details>
+            )}
+          </>
+        )}
+        <h2 id="setting-2">资料、备份与版本</h2>
+        <details id="setting-4" open>
+          <summary>资料、备份与恢复</summary>
+          <p>{info.root}</p>
+          <fieldset className="inline" disabled={busy}>
+            {[
+              ['folder', '打开资料目录'],
+              ['backup', '完整备份'],
+              ['relocate', '复制到新位置'],
+              ['migrate', '从旧版或备份恢复'],
+              ['diagnostics', '导出脱敏日志'],
+            ].map(([id, label]) => (
+              <button key={id} aria-busy={pending === id} onClick={() => command(id)}>
+                <FolderOpen />
+                {pending === id ? '正在处理…' : label}
+              </button>
+            ))}
+          </fieldset>
+          {info.nextRoot && info.root !== info.nextRoot && <p>重启后使用 {info.nextRoot}</p>}
+        </details>
+        <details id="setting-5" open>
+          <summary>版本 {info.version} 与更新</summary>
+          <button
+            disabled={busy && pending !== 'update'}
+            aria-disabled={pending === 'update'}
+            aria-busy={pending === 'update'}
+            onClick={() => command('update')}
+          >
+            {pending === 'update' ? '正在检查…' : '检查新版本'}
+          </button>
+          {update && (
+            <>
+              <h3 role="status">最新正式版 {update.tag}</h3>
+              <p>
+                {info.version.includes('-')
+                  ? '你正在使用候选版。这里只检查正式版，请在 GitHub 查看其他候选版。'
+                  : update.tag === 'v' + info.version
+                    ? '当前已是最新正式版。'
+                    : '安装前请结束直播，完整备份并退出软件。'}
+              </p>
+              {update.notes && (
+                <details>
+                  <summary>正式版说明</summary>
+                  <pre>{update.notes}</pre>
+                </details>
+              )}
+              <button disabled={busy} onClick={() => command('releases')}>
+                在 GitHub 查看版本
+              </button>
+            </>
+          )}
+        </details>
+        <p>空闲时关闭最后一个窗口会保存并退出。播出、计时、OBS 接入、遥控或全局快捷键启用时会留在托盘。</p>
+        <div className="inline">
+          {!new URLSearchParams(location.search).has('editor') && (
+            <button onClick={() => desktop.command('background')}>留在后台</button>
+          )}
+          <button onClick={() => desktop.command('quit')}>退出直播台</button>
+        </div>
+        <details id="setting-3" data-entry="settings" data-unsaved={modified}>
+          <summary>高级：常用按钮排序与快捷键 / Stream Deck</summary>
+          <h3>常用操作与排列</h3>
           <div className="inline">
             {p.pins.map((key, i) => (
               <div className="inline" key={key}>
@@ -165,9 +288,7 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
                 </button>
               ))}
           </div>
-        </details>
-        <details id="setting-3" open data-entry="settings" data-unsaved={modified}>
-          <summary>全局快捷键、开机启动与本机控制</summary>
+          <h3>全局快捷键、开机启动与本机控制</h3>
           <div className="inline">
             {(['enabled', 'startAtLogin', 'external'] as const).map((key, i) => (
               <label key={key}>
@@ -245,64 +366,6 @@ export function Settings({ s, c, patch, info, reload }: Props & { info: Machine;
             </div>
           )}
         </details>
-        <details id="setting-4" open>
-          <summary>资料、备份与恢复</summary>
-          <p>{info.root}</p>
-          <fieldset className="inline" disabled={busy}>
-            {[
-              ['folder', '打开资料目录'],
-              ['backup', '完整备份'],
-              ['relocate', '复制到新位置'],
-              ['migrate', '从旧版或备份恢复'],
-              ['diagnostics', '导出脱敏日志'],
-            ].map(([id, label]) => (
-              <button key={id} aria-busy={pending === id} onClick={() => command(id)}>
-                <FolderOpen />
-                {pending === id ? '正在处理…' : label}
-              </button>
-            ))}
-          </fieldset>
-          {info.nextRoot && info.root !== info.nextRoot && <p>重启后使用 {info.nextRoot}</p>}
-        </details>
-        <details id="setting-5" open>
-          <summary>版本 {info.version} 与更新</summary>
-          <button
-            disabled={busy && pending !== 'update'}
-            aria-disabled={pending === 'update'}
-            aria-busy={pending === 'update'}
-            onClick={() => command('update')}
-          >
-            {pending === 'update' ? '正在检查…' : '检查新版本'}
-          </button>
-          {update && (
-            <>
-              <h3 role="status">最新正式版 {update.tag}</h3>
-              <p>
-                {info.version.includes('-')
-                  ? '你正在使用候选版。这里只检查正式版，请在 GitHub 查看其他候选版。'
-                  : update.tag === 'v' + info.version
-                    ? '当前已是最新正式版。'
-                    : '安装前请结束导播，完整备份并退出软件。'}
-              </p>
-              {update.notes && (
-                <details>
-                  <summary>正式版说明</summary>
-                  <pre>{update.notes}</pre>
-                </details>
-              )}
-              <button disabled={busy} onClick={() => command('releases')}>
-                在 GitHub 查看版本
-              </button>
-            </>
-          )}
-        </details>
-        <p>空闲时关闭最后一个窗口会保存并退出。播出、计时、OBS 接入、遥控或全局快捷键启用时会留在托盘。</p>
-        <div className="inline">
-          {!new URLSearchParams(location.search).has('editor') && (
-            <button onClick={() => desktop.command('background')}>留在后台</button>
-          )}
-          <button onClick={() => desktop.command('quit')}>退出导播台</button>
-        </div>
       </div>
     </div>
   )

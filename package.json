@@ -15,7 +15,7 @@
     "start": "electron .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "check": "npm run typecheck && npm run lint && npm run check:contracts && npm test && npm run build",
     "check:contracts": "node scripts/check-repo-contracts.mjs",
     "export:check": "node scripts/check-export-runtime.mjs",

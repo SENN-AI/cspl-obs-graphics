@@ -1,19 +1,33 @@
 import { validateDraftForTemplate } from '../src/shared/draft-validation.mjs'
 
+/**
+ * @typedef {Record<string, any>} LooseRecord
+ */
+
+/** @type {(values: unknown, check: (value: any) => unknown) => boolean} */
 const list = (values, check) => Array.isArray(values) && values.every(check)
+/** @type {(value: unknown) => boolean} */
 const text = (value) => typeof value === 'string'
+/** @type {(v: unknown) => boolean} */
 const optionalText = (v) => v === undefined || text(v)
+/** @type {(t: any) => boolean} */
 const team = (t) =>
   text(t?.name) && ['logo', 'shortName', 'displayName', 'alternate'].every((k) => optionalText(t[k]))
+/** @type {(brand: any) => boolean} */
 const validBrand = (brand) =>
   brand &&
   typeof brand.custom === 'boolean' &&
   ['accent', 'logo', 'background', 'opening', 'ending', 'announcement', 'zero'].every((k) => text(brand[k]))
+/** @type {(m: any) => boolean} */
 const match = (m) => text(m?.id) && team(m.teamA) && team(m.teamB)
+/** @type {(s: any) => boolean} */
 const sponsor = (s) => text(s?.id) && text(s.logo)
+/** @type {(items: any) => boolean} */
 const sponsors = (items) => list(items, sponsor) && items.length === 3
+/** @type {(t: any) => boolean} */
 const track = (t) => text(t?.id) && text(t.name) && text(t.url)
 const channelNames = ['pause', 'victory', 'bp', 'holding', 'effect', 'video']
+/** @param {any} media @returns {boolean} */
 function validMedia(media) {
   return (
     list(media?.videos, track) &&
@@ -30,6 +44,7 @@ function validMedia(media) {
   )
 }
 
+/** @param {any} holding @returns {boolean} */
 function validHolding(holding) {
   return (
     list(
@@ -52,6 +67,14 @@ function validHolding(holding) {
   )
 }
 
+/**
+ * @param {{
+ *   book?: { events?: Array<Record<string, any>>, activeId?: unknown }
+ *   obs?: unknown
+ *   catalog?: unknown
+ *   library?: { teams?: unknown, maps?: unknown }
+ * }} studio
+ */
 export function validateStudio(studio) {
   const book = studio?.book
   if (
@@ -88,6 +111,7 @@ export function validateStudio(studio) {
   }
 }
 
+/** @param {any} snapshot @returns {boolean} */
 function validProgram(snapshot) {
   if (!optionalText(snapshot.season) || !optionalText(snapshot.dayLabel)) return false
   if (snapshot.card !== undefined && snapshot.card !== null)
@@ -116,6 +140,7 @@ function validProgram(snapshot) {
   return snapshot.template === 'matchup'
 }
 
+/** @param {any} snapshot @returns {boolean} */
 export function canRestore(snapshot) {
   if (!snapshot?.revision || !match(snapshot.match) || !validHolding(snapshot.holding) || !validProgram(snapshot))
     return false
@@ -126,9 +151,14 @@ export function canRestore(snapshot) {
   return validateDraftForTemplate(draft).valid
 }
 
+/** @param {string} text @returns {LooseRecord} */
 export function readState(text) {
   return validateState(JSON.parse(text.replace(/^\uFEFF/, '')))
 }
+/**
+ * @param {LooseRecord} data
+ * @returns {LooseRecord}
+ */
 export function validateState(data) {
   if (!data?.draft?.match || !data.live?.match || !Array.isArray(data.draft.todayMatches))
     throw Error('资料结构异常，请从备份恢复')
@@ -148,6 +178,7 @@ export function validateState(data) {
   }
   return data
 }
+/** @param {string} path @returns {boolean} */
 export function mediaPath(path) {
   return /^\/(videos\/)?[^/\\]+\.(png|jpe?g|webp|mp3|wav|ogg|mp4|webm)$/i.test(path)
 }

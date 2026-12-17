@@ -8,10 +8,10 @@ import {
   AlertTriangle,
   Tv,
   CalendarDays,
-  Layers,
   Images,
+  type LucideIcon,
 } from 'lucide-react'
-import { appearances, type Appearance } from '../shared/desktop'
+import type { Appearance } from '../shared/desktop'
 import { GraphicRenderer } from '../main'
 import { SeasonPanel } from '../season'
 import type { TabSession } from '../season/match-tabs'
@@ -29,11 +29,17 @@ import './output.css'
 import './studio.css'
 import './appearance.css'
 
-const pages = { 直播台: Tv, 赛事管理: CalendarDays, 赛事包装: Layers, 素材库: Images }
-const appearanceNames = { titanium: 'A 钛黑控制台', jade: 'B 翡翠光幕', swiss: 'C 瑞士印记' }
+type Page = '直播台' | '赛程' | '素材' | '设置'
+const pageTabs: [Exclude<Page, '设置'>, LucideIcon][] = [
+  ['直播台', Tv],
+  ['赛程', CalendarDays],
+  ['素材', Images],
+]
+// Older sleeping windows saved the previous page names; keep them resumable.
+const legacyPages: Record<string, Page> = { 赛事管理: '赛程', 素材库: '素材', 赛事包装: '设置' }
 const query = new URLSearchParams(location.search)
 const mini = query.has('mini')
-const initialPage = query.has('editor') ? '赛事管理' : '直播台'
+const initialPage: Page = query.has('editor') ? '赛程' : '直播台'
 const sessionLimit = 2_000_000
 const root = createRoot(document.getElementById('root')!)
 async function capture(mode: string) {
@@ -62,10 +68,15 @@ async function capture(mode: string) {
 }
 type WindowSession = { page: string; preview: string; tabs: [string, TabSession][]; undo: UndoEntry[] }
 
+function resolvePage(saved?: string): Page {
+  if (saved === '直播台' || saved === '赛程' || saved === '素材' || saved === '设置') return saved
+  return (saved && legacyPages[saved]) || initialPage
+}
+
 // Only local navigation and undo belong to a sleeping window. Live state always comes from the service.
-function saveWindow(page: string, preview: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
+function saveWindow(page: Page, preview: string, tabs: Map<string, TabSession>, undo: UndoEntry[]) {
   if (mini) return
-  if (page !== '赛事管理' && page !== '直播台') return false
+  if (page !== '赛程' && page !== '直播台') return false
   if (!undo.length && !tabs.size && page === initialPage && preview === 'matchup') return
   const navigation = JSON.stringify({ page, preview, tabs: [...tabs] })
   const entries: string[] = []
@@ -83,7 +94,7 @@ function saveWindow(page: string, preview: string, tabs: Map<string, TabSession>
 }
 
 function App({ session }: { session?: WindowSession }) {
-  const [page, go] = useState(session?.page ?? initialPage)
+  const [page, go] = useState<Page>(() => resolvePage(session?.page))
   const tabSessions = useRef(new Map<string, TabSession>(session?.tabs))
   const importSession = useRef(0)
   const [editorKey, resetEditor] = useState(0)
@@ -162,6 +173,13 @@ function App({ session }: { session?: WindowSession }) {
     )
   const studio = s.studio
   const appearance = selection ?? info.appearance
+  const setAppearance = (next: Appearance) => {
+    if (next === appearance) return
+    void desktop
+      .command('appearance', next)
+      .then(() => setSelection(next))
+      .catch((e) => c.notify(String(e)))
+  }
   const event = activeEvent(studio.book)
   const p = matchProfile(studio)
   const current = event.matches.find((item) => item.id === event.currentId)
@@ -220,17 +238,19 @@ function App({ session }: { session?: WindowSession }) {
     const active = document.activeElement
     if (document.querySelector('dialog[open]')) return
     if (active && active !== document.body && !active.matches(':disabled,[inert] *')) return
-    document
+    const target =
+      document
       .querySelector<HTMLElement>(
         '.desk-setup .primary,.desk-switch [aria-pressed=true],.ss-tab[aria-selected=true]',
       )
-      ?.focus({ preventScroll: true })
+      ?? document.querySelector<HTMLElement>('.onboarding-bar .primary')
+    target?.focus({ preventScroll: true })
   }
   const m = c.monitor
   const warning =
     m?.storageError || m?.restoreError || info.warning || m?.media?.warning || m?.receipt?.error ||
     (m?.obs?.obsError && '上次联动提示 · ' + m.obs.obsError)
-  const goTo = async (v: string) => {
+  const goTo = async (v: Page) => {
     if (page === v || !(await c.leaveEditor())) return
     go(v)
     setImport(undefined)
@@ -246,30 +266,13 @@ function App({ session }: { session?: WindowSession }) {
               <i aria-hidden="true" /> SENN <span>Studio</span>
             </strong>
             <nav>
-              {Object.entries(pages).map(([v, Icon]) => (
+              {pageTabs.map(([v, Icon]) => (
                 <button key={v} aria-current={v === page ? 'page' : undefined} onClick={() => goTo(v)}>
                   <Icon aria-hidden="true" />
                   {v}
                 </button>
               ))}
             </nav>
-            <div className="appearance-switch" role="group" aria-label="界面外观">
-              {appearances.map((id) => (
-                <button
-                  key={id}
-                  data-option={id}
-                  title={appearanceNames[id]}
-                  aria-label={appearanceNames[id]}
-                  aria-pressed={appearance === id}
-                  onClick={() => {
-                    if (id !== appearance)
-                      void desktop.command('appearance', id).catch((e) => c.notify(String(e)))
-                  }}
-                >
-                  {appearanceNames[id][0]}
-                </button>
-              ))}
-            </div>
             <div className="inline utilities">
               <button title="开播检查" aria-label="开播检查" onClick={() => goTo('设置')}>
                 <span className={'status-dot' + (m?.connected ? ' ok' : '')} />
@@ -317,7 +320,7 @@ function App({ session }: { session?: WindowSession }) {
                   )
                 }
                 manage={(mode) => {
-                  if (mode === 'manage') goTo('赛事管理')
+                  if (mode === 'manage') goTo('赛程')
                   else {
                     c.clearImportError()
                     importSession.current++
@@ -327,7 +330,7 @@ function App({ session }: { session?: WindowSession }) {
                 }}
               />
             )}
-            {page === '赛事管理' && (
+            {page === '赛程' && (
               <SeasonPanel
                 initialTabs={tabSessions.current.get(event.id)}
                 removedTabs={[...tabSessions.current.values()].filter(
@@ -361,9 +364,17 @@ function App({ session }: { session?: WindowSession }) {
                 }}
               />
             )}
-            {page === '赛事包装' && <BrandPanel key={event.id} {...props} />}
-            {page === '素材库' && <Library {...props} mixer={mixer} />}
-            {page === '设置' && <Settings {...props} info={info} reload={reload} />}
+            {page === '素材' && <Library {...props} mixer={mixer} />}
+            {page === '设置' && (
+              <Settings
+                {...props}
+                info={info}
+                reload={reload}
+                appearance={appearance}
+                onAppearance={setAppearance}
+                brandPanel={<BrandPanel key={event.id} {...props} />}
+              />
+            )}
           </section>
           <footer className="transport">
             <OutputLine {...props} />

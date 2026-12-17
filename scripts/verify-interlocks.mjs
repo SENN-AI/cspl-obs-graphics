@@ -8,7 +8,7 @@ import { until } from './desktop-harness.mjs'
 
 export async function cueDuringSave({ w, call, monitor, action, log }) {
   const button = (name) => w.getByRole('button', { name, exact: true })
-  await button('赛事管理').click()
+  await button('赛程').click()
   let release
   const saveAllowed = new Promise((resolve) => { release = resolve })
   let held

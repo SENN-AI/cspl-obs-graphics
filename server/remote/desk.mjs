@@ -5,20 +5,102 @@ import { getHoldingRemainingSeconds } from '../../src/shared/state.ts'
 import { available } from '../../src/media/model.ts'
 import { programFingerprint, templateChannels } from '../director/air.mjs'
 
-const names = { matchup: '本场对阵', bp: '地图 BP', break: '中场计时' }
-const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const identity = (m) => ({ a: m.teamA.name, b: m.teamB.name, time: m.time, date: m.date, bo: m.bestOf })
-const same = (live, slot) => live.eventId === slot.event && live.match.id === slot.match
-const cue = (media) =>
-  ['pause', 'victory'].find((k) => ['playing', 'loading'].includes(media?.channels?.[k]?.state))
+/**
+ * @typedef {import('../../src/director/model.ts').Studio} Studio
+ * @typedef {import('../../src/director/model.ts').Scene} Scene
+ * @typedef {import('../../src/director/model.ts').Live} Live
+ * @typedef {import('../../src/shared/state.ts').GraphicDraft} GraphicDraft
+ * @typedef {import('../../src/media/model.ts').MediaConfig} MediaConfig
+ * @typedef {import('../../src/media/model.ts').Channel} Channel
+ * @typedef {import('../../src/shared/state.ts').Match} Match
+ * @typedef {{ state?: string, volume?: number, muted?: boolean, id?: string }} DeskMediaChannel
+ * @typedef {{
+ *   muted?: boolean
+ *   channels: Partial<Record<Channel, DeskMediaChannel>>
+ * }} DeskMediaStatus
+ * @typedef {{
+ *   status: () => { media: DeskMediaStatus | null, receipt: { at: number } | null }
+ *   confirmed: (mediaReady: (status: DeskMediaStatus) => boolean) => boolean
+ *   channels: () => Record<Channel, import('../../src/media/model.ts').Settings>
+ *   itemMuted: (kind: import('../../src/media/model.ts').AudioChannel, id: string) => boolean
+ * }} DeskOutput
+ * @typedef {{
+ *   studio: Studio
+ *   studioRevision: number
+ *   draft: GraphicDraft
+ *   live: Live
+ *   liveMedia?: MediaConfig | null
+ *   holdingCountdown: import('../../src/shared/state.ts').HoldingCountdown
+ * }} DeskState
+ * @typedef {{
+ *   studio: Studio
+ *   draft: GraphicDraft
+ *   studioRevision: number
+ *   live: Scene & { visible: boolean, revision: number }
+ * }} CheckState
+ * @typedef {{ draft: Scene, errors: string[], warnings: string[] }} CheckOutput
+ * @typedef {{ a: string, b: string, time: string, date: string, bo: string }} Fixture
+ * @typedef {{
+ *   studio: Studio
+ *   event: string | undefined
+ *   match: string | undefined
+ *   fixture: Fixture | undefined
+ *   revision: number
+ *   proofs: Record<string, string>
+ *   fingerprints: Record<string, string>
+ *   media: MediaConfig
+ *   cues: string[]
+ *   actions: string[]
+ *   notes: string[]
+ * }} Slot
+ * @typedef {{
+ *   at: number
+ *   play?: 'pause' | 'victory'
+ *   silent?: boolean
+ *   stop?: 'pause' | 'victory'
+ *   required?: Channel[]
+ * }} PendingCommand
+ */
 
+/** @type {Record<string, string>} */
+const names = { matchup: '本场对阵', bp: '地图 BP', break: '中场计时' }
+/** @type {(value: unknown) => string} */
+const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+/** @type {(m: Match) => Fixture} */
+const identity = (m) => ({ a: m.teamA.name, b: m.teamB.name, time: m.time, date: m.date, bo: m.bestOf })
+/** @type {(live: { eventId: string, match: { id: string } }, slot: { event?: string, match?: string }) => boolean} */
+const same = (live, slot) => live.eventId === slot.event && live.match.id === slot.match
+/** @type {(media: DeskMediaStatus | null | undefined) => 'pause' | 'victory' | undefined} */
+const cue = (media) =>
+  /** @type {Array<'pause' | 'victory'>} */ (['pause', 'victory']).find((k) =>
+    /** @type {Array<unknown>} */ (['playing', 'loading']).includes(media?.channels?.[k]?.state))
+
+/**
+ * @param {{
+ *   get: () => DeskState
+ *   check: (action: string, state: CheckState) => CheckOutput
+ *   output: DeskOutput
+ *   clock: (input: { action?: string, seconds?: number }) => void
+ *   broadcast: { status: () => { busy: string | boolean }, cancelActive: (reason: string) => void }
+ *   publish: (action: string, studio: Studio) => void
+ *   hide: (emergency: boolean) => void
+ *   mix: (action: string, media?: MediaConfig, volume?: number) => void
+ *   failed: () => boolean
+ *   exists: (url: string) => boolean
+ * }} context
+ */
 export function remoteDesk({ get, check, output, clock, broadcast, publish, hide, mix, failed, exists }) {
-  let current,
-    next,
-    confirmation,
-    pending,
-    volume,
-    stopped = false,
+  /** @type {Slot | undefined} */
+  let current
+  /** @type {Slot | null | undefined} */
+  let next
+  /** @type {{ id: string, until: number } | undefined} */
+  let confirmation
+  /** @type {PendingCommand | undefined} */
+  let pending
+  /** @type {number | undefined} */
+  let volume
+  let stopped = false,
     generation = 0,
     last = '',
     confirmedAt = 0
@@ -36,15 +118,28 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
     if (get().live.visible) stopped = false
     if (confirmation && confirmation.until <= Date.now()) confirmation = undefined
   }
+  /**
+   * @param {Studio} studio
+   * @returns {Slot}
+   */
   function inspect(studio) {
     const s = get()
     const source = { ...s, studio, live: { ...s.live, visible: false } }
-    const actions = [],
-      notes = [],
-      proofs = {},
-      fingerprints = {}
+    /** @type {string[]} */
+    const actions = []
+    /** @type {string[]} */
+    const notes = []
+    /** @type {Record<string, string>} */
+    const proofs = {}
+    /** @type {Record<string, string>} */
+    const fingerprints = {}
     const media = matchProfile(studio).media
-    let fixture, match, event
+    /** @type {Fixture | undefined} */
+    let fixture
+    /** @type {string | undefined} */
+    let match
+    /** @type {string | undefined} */
+    let event
     for (const [action, label] of Object.entries(names)) {
       const { draft, errors, warnings } = check(action, source)
       fingerprints[action] = programFingerprint(draft, media)
@@ -60,7 +155,8 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       notes.push(...(errors.length ? errors : warnings).map((w) => label + ' · ' + w))
       proofs[action] = digest([fingerprints[action], errors, warnings])
     }
-    const cues = ['pause', 'victory'].filter((k) => {
+    /** @type {Array<'pause' | 'victory'>} */
+    const cues = /** @type {Array<'pause' | 'victory'>} */ (['pause', 'victory']).filter((k) => {
       const list = available(media, k)
       const valid = list.every((t) => exists(t.url))
       if (!valid) notes.push((k === 'pause' ? '暂停曲' : '胜利曲') + ' · 文件缺失，暂不放行')
@@ -85,6 +181,10 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
     const id = nextMatchId(studio.book)
     return id ? inspect({ ...studio, book: chooseCurrent(studio.book, id) }) : null
   }
+  /**
+   * @param {Slot | null | undefined} slot
+   * @returns {{ fixture: Fixture | undefined, actions: string[], notes: string[], cues: string[], scope: string } | null}
+   */
   function describe(slot) {
     if (!slot) return null
     const { fixture, actions, notes, cues, proofs } = slot
@@ -102,11 +202,16 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       last,
     }
   }
+  /**
+   * @param {Slot | null | undefined} slot
+   * @param {unknown} revision
+   * @param {unknown} scope
+   */
   function validate(slot, revision, scope) {
     if (
       !slot ||
       slot.revision !== revision ||
-      describe(slot).scope !== scope ||
+      (/** @type {{ scope: string }} */ (describe(slot))).scope !== scope ||
       !slot.actions.includes('matchup') ||
       failed()
     )
@@ -118,15 +223,19 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
     const playing = cue(media)
     const conflict = live.visible && current && !same(live, current)
     const confirmed = output.confirmed((status) => {
-      if (pending?.play && status.channels[pending.play]?.state !== 'playing') return false
-      if (pending?.required?.some((kind) => status.channels[kind]?.state !== 'playing')) return false
-      if (pending?.silent && (status.channels.pause || status.channels.victory)) return false
-      if (pending?.stop && status.channels[pending.stop]) return false
+      const pendingPlay = pending?.play
+      const pendingRequired = pending?.required
+      const pendingSilent = pending?.silent
+      const pendingStop = pending?.stop
+      if (pendingPlay && status.channels[pendingPlay]?.state !== 'playing') return false
+      if (pendingRequired?.some((kind) => status.channels[kind]?.state !== 'playing')) return false
+      if (pendingSilent && (status.channels.pause || status.channels.victory)) return false
+      if (pendingStop && status.channels[pendingStop]) return false
       return cue(status) === playing
     })
     if (confirmed) {
       pending = undefined
-      confirmedAt = receipt.at
+      if (receipt) confirmedAt = receipt.at
     }
     const template = live.template === 'holding' ? 'break' : live.template
     const old =
@@ -166,9 +275,9 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       clock: timer,
       muted:
         !!media?.muted ||
-        !!(playing && (channels[playing].muted || output.itemMuted(playing, media.channels[playing].id))),
+        !!(playing && channels && media && (channels[playing].muted || output.itemMuted(playing, media.channels[playing]?.id ?? ''))),
       mediaPending: !!(pending?.play || pending?.required?.length),
-      volume: playing ? channels[playing].volume : pause,
+      volume: playing && channels ? channels[playing].volume : pause,
       levels: !playing && pause !== victory ? [pause, victory] : undefined,
       waiting: !!pending && Date.now() - pending.at < 2000,
     }
@@ -187,6 +296,7 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       cues: current?.cues ?? [],
     }
   }
+  /** @param {string} action @returns {boolean} */
   function adjust(action) {
     const c = get().holdingCountdown
     const seconds = getHoldingRemainingSeconds(c)
@@ -205,6 +315,10 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
     }
     return true
   }
+  /**
+   * @param {{ action?: unknown, generation?: unknown, value?: unknown, confirm?: unknown }} command
+   * @returns {boolean | { generation: number } | { review: boolean }}
+   */
   function perform({ action, generation: seen, value, confirm }) {
     sync()
     if (typeof action !== 'string') return false
@@ -228,13 +342,23 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       return { review: true }
     }
     if (confirmation && action !== 'next') return false
-    let label, play, silent, stop, required
+    /** @type {string | undefined} */
+    let label
+    /** @type {'pause' | 'victory' | undefined} */
+    let play
+    /** @type {boolean | undefined} */
+    let silent
+    /** @type {'pause' | 'victory' | undefined} */
+    let stop
+    /** @type {Channel[] | undefined} */
+    let required
     try {
       if (action === 'next' || current.actions.includes(action)) {
         const cross = action === 'next'
         if (cross && (!next || !confirmation || confirm !== confirmation.id)) return false
         if (!cross && s.scene === action) return false
         const slot = cross ? next : current
+        if (!slot) return false
         const target = cross ? 'matchup' : action
         const fresh = inspect(slot.studio)
         if (fresh.proofs[target] !== slot.proofs[target] || !fresh.actions.includes(target)) return false
@@ -264,18 +388,18 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
         if (s.scene !== 'break' || !adjust(action)) return false
         label = '调整中场计时'
       } else if (action === 'volume' && !stopped) {
-        if (!Number.isInteger(value) || value < 0 || value > 100) return false
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) return false
         volume = value
         mix('volume', current.media, volume)
         label = '提示音量 ' + volume + '%'
       } else if (!stopped && ['stop:pause', 'stop:victory'].includes(action)) {
-        stop = action.split(':')[1]
+        stop = /** @type {'pause' | 'victory'} */ (action.split(':')[1])
         if (!current.cues.includes(stop)) return false
         mix(action)
         label = stop === 'pause' ? '停止暂停曲' : '停止胜利曲'
-      } else if (!stopped && current.cues.includes(action)) {
-        if (s.playing === action || !inspect(current.studio).cues.includes(action)) return false
-        play = action
+      } else if (!stopped && current.cues.includes(/** @type {'pause' | 'victory'} */ (action))) {
+        if (s.playing === action || !inspect(current.studio).cues.includes(/** @type {'pause' | 'victory'} */ (action))) return false
+        play = /** @type {'pause' | 'victory'} */ (action)
         mix(play, current.media, volume)
         label = action === 'pause' ? '播放暂停曲' : '播放胜利曲'
       } else return false
@@ -297,12 +421,14 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
     disconnect() {
       confirmation = undefined
     },
+    /** @param {unknown} revision @param {unknown} scope */
     grant(revision, scope) {
       const slot = inspect(get().studio)
       validate(slot, revision, scope)
       current = slot
       invalidate()
     },
+    /** @param {boolean} allow @param {unknown} revision @param {unknown} scope */
     next(allow, revision, scope) {
       sync()
       if (!current) throw Error('版本已变化，请重新配对')
@@ -311,6 +437,7 @@ export function remoteDesk({ get, check, output, clock, broadcast, publish, hide
       next = slot
       invalidate()
     },
+    /** @param {string} action */
     desktop(action) {
       invalidate()
       if (['emergency', 'game', 'stop', 'resume'].includes(action)) pending = undefined

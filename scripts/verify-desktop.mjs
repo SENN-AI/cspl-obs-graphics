@@ -6,19 +6,324 @@ import { interlocks, damagedSecret, cueDuringSave } from './verify-interlocks.mj
 import { runAcceptance } from './desktop-lifecycle.mjs'
 import { fixture, freePort, seed, launch, until } from './desktop-harness.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile, appendFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import electron from 'electron'
 
-const soak = process.argv.includes('--soak')
-const exe = process.env.CSPL_TEST_EXECUTABLE
-let root = await fixture()
-console.log('evidence', root)
-const obsPort = soak ? Number(process.env.CSPL_TEST_OBS_PORT) : 0
-const port = obsPort || (await freePort())
+let soak = false
+let exe = ''
+let root = ''
+let obsPort = 0
+let port = 0
+const evidenceRoots = []
+
+/**
+ * 两级性能阈值：
+ * - warn：docs/v1-execution.md 的发布目标，超过仅打印醒目 WARN，不因本机调试波动误红 CI。
+ * - fail：明显异常/卡死级劣化硬上限，超过直接抛错拦截。
+ */
+export const PERF_THRESHOLDS = Object.freeze({
+  startupMs: Object.freeze({
+    label: '启动至可操作（冷启动）',
+    unit: 'ms',
+    warn: 3000,
+    fail: 15000,
+    source: 'docs/v1-execution.md：启动至可操作 3 秒',
+  }),
+  feedbackMs: Object.freeze({
+    label: '操作反馈',
+    unit: 'ms',
+    warn: 100,
+    fail: 3000,
+    source: 'docs/v1-execution.md：操作反馈 100 ms',
+  }),
+  receiptMs: Object.freeze({
+    label: '输出确认（动作回执延迟）',
+    unit: 'ms',
+    warn: 200,
+    fail: 3000,
+    source: 'docs/v1-execution.md：输出确认 200 ms',
+  }),
+  residentMB: Object.freeze({
+    label: '常驻内存（进程组）',
+    unit: 'MB',
+    warn: 250,
+    fail: 1024,
+    source: 'docs/v1-execution.md：进程组常驻 250 MB',
+  }),
+  trayMB: Object.freeze({
+    label: '托盘常驻内存',
+    unit: 'MB',
+    warn: 150,
+    fail: 1024,
+    source: 'docs/v1-execution.md：托盘 150 MB',
+  }),
+  idleCpu: Object.freeze({
+    label: '空闲 CPU',
+    unit: '%',
+    warn: 1,
+    fail: 80,
+    source: 'docs/v1-execution.md：空闲 CPU 1%',
+  }),
+})
+
+function isPerfSampleValue(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function validPerfNumbers(value) {
+  const list = Array.isArray(value) ? value : [value]
+  return list.filter(isPerfSampleValue)
+}
+
+function formatPerfNumber(value) {
+  if (!Number.isFinite(value)) return '-'
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
+}
+
+function thresholdNumber(...values) {
+  for (const value of values) if (isPerfSampleValue(value)) return value
+  return undefined
+}
+
+function formatPerfMetricLine(metric) {
+  const target = formatPerfNumber(metric.target)
+  const hardLimit = formatPerfNumber(metric.hardLimit)
+  if (metric.status === 'skipped') {
+    return (
+      '[SKIP] ' +
+      metric.label +
+      '：未采集到有效样本｜目标 ≤ ' +
+      target +
+      ' ' +
+      metric.unit +
+      '｜硬上限 ≤ ' +
+      hardLimit +
+      ' ' +
+      metric.unit
+    )
+  }
+  return (
+    '[' +
+    metric.status.toUpperCase() +
+    '] ' +
+    metric.label +
+    '：实测最大 ' +
+    formatPerfNumber(metric.measured) +
+    ' ' +
+    metric.unit +
+    '（' +
+    metric.samples +
+    ' 个样本，平均 ' +
+    formatPerfNumber(metric.average) +
+    ' ' +
+    metric.unit +
+    '）｜目标 ≤ ' +
+    target +
+    ' ' +
+    metric.unit +
+    '｜硬上限 ≤ ' +
+    hardLimit +
+    ' ' +
+    metric.unit
+  )
+}
+
+function buildPerfReport(samples, thresholds) {
+  const source = samples && typeof samples === 'object' && !Array.isArray(samples) ? samples : {}
+  const overrides = thresholds && typeof thresholds === 'object' && !Array.isArray(thresholds) ? thresholds : {}
+  const keys = [...new Set([...Object.keys(PERF_THRESHOLDS), ...Object.keys(overrides)])]
+  const metrics = keys.map((key) => {
+    const base = PERF_THRESHOLDS[key] ?? {}
+    const override = overrides[key] && typeof overrides[key] === 'object' ? overrides[key] : {}
+    const label = typeof override.label === 'string' ? override.label : base.label ?? key
+    const unit = typeof override.unit === 'string' ? override.unit : base.unit ?? ''
+    const target = thresholdNumber(override.warn, override.target, base.warn, base.target)
+    const hardLimit = thresholdNumber(override.fail, override.hardLimit, override.max, base.fail, base.hardLimit)
+    const metricSource = typeof override.source === 'string' ? override.source : base.source ?? '自定义阈值'
+    const values = validPerfNumbers(source[key])
+    if (!values.length) {
+      return {
+        key,
+        label,
+        unit,
+        status: 'skipped',
+        measured: null,
+        average: null,
+        min: null,
+        samples: 0,
+        target: target ?? null,
+        hardLimit: hardLimit ?? null,
+        source: metricSource,
+      }
+    }
+    const measured = Math.max(...values)
+    const average = Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100
+    const min = Math.min(...values)
+    const status =
+      typeof hardLimit === 'number' && measured > hardLimit
+        ? 'fail'
+        : typeof target === 'number' && measured > target
+          ? 'warn'
+          : 'pass'
+    return {
+      key,
+      label,
+      unit,
+      status,
+      measured,
+      average,
+      min,
+      samples: values.length,
+      target: target ?? null,
+      hardLimit: hardLimit ?? null,
+      source: metricSource,
+    }
+  })
+  const warnings = metrics.filter((metric) => metric.status === 'warn')
+  const failures = metrics.filter((metric) => metric.status === 'fail')
+  const skipped = metrics.filter((metric) => metric.status === 'skipped')
+  const evaluated = metrics.filter((metric) => metric.status !== 'skipped')
+  const status = failures.length ? 'fail' : warnings.length ? 'warn' : 'pass'
+  const conclusion = failures.length
+    ? '结论：FAIL（' +
+      failures.length +
+      ' 项超过硬上限，' +
+      warnings.length +
+      ' 项超过发布目标，' +
+      skipped.length +
+      ' 项未采集）'
+    : warnings.length
+      ? '结论：WARN（' +
+        warnings.length +
+        ' 项超过发布目标但未超过硬上限，仅告警不拦截）'
+      : evaluated.length
+        ? '结论：PASS（' + evaluated.length + ' 项全部达标，' + skipped.length + ' 项未采集）'
+        : '结论：PASS（无可用性能样本，跳过基线评估；' + skipped.length + ' 项未采集）'
+  const summary = [
+    '性能基线评估（目标来源：docs/v1-execution.md 发布目标；每项取最大实测样本）',
+    ...metrics.map(formatPerfMetricLine),
+    conclusion,
+  ].join('\n')
+  return { status, metrics, warnings, failures, skipped, summary }
+}
+
+/**
+ * 评估性能样本并生成中文结构化基线摘要。
+ * 样本可按指标传入单值或数组；空值/缺失字段标记为 skipped，不计入失败。
+ * 任一指标超过硬上限时，抛出带 report 的可读错误；否则返回 { status: 'pass' | 'warn', ... }。
+ */
+export function evaluatePerfMetrics(samples = {}, thresholds = PERF_THRESHOLDS) {
+  const report = buildPerfReport(samples, thresholds)
+  if (report.status === 'fail') {
+    const error = new Error('性能基线严重劣化，超过硬上限（已拦截）：\n' + report.summary)
+    error.name = 'PerfBaselineError'
+    error.status = 'fail'
+    error.report = report
+    throw error
+  }
+  return report
+}
+
+function pushPerfSample(samples, key, value) {
+  if (isPerfSampleValue(value)) samples[key].push(value)
+}
+
+/**
+ * 从现有 E2E evidence.jsonl 行中提取性能样本：
+ * startup→启动耗时，interaction→操作反馈，output.delay→回执延迟，
+ * desktop/soak→常驻内存，tray→托盘内存与空闲 CPU。
+ */
+export function extractPerfSamples(rows) {
+  const samples = { startupMs: [], feedbackMs: [], receiptMs: [], residentMB: [], trayMB: [], idleCpu: [] }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row !== 'object') continue
+    const data = row.data && typeof row.data === 'object' ? row.data : {}
+    if (row.type === 'startup') pushPerfSample(samples, 'startupMs', data.ms)
+    else if (row.type === 'interaction') pushPerfSample(samples, 'feedbackMs', data.ms)
+    else if (row.type === 'output') pushPerfSample(samples, 'receiptMs', data.delay)
+    else if (row.type === 'desktop' || row.type === 'soak') pushPerfSample(samples, 'residentMB', data.residentMB)
+    else if (row.type === 'tray') {
+      pushPerfSample(samples, 'trayMB', data.residentMB)
+      pushPerfSample(samples, 'idleCpu', data.cpu)
+    }
+  }
+  return samples
+}
+
+async function readEvidenceRows(folders) {
+  const rows = []
+  for (const folder of folders) {
+    let content
+    try {
+      content = await readFile(path.join(folder, 'evidence.jsonl'), 'utf8')
+    } catch (error) {
+      if (error && error.code === 'ENOENT') continue
+      throw error
+    }
+    for (const line of content.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      try {
+        const row = JSON.parse(trimmed)
+        if (row && typeof row === 'object') rows.push(row)
+      } catch {
+        // 忽略损坏的单行日志，避免一条坏记录阻断基线汇总。
+      }
+    }
+  }
+  return rows
+}
+
+function perfEvidenceRow(report) {
+  return {
+    at: new Date(),
+    type: 'perf-baseline',
+    data: { status: report.status, metrics: report.metrics, summary: report.summary },
+  }
+}
+
+async function reportPerfBaseline(folders) {
+  const samples = extractPerfSamples(await readEvidenceRows(folders))
+  let report
+  try {
+    report = evaluatePerfMetrics(samples, PERF_THRESHOLDS)
+  } catch (error) {
+    if (error && error.report) {
+      console.error(error.report.summary)
+      await appendFile(path.join(root, 'evidence.jsonl'), JSON.stringify(perfEvidenceRow(error.report)) + '\n').catch(
+        () => {},
+      )
+    }
+    throw error
+  }
+  if (report.warnings.length) {
+    const detail = report.warnings
+      .map(
+        (metric) =>
+          metric.label +
+          ' 实测最大 ' +
+          formatPerfNumber(metric.measured) +
+          ' ' +
+          metric.unit +
+          ' > 目标 ' +
+          formatPerfNumber(metric.target) +
+          ' ' +
+          metric.unit,
+      )
+      .join('；')
+    console.warn('[WARN] 性能基线超过发布目标（软告警，不拦截 CI）：' + detail)
+  }
+  console.log(report.summary)
+  await appendFile(path.join(root, 'evidence.jsonl'), JSON.stringify(perfEvidenceRow(report)) + '\n')
+  return report
+}
+
 const png = async (file, root) => {
   const data = await readFile(path.join(root, 'exports', file))
   assert.deepEqual([data.readUInt32BE(16), data.readUInt32BE(20)], [1920, 1080])
@@ -63,6 +368,7 @@ async function assertWindowsMuted(app, stage) {
   return windows
 }
 async function selectAppearance(w, id) {
+  await w.getByRole('button', { name: '设置', exact: true }).click()
   const group = w.getByRole('group', { name: '界面外观' })
   const option = group.locator(`[data-option="${id}"]`)
   await option.click()
@@ -101,7 +407,7 @@ async function layouts({ w, app, log }, appearance) {
         width: innerWidth,
         height: innerHeight,
         overflow: canvas.scrollWidth - canvas.clientWidth,
-        toolbar: rect('.utilities').right <= innerWidth && rect('.appearance-switch').left >= rect('.top nav').right,
+        toolbar: rect('.utilities').right <= innerWidth && rect('.top nav').right <= rect('.utilities').left,
         split: rect('.op-pane').right <= rect('.screen').left && rect('.screen').width > 0,
         exports: rect('.exports').bottom <= rect('.transport').top,
         panic: rect('.panic').bottom <= innerHeight,
@@ -136,7 +442,7 @@ async function editDuringBroadcast(a) {
     assert.equal(await scene.getAttribute('aria-pressed'), 'true')
     assert.deepEqual((await monitor()).live, before.live)
   }
-  await button(w, '赛事管理').click()
+  await button(w, '赛程').click()
   assert.equal(await w.getByRole('tab').count(), 2)
   assert.equal(await w.locator('.ss-maps li:visible').count(), 7)
   assert(await note(w).isVisible())
@@ -159,15 +465,16 @@ async function editDuringBroadcast(a) {
   await w.getByRole('alertdialog').getByText('放弃未导入的 BP 并退出？').waitFor()
   await button(w, '取消').click()
   await button(w, '独立编辑窗口').click()
-  await button(editor, '赛事管理').click()
+  await button(editor, '赛程').click()
   assert.equal(await bp.inputValue(), '尚未导入')
   await note(editor).fill('第二场备注')
   await bp.fill('输入错误')
   await selectAppearance(w, 'jade')
   await editor.locator('[data-appearance=jade]').waitFor()
   assert.equal(await bp.inputValue(), '输入错误')
-  await selectAppearance(editor, 'swiss')
+  await selectAppearance(w, 'swiss')
   await w.locator('[data-appearance=swiss]').waitFor()
+  await button(w, '赛程').click()
   assert(await button(editor, '确认导入').isDisabled())
   assert.equal((await event()).matches[1].bp, undefined)
   await bp.fill(bpText)
@@ -188,7 +495,7 @@ async function editDuringBroadcast(a) {
   await second(w).click()
   await until(async () => (await note(w).inputValue()) === '第二场备注', '隔窗读回')
   await button(w, '直播台').click()
-  await button(w, '赛事管理').click()
+  await button(w, '赛程').click()
   assert.equal(await second(w).getAttribute('aria-selected'), 'true')
   assert.equal((await event()).matches.length, 2)
   assert.equal((await event()).currentId, current)
@@ -220,6 +527,25 @@ async function pasteSchedule(a) {
   assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
   await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
   const button = (name) => w.getByRole('button', { name, exact: true })
+  const onboarding = w.locator('.onboarding-bar')
+  await onboarding.waitFor()
+  assert.equal(await onboarding.locator('.onboarding-step').count(), 3)
+  assert.equal(await onboarding.getByText('已完成 0 / 3', { exact: true }).isVisible(), true)
+  assert.equal(
+    await onboarding.locator('.onboarding-step[data-state=current]').getAttribute('data-step'),
+    '1',
+  )
+  const onboardingFits = await onboarding.evaluate((el) => {
+    const bar = el.getBoundingClientRect()
+    const canvas = document.querySelector('.canvas').getBoundingClientRect()
+    return (
+      bar.left >= canvas.left - 1 &&
+      bar.right <= canvas.right + 1 &&
+      el.scrollWidth <= el.clientWidth + 2 &&
+      document.documentElement.scrollWidth <= innerWidth + 2
+    )
+  })
+  assert(onboardingFits, '空态 3 步开播引导横向溢出')
   await snapshot(a.app, w, 'start')
   await button('导入赛程').click()
   const schedule = w.getByRole('dialog', { name: '导入赛程' })
@@ -260,7 +586,7 @@ async function pasteSchedule(a) {
   assert(await button('导入赛程').evaluate((el) => document.activeElement === el))
   assert.equal((await call('studio')).studio.book.events[0].matches.length, 0)
   await log('schedule-review', { crossPage: true, cancelled: true })
-  await button('素材库').click()
+  await button('素材').click()
   await button('添加战队').click()
   const name = w.locator('.editor input').first()
   await name.fill('未保存的战队')
@@ -325,6 +651,7 @@ async function pasteSchedule(a) {
   const page = await openOutput()
   for (const id of ['titanium', 'jade', 'swiss']) {
     await selectAppearance(w, id)
+    await button('直播台').click()
     await layouts(a, id)
   }
   await switchTools(a)
@@ -343,6 +670,8 @@ async function pasteSchedule(a) {
   await button('中场计时').click()
   for (const id of ['titanium', 'jade', 'swiss']) {
     await selectAppearance(w, id)
+    await button('直播台').click()
+    await button('中场计时').click()
     assert(await button('开始计时').isVisible())
     const dial = w.locator('.timer-tools .clock-readout i')
     const face = dial.locator('svg')
@@ -401,7 +730,7 @@ async function pasteSchedule(a) {
   await w.locator('.match-strip').getByText(/星火/).waitFor()
   await w.locator('.save-label', { hasText: '已保存' }).waitFor({ state: 'visible' })
   assert.equal((await call('studio')).studio.book.events[0].currentId, s.studio.book.events[0].currentId)
-  await button('显示本场对阵').click()
+  await button('上屏本场对阵').click()
   await until(async () => (await monitor()).live.visible, '同场直接恢复')
   assert.equal((await monitor()).live.match.id,before.live.match.id)
   await w.locator('.pinned').getByText('地图 BP').click()
@@ -411,7 +740,7 @@ async function pasteSchedule(a) {
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal((await monitor()).live.template, 'bp')
   await button('设置').click()
-  await button('退出导播台').click()
+  await button('退出直播台').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert((await monitor()).live.visible)
   await button('直播台').click()
@@ -420,7 +749,7 @@ async function pasteSchedule(a) {
   await until(async () => !(await monitor()).live.visible, '紧急停止')
   assert.equal((await monitor()).live.template, 'bp')
   await log('dialogs', { cancel: true, focus: true, switch: true, exitCancel: true, emergency: true })
-  await button('赛事管理').click()
+  await button('赛程').click()
   await button('导入赛程').click()
   const text = w.locator('.ss-split textarea')
   const batch = [...lines.slice(0, 10), '19:00 星火 vs 北辰 BO3'].join('\n')
@@ -568,6 +897,7 @@ async function integration(a) {
   await mini.locator('.compact').waitFor()
   await assertWindowsMuted(app, '打开迷你台后')
   await selectAppearance(w, 'titanium')
+  await w.getByRole('button', { name: '直播台', exact: true }).click()
   await mini.locator('.mini[data-appearance=titanium]').waitFor()
   const settings = JSON.parse(await readFile(path.join(root + '.profile', 'machine.json'), 'utf8'))
   assert.equal(settings.appearance, 'titanium')
@@ -614,6 +944,7 @@ async function endurance(a) {
   await log('endurance-complete', { elapsed: performance.now() - start })
 }
 async function run(test) {
+  if (!evidenceRoots.includes(root)) evidenceRoots.push(root)
   const a = await launch(root, port, exe)
   await a.run(async () => {
     try {
@@ -633,21 +964,43 @@ async function run(test) {
     }
   })
 }
-await runAcceptance(async () => {
-  if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
-  if (!soak) {
-    await isolation(port, exe)
-    const fresh = await fixture()
-    const previous = root
-    root = fresh
-    console.log('evidence', root)
-    await seed(fresh)
-    await damagedSecret(fresh)
-    await run(integration)
-    if (!process.argv.includes('--integration')) await readFile(path.join(previous, 'data/state.json'))
-  } else {
-    await seed(root)
-    await run(endurance)
+
+function isMainModule() {
+  const entry = process.argv[1]
+  if (!entry) return false
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(entry)).href
+  } catch {
+    return import.meta.url === pathToFileURL(path.resolve(entry)).href
   }
-  console.log(JSON.stringify({ ok: true, soak, root }))
-})
+}
+
+async function main() {
+  soak = process.argv.includes('--soak')
+  exe = process.env.CSPL_TEST_EXECUTABLE || ''
+  root = await fixture()
+  console.log('evidence', root)
+  obsPort = soak ? Number(process.env.CSPL_TEST_OBS_PORT) : 0
+  port = obsPort || (await freePort())
+  await runAcceptance(async () => {
+    if (!soak && !process.argv.includes('--integration')) await run(pasteSchedule)
+    if (!soak) {
+      await isolation(port, exe)
+      const fresh = await fixture()
+      const previous = root
+      root = fresh
+      console.log('evidence', root)
+      await seed(fresh)
+      await damagedSecret(fresh)
+      await run(integration)
+      if (!process.argv.includes('--integration')) await readFile(path.join(previous, 'data/state.json'))
+    } else {
+      await seed(root)
+      await run(endurance)
+    }
+    await reportPerfBaseline(evidenceRoots)
+    console.log(JSON.stringify({ ok: true, soak, root }))
+  })
+}
+
+if (isMainModule()) await main()

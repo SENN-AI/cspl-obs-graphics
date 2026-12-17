@@ -127,60 +127,61 @@ export function Actions({ eventId, config, onChange, status, execute, notify }: 
     onChange({ ...config, actions: [...presets, ...move(customItems, position, delta)] });
   }
 
-  return <details open className="bcast-section" data-unsaved={!!draft} data-entry="action">
-    <summary>动作编排与场景映射 <small>{customItems.length} 个自定义动作</small></summary>
-    <div className="bcast-stack">
-      <div className="bcast-row">
-        <label className="bcast-grow">选择动作
-          <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
-            {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建自定义动作'}</option>}
-            {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select>
-        </label>
-        <button type="button" disabled={!!draft} onClick={() => edit({
-          id: 'custom:' + crypto.randomUUID(), label: '', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
-        })}>新建动作</button>
-        {!draft && custom && <>
-          <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>动作前移</button>
-          <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>动作后移</button>
-        </>}
-      </div>
-      {custom && <label>动作名称
-        <input value={program.label} maxLength={48} placeholder="输入快捷区显示的名称"
-          onChange={e => edit({ ...program, label: e.target.value })} />
-      </label>}
-      <p>本地指令直接执行，不展开其他动作的配置。紧急停止始终立即执行，不参与编排。</p>
-      <datalist id={prefix + '-scenes'}>{status?.overview?.scenes.map(scene => <option key={scene} value={scene} />)}</datalist>
-      <datalist id={prefix + '-inputs'}>{status?.overview?.inputs.map(item => <option key={item.name} value={item.name} />)}</datalist>
-      {program.steps.map((step, index) => <div className="bcast-step" key={index}>
-        <div className="bcast-row">
-          <strong className="bcast-grow">步骤 {String(index + 1).padStart(2, '0')}</strong>
-          <button type="button" aria-label={`上移步骤 ${index + 1}`} disabled={!index}
-            onClick={() => steps(move(program.steps, index, -1))}><ArrowUp size={16} /></button>
-          <button type="button" aria-label={`下移步骤 ${index + 1}`} disabled={index === program.steps.length - 1}
-            onClick={() => steps(move(program.steps, index, 1))}><ArrowDown size={16} /></button>
-          <button type="button" aria-label={`删除步骤 ${index + 1}`} disabled={program.steps.length === 1}
-            onClick={() => steps(program.steps.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
-        </div>
-        <StepFields step={step} prefix={prefix}
-          update={value => steps(program.steps.map((item, i) => i === index ? value : item))} />
-      </div>)}
-      {mapped && <p>{config.enabled ? '执行前会核对所有映射，预检失败会停止整个动作。' : '此动作需要开启 OBS 联动，关闭时可在失败后仅执行本地步骤。'}</p>}
-      {issue && <p className="bcast-alert" role="alert">{issue}</p>}
-      <div className="bcast-row">
-        <button type="button" disabled={program.steps.length >= maxSteps}
-          onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>添加步骤</button>
-        {draft ? <>
-          <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用更改</button>
-          <button type="button" onClick={() => edit(null)}>放弃更改</button>
-        </> : <>
-          <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
-          {saved && (confirm === stamp(id) ? <>
-            <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除动作' : '确认恢复预设'}</button>
-            <button type="button" onClick={() => setConfirm('')}>取消</button>
-          </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删除动作' : '恢复预设'}</button>)}
-        </>}
-      </div>
+  return <div className="bcast-section bcast-stack" data-unsaved={!!draft} data-entry="action">
+    <div className="bcast-row">
+      <strong className="bcast-grow">动作编排与场景映射</strong>
+      <small>{customItems.length} 个自定义动作</small>
     </div>
-  </details>;
+    <div className="bcast-row">
+      <label className="bcast-grow">选择动作
+        <select disabled={!!draft} value={program.id} onChange={e => { setSelected(e.target.value); setConfirm(''); }}>
+          {draft && draft.id !== id && <option value={draft.id}>{stale ? '原动作已移除' : '新建自定义动作'}</option>}
+          {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </label>
+      <button type="button" disabled={!!draft} onClick={() => edit({
+        id: 'custom:' + crypto.randomUUID(), label: '', steps: [{ kind: 'local', action: 'show', delayMs: 0 }],
+      })}>新建动作</button>
+      {!draft && custom && <>
+        <button type="button" disabled={position <= 0} onClick={() => sort(-1)}>动作前移</button>
+        <button type="button" disabled={position >= customItems.length - 1} onClick={() => sort(1)}>动作后移</button>
+      </>}
+    </div>
+    {custom && <label>动作名称
+      <input value={program.label} maxLength={48} placeholder="输入快捷区显示的名称"
+        onChange={e => edit({ ...program, label: e.target.value })} />
+    </label>}
+    <p>本地指令直接执行，不展开其他动作的配置。紧急停止始终立即执行，不参与编排。</p>
+    <datalist id={prefix + '-scenes'}>{status?.overview?.scenes.map(scene => <option key={scene} value={scene} />)}</datalist>
+    <datalist id={prefix + '-inputs'}>{status?.overview?.inputs.map(item => <option key={item.name} value={item.name} />)}</datalist>
+    {program.steps.map((step, index) => <div className="bcast-step" key={index}>
+      <div className="bcast-row">
+        <strong className="bcast-grow">步骤 {String(index + 1).padStart(2, '0')}</strong>
+        <button type="button" aria-label={`上移步骤 ${index + 1}`} disabled={!index}
+          onClick={() => steps(move(program.steps, index, -1))}><ArrowUp size={16} /></button>
+        <button type="button" aria-label={`下移步骤 ${index + 1}`} disabled={index === program.steps.length - 1}
+          onClick={() => steps(move(program.steps, index, 1))}><ArrowDown size={16} /></button>
+        <button type="button" aria-label={`删除步骤 ${index + 1}`} disabled={program.steps.length === 1}
+          onClick={() => steps(program.steps.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
+      </div>
+      <StepFields step={step} prefix={prefix}
+        update={value => steps(program.steps.map((item, i) => i === index ? value : item))} />
+    </div>)}
+    {mapped && <p>{config.enabled ? '执行前会核对所有映射，预检失败会停止整个动作。' : '此动作需要开启 OBS 联动，关闭时可在失败后仅执行本地步骤。'}</p>}
+    {issue && <p className="bcast-alert" role="alert">{issue}</p>}
+    <div className="bcast-row">
+      <button type="button" disabled={program.steps.length >= maxSteps}
+        onClick={() => steps([...program.steps, { kind: 'local', action: 'show', delayMs: 0 }])}>添加步骤</button>
+      {draft ? <>
+        <button type="button" className="bcast-main" disabled={!!issue} onClick={apply}>应用更改</button>
+        <button type="button" onClick={() => edit(null)}>放弃更改</button>
+      </> : <>
+        <button type="button" disabled={busy} onClick={() => execute(id)}>执行「{program.label}」</button>
+        {saved && (confirm === stamp(id) ? <>
+          <button className="bcast-alert" type="button" onClick={remove}>{custom ? '确认删除动作' : '确认恢复预设'}</button>
+          <button type="button" onClick={() => setConfirm('')}>取消</button>
+        </> : <button type="button" onClick={() => setConfirm(stamp(id))}>{custom ? '删除动作' : '恢复预设'}</button>)}
+      </>}
+    </div>
+  </div>;
 }

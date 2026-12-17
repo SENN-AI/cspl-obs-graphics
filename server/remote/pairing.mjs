@@ -2,20 +2,66 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { listenRemote } from './listener.mjs'
 import { automatic } from './automatic.mjs'
 
+/**
+ * @typedef {import('./listener.mjs').RemoteListener} RemoteListener
+ * @typedef {{
+ *   get: (route: string, handler: (req: any, res: any) => unknown) => unknown
+ *   post: (route: string, handler: (req: any, res: any) => unknown) => unknown
+ * }} RemoteApp
+ * @typedef {{ key: string, until: number }} Ticket
+ * @typedef {{
+ *   id: string
+ *   key: string
+ *   code: string
+ *   until: number
+ *   approved?: boolean
+ *   socket?: import('ws').WebSocket | null
+ *   seen?: number
+ *   pulse?: { at: number, id: string } | null
+ *   previous?: { at: number, id: string } | null
+ * }} Phone
+ * @typedef {{
+ *   clear: () => void
+ *   preview: () => Record<string, any>
+ *   state: () => Record<string, any>
+ *   perform: (msg: any) => unknown
+ *   disconnect: () => void
+ *   grant: (revision: unknown, scope: unknown) => void
+ *   next: (allow: boolean, revision: unknown, scope: unknown) => void
+ *   desktop: (action: string) => void
+ * }} PairingDesk
+ */
+
+/** @type {() => string} */
 const secret = () => randomBytes(24).toString('base64url')
+/** @type {() => Ticket} */
 const newTicket = () => ({ key: secret(), until: Date.now() + 60000 })
+/**
+ * @param {import('ws').WebSocket | null | undefined} socket
+ * @param {unknown} data
+ */
 const send = (socket, data) => {
-  if (socket?.readyState === 1 && socket.bufferedAmount < 16384) socket.send(JSON.stringify(data))
+  if (socket?.readyState === 1 && socket.bufferedAmount < 16384) socket.send(/** @type {string} */ (JSON.stringify(data)))
 }
 
+/**
+ * @param {RemoteApp} app
+ * @param {PairingDesk} desk
+ */
 export function installPairing(app, desk) {
-  let listener,
-    ticket,
-    phone,
-    timer,
-    stopAuto,
-    notice,
-    expiredUnused = false,
+  /** @type {RemoteListener | undefined} */
+  let listener
+  /** @type {Ticket | undefined} */
+  let ticket
+  /** @type {Phone | undefined} */
+  let phone
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let timer
+  /** @type {(() => void) | undefined} */
+  let stopAuto
+  /** @type {string | undefined} */
+  let notice
+  let expiredUnused = false,
     ready = false,
     starting = false,
     version = 0
@@ -36,12 +82,19 @@ export function installPairing(app, desk) {
     ready = false
     listener = undefined
   }
+  /**
+   * @param {RemoteListener | undefined} service
+   * @param {string | undefined} message
+   * @param {boolean} [available]
+   */
   function change(service, message, available = false) {
     notice = message || undefined
     if (listener !== service) {
       reset()
       listener = service
       if (available) ticket = newTicket()
+    } else if (available && !ready && listener && !ticket && !phone) {
+      ticket = newTicket()
     }
     ready = available
     if (!ready) {
@@ -65,7 +118,7 @@ export function installPairing(app, desk) {
       expiredUnused = true
     }
     if (phone && now >= phone.until) reset()
-    if (phone?.socket && now - phone.seen > 2000) phone.socket.terminate()
+    if (phone?.socket && phone.seen !== undefined && now - phone.seen > 2000) phone.socket.terminate()
   }
   function update() {
     if (!phone?.approved || !phone.socket) return
@@ -77,6 +130,7 @@ export function installPairing(app, desk) {
     }
     send(phone.socket, { type: 'state', pulse: phone.pulse.id, now, ...desk.state() })
   }
+  /** @param {import('ws').WebSocket} socket */
   function connect(socket) {
     socket.on('error', () => socket.terminate())
     const timeout = setTimeout(() => socket.terminate(), 3000)
@@ -91,6 +145,7 @@ export function installPairing(app, desk) {
         desk.disconnect()
       }
     })
+    /** @param {import('ws').RawData} bytes @param {boolean} binary */
     socket.on('message', (bytes, binary) => {
       const now = Date.now()
       expire()
@@ -101,7 +156,7 @@ export function installPairing(app, desk) {
       if (binary || --budget < 0) return socket.terminate()
       let msg
       try {
-        msg = JSON.parse(bytes.toString())
+        msg = JSON.parse(/** @type {string} */ (bytes.toString()))
       } catch {
         return socket.terminate()
       }
@@ -135,7 +190,11 @@ export function installPairing(app, desk) {
       seq = msg.seq
       const fresh = [phone.pulse, phone.previous].some((p) => p && msg.pulse === p.id && now - p.at < 1500)
       const result = fresh && desk.perform(msg)
-      send(socket, { type: result ? 'received' : 'reject', seq, ...result })
+      send(socket, {
+        type: result ? 'received' : 'reject',
+        seq,
+        ...(result && typeof result === 'object' ? result : {}),
+      })
       update()
     })
   }
@@ -204,7 +263,8 @@ export function installPairing(app, desk) {
       } else throw Error('操作已失效，请重新核对连接')
       res.json(status())
     } catch (e) {
-      res.status(409).json({ error: e.code ? '请检查 HTTPS 配置与文件权限' : e.message })
+      const failure = /** @type {{ code?: unknown, message?: string }} */ (e)
+      res.status(409).json({ error: failure.code ? '请检查 HTTPS 配置与文件权限' : failure.message })
     }
   })
   return { disable, update, active: () => !!listener || !!stopAuto || starting }

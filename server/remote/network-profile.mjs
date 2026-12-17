@@ -3,6 +3,14 @@ import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 // OS profile names and interface IDs stay within the utility process. No polling child survives stdin EOF.
+/**
+ * @typedef {import('node:child_process').ChildProcessByStdio<
+ *   import('node:stream').Writable,
+ *   import('node:stream').Readable,
+ *   null
+ * >} ProfileChild
+ */
+
 const command = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -19,14 +27,26 @@ while ($null -ne [Console]::ReadLine()) {
 }
 `
 
+/**
+ * @param {() => void} notify
+ * @param {string | undefined} [lab]
+ * @returns {{
+ *   read: (poll?: boolean) => Map<string, string> | undefined
+ *   stop: () => void
+ *   pending: () => boolean
+ * }}
+ */
 export function networkProfiles(notify, lab) {
   const { SystemRoot, TEMP, TMP, ProgramFiles, ProgramData, USERPROFILE } = process.env
-  const exe = resolve(SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  let child,
-    deadline,
-    started = 0,
-    profiles,
-    pending = false
+  const exe = resolve(/** @type {string} */ (SystemRoot), 'System32/WindowsPowerShell/v1.0/powershell.exe')
+  /** @type {ProfileChild | undefined} */
+  let child
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let deadline
+  let started = 0
+  /** @type {Map<string, string> | undefined} */
+  let profiles
+  let pending = false
   function stop() {
     clearTimeout(deadline)
     if (child) child.kill()
@@ -38,7 +58,7 @@ export function networkProfiles(notify, lab) {
     const current = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', command], {
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
-      cwd: SystemRoot,
+      cwd: /** @type {string} */ (SystemRoot),
       env: {
         SystemRoot,
         TEMP,
@@ -49,7 +69,7 @@ export function networkProfiles(notify, lab) {
         ...(lab && { SENN_TEST_PROFILE: resolve(lab, 'profile-id') }),
       },
     })
-    child = current
+    child = /** @type {ProfileChild} */ (current)
     function failure() {
       if (current !== child) return
       stop()
@@ -61,9 +81,10 @@ export function networkProfiles(notify, lab) {
     createInterface({ input: current.stdout }).on('line', (line) => {
       if (current !== child) return
       try {
+        /** @type {Array<{ Name?: string, InstanceID?: string, InterfaceAlias: string }>} */
         const rows = JSON.parse(line)
         profiles = new Map(
-          rows.filter((p) => p.Name && p.InstanceID).map((p) => [p.InterfaceAlias, JSON.stringify(p)]),
+          rows.filter((p) => p.Name && p.InstanceID).map((p) => /** @type {[string, string]} */ ([p.InterfaceAlias, JSON.stringify(p)])),
         )
         clearTimeout(deadline)
         pending = false
@@ -73,6 +94,7 @@ export function networkProfiles(notify, lab) {
       notify()
     })
   }
+  /** @param {boolean} [poll] @returns {Map<string, string> | undefined} */
   function read(poll) {
     if (!poll) return profiles
     if (!child && Date.now() - started > 8000) start()

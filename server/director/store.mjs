@@ -6,8 +6,39 @@ import { activeEvent, importContext } from '../../src/season/model.ts'
 import { actionContext, migrate, scene, profile, initProfile } from '../../src/director/model.ts'
 
 import { combineStudio, keyed } from '../../src/shared/reconcile.mjs'
+
+/**
+ * @typedef {import('../../src/shared/state.ts').GraphicState} GraphicState
+ * @typedef {import('../../src/media/model.ts').MediaConfig} MediaConfig
+ * @typedef {import('../../src/season/model.ts').SeasonMatch} SeasonMatch
+ * @typedef {import('../../src/director/model.ts').Studio} Studio
+ * @typedef {import('../../src/director/model.ts').Live} Live
+ * @typedef {Omit<GraphicState, 'live' | 'previousLive'> & {
+ *   studio?: Studio
+ *   live: Live
+ *   previousLive?: Live | null
+ *   studioRevision?: number
+ *   history?: Record<string, Array<{ at: number, match: SeasonMatch }>>
+ *   schema?: number
+ *   liveMedia?: MediaConfig | null
+ *   previousMedia?: MediaConfig | null
+ * }} ServerState
+ * @typedef {ServerState & {
+ *   studio: Studio
+ *   studioRevision: number
+ *   history: Record<string, Array<{ at: number, match: SeasonMatch }>>
+ * }} ActiveState
+ */
+
+/**
+ * @param {{
+ *   get: () => ServerState
+ *   commit: (patch: Partial<ServerState>, urgent?: boolean) => void
+ *   dataDir: string
+ * }} context
+ */
 export function createStore({ get, commit, dataDir }) {
-  let state = get()
+  let state = /** @type {ActiveState} */ (get())
   const folder = path.join(dataDir, 'daily')
   fs.mkdirSync(folder, { recursive: true })
   function backup() {
@@ -34,8 +65,9 @@ export function createStore({ get, commit, dataDir }) {
   }
   backup()
   if (!state.studio) {
-    const studio = migrate(state)
+    const studio = migrate(/** @type {GraphicState} */ (state))
     const { brand } = profile(studio)
+    /** @param {Live} live @returns {Live} */
     const adapt = (live) => ({ ...live, brand: live.card ? live.brand : live.brand ?? brand, eventId: studio.book.activeId })
     const previous = state.previousLive?.revision ? state.previousLive : null
     const migration = {
@@ -52,19 +84,26 @@ export function createStore({ get, commit, dataDir }) {
     validateState({ ...state, ...migration })
     commit(migration)
   }
-  const { studio, draft } = get()
+  const { studio, draft } = /** @type {ActiveState} */ (get())
   for (const event of studio.book.events) {
     scene({ ...studio, book: { ...studio.book, activeId: event.id } }, draft, 'matchup')
   }
+  /** @type {Map<number, Studio>} */
   const revisions = new Map()
   function remember() {
-    const current = get()
+    const current = /** @type {ActiveState} */ (get())
     revisions.set(current.studioRevision, current.studio)
-    if (revisions.size > 50) revisions.delete(revisions.keys().next().value)
+    if (revisions.size > 50) revisions.delete(/** @type {number} */ (revisions.keys().next().value))
   }
   remember()
+  /**
+   * @param {number} revision
+   * @param {Studio} next
+   * @param {unknown} [resolveAt]
+   * @param {unknown} [importEvent]
+   */
   function change(revision, next, resolveAt, importEvent) {
-    state = get()
+    state = /** @type {ActiveState} */ (get())
     const base = revisions.get(revision)
     if (!base) throw Object.assign(Error('草稿版本已过期，请重试合并最新资料'), { code: 'EXPIRED', missingBase: true })
     if (importEvent !== undefined) {
@@ -107,14 +146,18 @@ export function createStore({ get, commit, dataDir }) {
     remember()
   }
   function versions() {
-    const event = activeEvent(get().studio.book)
-    return get().history[JSON.stringify([event.id, event.currentId])] ?? []
+    const event = activeEvent(/** @type {ActiveState} */ (get()).studio.book)
+    return /** @type {ActiveState} */ (get()).history[JSON.stringify([event.id, event.currentId])] ?? []
   }
+  /**
+   * @param {number} revision
+   * @param {string} action
+   */
   function unchangedCue(revision, action) {
     const before = revisions.get(revision)
     if (!before) return false
     const previous = actionContext(before, action)
-    return previous !== before && same(previous, actionContext(get().studio, action))
+    return previous !== before && same(previous, actionContext(/** @type {ActiveState} */ (get()).studio, action))
   }
   return { change, versions, unchangedCue }
 }

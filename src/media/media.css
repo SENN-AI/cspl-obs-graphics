@@ -96,7 +96,61 @@
 .cspl-media-name { display: grid; flex: 1 1 120px; min-width: 0; }
 .cspl-media-name strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .cspl-media-edit { margin-top: 10px; background: var(--field, #080808); padding: 10px; }
-.cspl-media-transitions summary { padding: 7px 0; border: 0; background: none; }
+.cspl-media-source > span { color: var(--media-secondary); font-size: 12px; white-space: nowrap; }
+.cspl-media-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--edge, #393939);
+  border-radius: 4px;
+  background: var(--field, #1b1b1b);
+}
+.cspl-media .cspl-media-segments button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--media-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cspl-media .cspl-media-segments button:enabled:hover {
+  border-color: transparent;
+  background: var(--hover, #292929);
+  color: var(--media-text);
+}
+.cspl-media .cspl-media-segments button[aria-pressed="true"],
+.cspl-media .cspl-media-segments button[aria-pressed="true"]:enabled:hover {
+  border-color: transparent;
+  background: var(--pressed, #252525);
+  color: var(--media-text);
+  box-shadow: inset 0 -2px var(--media-accent);
+}
+.cspl-media .media-advanced {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--media-line);
+}
+.cspl-media .media-advanced > summary {
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--media-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cspl-media .media-advanced > summary:hover { color: var(--media-text); }
+.cspl-media .media-advanced[open] > summary { color: var(--media-text); margin-bottom: 8px; }
+.cspl-media .cspl-media-advanced-body {
+  padding: 10px;
+  border: 1px solid var(--media-line);
+  border-radius: 4px;
+  background: var(--field, #080808);
+  align-items: center;
+}
+.cspl-media-hint { flex-basis: 100%; font-size: 12px; color: var(--media-secondary); }
 .cspl-media-empty { text-align: center; padding: 20px 0; border-block: 1px dashed var(--edge, #393939); }
 .cspl-media-warning { border-left: 2px solid var(--media-accent); padding-left: 10px; }
 .cspl-media-warning span { flex: 1 1 160px; color: var(--media-text); }

@@ -634,7 +634,7 @@ app.use((req, res, next) => {
     res.set('X-Content-Type-Options','nosniff');
     res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:"+port+"; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.set('Cache-Control','no-store');
-    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|characters|transition|holding)\//.test(req.path));
+    const output=req.method==='GET' && (req.path==='/render/live'||/^\/(ui|assets|holding)\//.test(req.path));
     if (!output && req.get('x-cspl-token')!==token && !(req.method==='POST' && req.path==='/api/trigger')) return res.status(403).end();
   }
   if (!isLocalRequest(req)) return res.status(403).json({ error: '请从本机控制台访问。' });

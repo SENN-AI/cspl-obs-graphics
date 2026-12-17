@@ -52,7 +52,7 @@ export async function verifySyncedOutput(port, exe) {
     assert.equal((await monitor()).live.template, 'bp')
     await w.locator('.transport').getByRole('button', { name: '紧急停止', exact: true }).click()
     await until(async () => !(await monitor()).live.visible, '恢复后底栏急停隐藏 BP')
-    await click('赛事管理')
+    await click('赛程')
     const first = async () => (await call('studio')).studio.book.events[0].matches[0]
     await w.getByLabel('内部备注', { exact: true }).fill('刚保存的备注')
     await until(async () => (await first()).note === '刚保存的备注', '备注已保存')
@@ -110,7 +110,7 @@ export async function verifyStaging(port, exe) {
     assert((await monitor()).live.visible)
     await w.locator('.panic').click()
     await until(async () => !(await monitor()).live.visible, '急停隐藏开场')
-    await click('赛事管理')
+    await click('赛程')
     await click('清除 BP')
     await click('确认清除')
     const first = (s) => s.studio.book.events[0].matches[0]

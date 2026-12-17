@@ -25,6 +25,25 @@
 .bcast-panel summary { cursor: pointer; padding: 5px 0; font-weight: 600; }
 .bcast-panel summary small { margin-inline-start: 8px; font-weight: 400; }
 .bcast-panel details[open] > summary { margin-bottom: 8px; }
+.bcast-panel .broadcast-advanced {
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: var(--field, var(--bc-bg));
+  border: 1px solid var(--bc-line);
+  border-radius: calc(var(--radius, 4px) + 2px);
+}
+.bcast-panel .broadcast-advanced > summary {
+  padding: 2px 0;
+  color: var(--bc-text);
+  line-height: 1.45;
+}
+.bcast-panel .broadcast-advanced > summary::marker { color: var(--bc-accent); }
+.bcast-panel .broadcast-advanced[open] > summary { margin-bottom: 6px; }
+.bcast-panel .broadcast-advanced-note { margin-bottom: 2px; }
+.bcast-panel .broadcast-advanced .bcast-section {
+  margin-top: 12px;
+  padding-top: 12px;
+}
 .bcast-panel .bcast-title { font-size: 16px; }
 .bcast-panel .bcast-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bcast-panel .bcast-row:has(> label:not(.bcast-toggle)) { align-items: end; }
@@ -67,4 +86,5 @@
   .bcast-panel .bcast-fields, .bcast-panel .bcast-readings { grid-template-columns: 1fr; }
   .bcast-panel label.bcast-grow { flex-basis: 100%; }
   .bcast-panel .bcast-step { padding: 8px; }
+  .bcast-panel .broadcast-advanced { padding: 8px 10px; }
 }

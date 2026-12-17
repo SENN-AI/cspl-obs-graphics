@@ -41,7 +41,7 @@ function TeamField({ title, team, opposite, event, library, change }: TeamProps)
         <option value="">待定</option>
         <option value="temp">临时队…</option>
         {entries(options)}
-        {!!others.length && <optgroup label="从素材库加入参赛队">{entries(others)}</optgroup>}
+        {!!others.length && <optgroup label="从「素材」加入参赛队">{entries(others)}</optgroup>}
       </select>
     </label>
     {temporary && !bound && <input aria-label={title + '临时名称'} value={team.name} placeholder="输入临时队名"

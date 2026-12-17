@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { testShortcut, until } from './desktop-harness.mjs'
 
-async function editDuringReload(app, page) {
+async function pickAppearance(page, id) {
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const group = page.getByRole('group', { name: '界面外观' })
+  await group.locator(`[data-option="${id}"]`).click()
+  await page.locator(`.director[data-appearance="${id}"]`).waitFor()
+}
+
+async function editDuringReload(app, page, other) {
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   await click('导入赛程')
   await click('载入最新草稿')
@@ -39,14 +46,16 @@ async function editDuringReload(app, page) {
   try {
     await window.evaluate((win) => win.setContentSize(1306, 784))
     await page.waitForFunction(() => innerWidth >= 1180 && innerHeight >= 630)
-    await page.locator('[data-option=jade]').click()
+    await pickAppearance(other, 'jade')
     await page.locator('.director[data-appearance=jade]').waitFor()
     const nav = await page.locator('.top nav').boundingBox()
     const message = await page.locator('.conflict > span').boundingBox()
     assert(nav.x + nav.width <= message.x, '宽窗侧栏不能压住冲突提示文字')
   } finally {
-    await page.locator(`[data-option="${appearance}"]`).click()
+    await pickAppearance(other, appearance)
     await page.locator(`.director[data-appearance="${appearance}"]`).waitFor()
+    await other.getByRole('button', { name: '赛程', exact: true }).click()
+    await other.locator('.ss-panel').waitFor()
     await window.evaluate((win, previous) => win.setContentSize(...previous), size)
     await window.dispose()
   }
@@ -57,7 +66,7 @@ async function editDuringReload(app, page) {
 
 export async function windows(a) {
   const { app, w, call, log } = a
-  await w.getByRole('button', { name: '赛事管理', exact: true }).click()
+  await w.getByRole('button', { name: '赛程', exact: true }).click()
   await w.getByRole('button', { name: '独立编辑窗口' }).click()
   const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
   editor.setDefaultTimeout(8000)
@@ -95,7 +104,7 @@ export async function windows(a) {
   await conflicted.getByText('载入最新草稿').click()
   await decision.getByRole('button', { name: '取消' }).click()
   assert.equal(await stage(conflicted).inputValue(), intended)
-  await editDuringReload(app, conflicted)
+  await editDuringReload(app, conflicted, conflicted === w ? editor : w)
   assert.equal(await stage(conflicted).inputValue(), intended)
   const beforeExit = (await a.monitor()).live
   await w.evaluate(() => window.director.command('quit'))
