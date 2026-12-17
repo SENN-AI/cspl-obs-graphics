@@ -40,8 +40,8 @@ node senn dev
 
 ## 隔离验收
 
-Windows x64 使用 Node 24、Git for Windows 的 OpenSSL、Python 3 和 Playwright Chromium 与 Firefox。执行 `npm run build`、`npx playwright install firefox` 和 `npm run test:remote`。可用 CSPL_TEST_FIREFOX 指向 Playwright Firefox 的绝对路径，CSPL_TEST_EXECUTABLE 选择打包 exe。使用独立 TEMP、TMP、TMPDIR 和 CSPL_E2E_ROOT。验收脚本在临时目录新建一次性测试 CA 与 Firefox 配置，仅此配置信任它。CSPL_ACCEPTANCE 模式只能绑定 127.0.0.1，脚本不修改系统信任或公网配置。
+Windows x64 使用 Node.js 22.12+（推荐 24）、Git for Windows 的 OpenSSL、Python 3 和 Playwright Chromium 与 Firefox。执行 `npm run build`、`npx playwright install firefox` 和 `npm run test:remote`。可用 CSPL_TEST_FIREFOX 指向 Playwright Firefox 的绝对路径，CSPL_TEST_EXECUTABLE 选择打包 exe。使用独立 TEMP、TMP、TMPDIR 和 CSPL_E2E_ROOT。验收脚本在临时目录新建一次性测试 CA 与 Firefox 配置，仅此配置信任它。CSPL_ACCEPTANCE 模式只能绑定 127.0.0.1，脚本不修改系统信任或公网配置。
 
-自动模式按[证书服务隔离验收说明](../../provision/README.md)准备 Python 依赖。执行 `npm run test:remote -- --auto`，让实际桌面等待满 60 秒，核对两次解码摘要不同、旧码被拒、新码可扫码授权、输出未中断、撤权与关闭后不会自动重开。执行 `node --import tsx scripts/verify-provision.mjs` 核对配对区移出视口、DNS 失效和证书到期时的行为。
+自动模式按[证书服务隔离验收说明](../../provision/README.md)准备 Python 依赖。依次执行 `npm run test:remote -- --auto` 和 `node --import tsx scripts/verify-provision.mjs`，具体断言项以脚本为准。
 
-按以上现场步骤跑实际桌面、解码二维码、触控浏览器与输出页，再核对未授权、重复、过期、抢占、改场、无回执和撤权。脱敏截图和 evidence.jsonl 留在独立验收目录，勿分享配对凭据。延迟从手机 pointerdown 计到页面状态更新，20 次交替对阵和进入比赛取 P95。回环测试不能证明现场 Wi-Fi、iOS Safari、Android Chrome、真实 OBS 音轨及观众端正常。最后执行 `node senn check` 检查桌面回归。
+按以上现场步骤用实际桌面、解码二维码、触控浏览器与输出页验收，脱敏截图和 evidence.jsonl 留在独立验收目录，勿分享配对凭据。回环与本地测试不能替代真实 Wi-Fi、手机与 OBS 验收。最后执行 `node senn check` 检查桌面回归。

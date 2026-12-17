@@ -39,6 +39,29 @@ async function snapshot(app, page, name) {
   assert(data.length > 2500, name + ' 截图为空')
   await writeFile(path.join(root, name + '.png'), data)
 }
+async function assertWindowsMuted(app, stage) {
+  const windows = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().map((win) => ({
+      title: win.getTitle(),
+      url: win.webContents.getURL(),
+      muted: win.webContents.isAudioMuted(),
+    })),
+  )
+  assert(windows.length > 0, stage + '：未找到 Electron BrowserWindow，无法确认静音状态')
+  const unmuted = windows.filter((win) => win.muted !== true)
+  if (unmuted.length) {
+    const list = unmuted
+      .map((win) => (win.title || '未命名窗口') + ' (' + (win.url || '未加载页面') + ')')
+      .join('；')
+    throw Error(
+      stage +
+        '：以下 Electron BrowserWindow 未静音：' +
+        list +
+        '。所有桌面窗口必须保持 webContents.setAudioMuted(true)，确保控制台预览静音、音频仅从 OBS 输出。',
+    )
+  }
+  return windows
+}
 async function selectAppearance(w, id) {
   const group = w.getByRole('group', { name: '界面外观' })
   const option = group.locator(`[data-option="${id}"]`)
@@ -120,6 +143,7 @@ async function editDuringBroadcast(a) {
   await button(w, '独立编辑窗口').click()
   const editor = await until(() => app.windows().find((p) => p.url().includes('editor=1')), '独立编辑')
   editor.setDefaultTimeout(6000)
+  await assertWindowsMuted(app, '打开独立编辑窗后')
   await second(editor).click()
   assert.equal(await first(w).getAttribute('aria-selected'), 'true')
   const bp = editor.getByLabel('本场 BP 文本')
@@ -192,6 +216,7 @@ async function switchTools({ w, monitor }) {
 
 async function pasteSchedule(a) {
   const { w, monitor, call, raw, ack, openOutput, log } = a
+  await assertWindowsMuted(a.app, '主窗口加载后')
   assert.equal(await w.locator('.director').getAttribute('data-appearance'), 'swiss')
   await assert.rejects(w.evaluate(() => window.director.command('appearance', 'unknown')), /未知的界面外观/)
   const button = (name) => w.getByRole('button', { name, exact: true })
@@ -447,6 +472,7 @@ async function pasteSchedule(a) {
 }
 async function integration(a) {
   const { w, app, call, raw, action, ack, monitor, origin, log, openOutput } = a
+  await assertWindowsMuted(app, '集成流程主窗口加载后')
   assert((await w.evaluate(() => window.director.command('info'))).warning.includes('密钥'))
   const page = await openOutput()
   for (const route of ['/studio', '/api/studio', '/api/state', '/api/monitor', '/api/trigger', '/control']) {
@@ -534,11 +560,13 @@ async function integration(a) {
   await until(async () => (await monitor()).media?.cold, '输出重连')
   await interlocks(a, library, page)
   await windows(a)
+  await assertWindowsMuted(app, '窗口切换流程后')
   await shortcuts(a)
   const beforeMini = await monitor()
   await w.getByRole('button', { name: '迷你台' }).click()
   const mini = await until(() => app.windows().find((p) => p.url().includes('mini=1')), '迷你台')
   await mini.locator('.compact').waitFor()
+  await assertWindowsMuted(app, '打开迷你台后')
   await selectAppearance(w, 'titanium')
   await mini.locator('.mini[data-appearance=titanium]').waitFor()
   const settings = JSON.parse(await readFile(path.join(root + '.profile', 'machine.json'), 'utf8'))
@@ -554,6 +582,7 @@ async function integration(a) {
   )
   const replacement = await recovered
   await replacement.locator('.live-grid').waitFor({ timeout: 9000 })
+  await assertWindowsMuted(app, '主窗口恢复后')
   assert.equal(await replacement.locator('.director').getAttribute('data-appearance'), 'titanium')
   a.useWindow(replacement)
   assert.equal((await call('studio')).studio.book.events[0].matches[1].note, 'independent')

@@ -10,14 +10,14 @@
 
 ## 网络与成本
 
-- 每机随机 P-256 密钥公钥摘要派生主机名，服务校验证书请求、唯一 SAN 和 CN、地址、签名与递增时间戳。仅登记 RFC1918 IPv4。A 记录 DNS only，TTL 60 秒。定时续租约 3 分钟，未续约 10 分钟后每分钟清理，正常关闭优先即时释放，仍受 DNS 缓存影响。证书剩余三分之一时，开启中的桌面触发自动续期。未开启不联网。失败时客户端退避至最长 3 分钟，签发失败每机至少等待一小时。检查日志中的签发、租约和清理失败，监测服务连通性、时间同步、磁盘、DNS 限额、CA 配额和域名到期。
-- 公开发行无法把客户端内置秘密作为准入证明。每个 IPv4 /24 或 IPv6 /56 每分钟最多 60 次请求，每天最多登记 3 个新身份。滚动七天新身份最多 25 个，首次订单最多 28 次，全部订单最多 40 次，同一主机一天最多两次、七天最多四次。最多并行两个订单。保守预算含失败，遭遇分布式滥用仍会拒绝新机，扩大规模前先做入口限流、容量申请和告警。不得靠换域名绕过 CA 限制。
+- 每机随机 P-256 密钥公钥摘要派生主机名，服务校验证书请求、唯一 SAN 和 CN、地址、签名与递增时间戳。仅登记 RFC1918 IPv4。A 记录 DNS only，正常关闭优先即时释放，仍受 DNS 缓存影响。定时续租与清理，证书到期前由开启中的桌面触发自动续期，未开启不联网。具体超时与重试常量以 `provision/broker.py` 为准。检查日志中的签发、租约和清理失败，监测服务连通性、时间同步、磁盘、DNS 限额、CA 配额和域名到期。
+- 公开发行无法把客户端内置秘密作为准入证明。服务按来源网段、新身份数量和订单数量限流，并限制并行订单、单机频率与失败退避；保守预算含失败，遭遇分布式滥用仍会拒绝新机，扩大规模前先做入口限流、容量申请和告警。具体阈值常量以 `provision/broker.py` 为准。不得靠换域名绕过 CA 限制。
 - 运营方能看到来源 IP、私网地址、公开证书申请和时间。数据库保存来源网段摘要、时间额度、主机、租约地址和公开证书，地址随清理移除，停用身份保留最多约 120 天。DNS 公开随机主机名和内网地址，公开证书可进入透明度日志。手机和电脑间的 HTTPS/WSS 直接在局域网传输，服务不代理控制或媒体。成本包括域名续费、DNS/API 配额、主机、备份、滥用处置和监控。
 - 参考 [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555.html)、[ACME Python 客户端](https://acme-python.readthedocs.io/en/stable/api/client.html)、[DNS-01 与传播](https://letsencrypt.org/docs/challenge-types/)、[签发限额](https://letsencrypt.org/docs/rate-limits/)、[Cloudflare DNS API](https://developers.cloudflare.com/api/dns/records/methods/create/)、[记录 TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/) 和 [Electron 安全存储](https://www.electronjs.org/docs/latest/api/safe-storage)。
 
 ## 隔离演练
 
-沿用[现场手册](../docs/operator/REMOTE.md)的 Node 24、OpenSSL、Firefox 和 Chromium。另在独立临时目录用 Python 3.13 建 venv，安装本目录 requirements.txt 和仅测试用的 dnslib==0.9.26。CSPL_TEST_PYTHON 指向该解释器。运行以下命令，在打包后指向 CSPL_TEST_EXECUTABLE 重做终端验收。
+沿用[现场手册](../docs/operator/REMOTE.md)的 Node.js 22.12+（推荐 24）、OpenSSL、Firefox 和 Chromium。另在独立临时目录用 Python 3.13 建 venv，安装本目录 requirements.txt 和仅测试用的 dnslib==0.9.26。CSPL_TEST_PYTHON 指向该解释器。运行以下命令，在打包后指向 CSPL_TEST_EXECUTABLE 重做终端验收。
 
 ```powershell
 npm run build
@@ -27,6 +27,6 @@ npm run test:remote -- --auto
 node --import tsx scripts/verify-provision.mjs
 ```
 
-验收模式仅允许回环，自动测试由 scripts/remote-lab.py 启动隔离 HTTPS ACME 测试 CA、Cloudflare 兼容离线端和 UDP DNS，桌面检查合成网卡的 A 记录，浏览器仅在临时配置内把测试名映射回环。测试 CA 通过 DNS-01 校验后真实签署 CSR。专项比对构建变量、构建输出与成品 ASAR，另验无配置时拒绝、DNS 不通无二维码、续期热换、缓存写失败再恢复、60 秒过期、待确认防抢占、断网保持、同地址切换网络配置、旧手机凭据失效、清理、重启复用和离线到期。演练会故意留下非托管 TXT，预期报一次 TXT cleanup pending 并仍删除过期地址。测试不代表正式供应商、公众链、路由器、手机、无线或 OBS 验收。
+验收模式仅允许回环，测试由 `scripts/remote-lab.py` 启动隔离 HTTPS ACME 测试 CA、Cloudflare 兼容离线端和 UDP DNS，并在临时浏览器配置中把测试名映射回环，不修改系统信任或公网配置。具体检查项与预期输出以 `scripts/verify-provision.mjs`、`scripts/remote-lab.py` 和 `provision/test_authorization.py` 为准。测试不代表正式供应商、手机、无线或 OBS 验收。
 
 正式版只在开启自动遥控时运行隐藏的系统 Windows PowerShell，使用只读 CIM 查询本机连接配置。配置名、网卡标识和网络类别用于本机换网判断，不提交给项目服务。若企业策略禁用该查询，请使用高级配置。若两地被 Windows 识别为完全相同的连接配置且地址未变，切换前请主动关闭遥控。

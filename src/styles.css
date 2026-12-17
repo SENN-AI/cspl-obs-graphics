@@ -1,4 +1,4 @@
-:root { --black: #080808; --deep: #111; --panel: #171717; --line: rgba(238,238,235,.72); --muted: #777; --white: #f1f1ee; --orange: #ff5a00; --font-display: 'Barlow Condensed', 'Noto Sans SC Variable', 'Microsoft YaHei', sans-serif; --font-cn: 'Noto Sans SC Variable', 'Microsoft YaHei', sans-serif; }
+:root { --black: #080808; --deep: #121212; --panel: #171717; --line: rgba(238,238,235,.72); --muted: #666666; --white: #f2f2f0; --orange: #ff5a00; --font-display: 'Barlow Condensed', 'Noto Sans SC Variable', 'Microsoft YaHei', sans-serif; --font-cn: 'Noto Sans SC Variable', 'Microsoft YaHei', sans-serif; }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; min-height: 100%; width: 100%; }
 body { background: #050505; color: var(--white); font-family: var(--font-cn); }
@@ -19,7 +19,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .graphic h2 { margin: 0; font-family: var(--font-cn); font-size: clamp(38px, 5.25vw, 102px); line-height: .98; font-weight: 900; letter-spacing: .05em; text-shadow: 0 2px 0 #555; }
 .frame-footer { position: absolute; bottom: 28px; right: 7%; color: #6c6c69; letter-spacing: .22em; font-size: clamp(10px, .72vw, 15px); z-index: 6; }
 .frame-footer span, .slash-mark { color: #4c4c4a; font-weight: 800; letter-spacing: .08em; }
-.slash-mark { position: absolute; right: 8%; bottom: 55px; font-size: clamp(22px, 2.8vw, 55px); transform: skew(-18deg); z-index: 6; }
+.slash-mark { position: absolute; right: 8%; bottom: 55px; font-size: clamp(22px, 2.8vw, 55px); transform: skew(-12deg); z-index: 6; }
 .team-logo { width: 74px; height: 74px; object-fit: contain; }
 .shield { position: relative; display: inline-grid; place-items: center; width: 74px; height: 84px; border: 3px solid #b7b7b4; clip-path: polygon(50% 0, 96% 17%, 86% 75%, 50% 100%, 14% 75%, 4% 17%); background: linear-gradient(145deg, #444, #131313 68%); flex: 0 0 auto; }
 .shield::after { content: ''; position: absolute; inset: 12px; border: 2px solid #eee; clip-path: polygon(50% 0, 100% 23%, 88% 78%, 50% 100%, 12% 78%, 0 23%); opacity: .72; }
@@ -59,7 +59,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .bp-intro-watermark { position: absolute; right: -1.5%; bottom: -18%; color: transparent; font-size: 570px; font-weight: 900; line-height: .72; letter-spacing: -.08em; -webkit-text-stroke: 2px rgba(240,240,236,.055); transform: skew(-8deg); user-select: none; }
 .bp-intro-lockup { position: relative; z-index: 2; width: min(1480px, 78vw); min-height: 270px; display: grid; grid-template-columns: 390px 5px minmax(0, 1fr); align-items: stretch; animation: bp-intro-lockup 5.5s cubic-bezier(.2,.78,.2,1) both; }
 .bp-intro-brand { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 42px 56px; background: linear-gradient(135deg, rgba(52,52,50,.96), rgba(31,31,30,.96)); border: 1px solid rgba(220,220,216,.22); clip-path: polygon(5% 0, 100% 0, 100% 100%, 5% 100%, 0 88%, 0 12%); }
-.bp-intro-slashes { margin-bottom: 25px; color: var(--orange); font-size: 45px; font-weight: 900; line-height: .6; letter-spacing: -.1em; transform: skew(-15deg); }
+.bp-intro-slashes { margin-bottom: 25px; color: var(--orange); font-size: 45px; font-weight: 900; line-height: .6; letter-spacing: -.1em; transform: skew(-12deg); }
 .bp-intro-brand strong { font-size: 48px; line-height: 1; letter-spacing: .18em; }
 .bp-intro-brand small { margin-top: 17px; color: #969693; font-size: 15px; letter-spacing: .24em; }
 .bp-intro-lockup > i { display: block; background: var(--orange); box-shadow: 0 0 24px rgba(255,90,0,.18); }

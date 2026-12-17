@@ -1,3 +1,4 @@
+// 0.3 旧版浏览器控制页，仅用于隔离兼容测试（npm run test:legacy），非桌面端主入口。
 import { createContext, useContext, type CSSProperties } from 'react';
 import type { Brand, Card } from './director/model';
 import { useCallback, useEffect, useRef, useState } from 'react';

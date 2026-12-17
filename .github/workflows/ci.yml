@@ -38,6 +38,24 @@ jobs:
       - name: Check export runtime
         run: npm run export:check
 
+      - name: Setup Python for broker tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: provision/requirements.txt
+
+      - name: Install broker test dependencies
+        run: python -m pip install --disable-pip-version-check -r provision/requirements.txt
+
+      - name: Run broker authorization tests (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -B provision/test_authorization.py
+
+      - name: Run broker authorization tests (Windows)
+        if: runner.os == 'Windows'
+        run: python -B provision/test_authorization.py
+
       - name: Verify 0.3 compatibility
         run: npm run test:legacy
 

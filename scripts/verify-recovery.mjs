@@ -106,6 +106,9 @@ export async function verifyRecovery(port, exe) {
     const mapped = await raw('action', { action: 'game' })
     assert.equal(mapped.status, 409)
     assert(mapped.data.warnings.some((line) => /进入比赛.*播放胜利曲/.test(line)))
+    // 动作配置和播出恢复都通过 API 直接更新，先让主窗口载入最新服务端快照再测界面确认。
+    await w.reload()
+    await w.locator('.live-grid').waitFor()
     await w.locator('.pinned').getByRole('button', { name: '进入比赛' }).click()
     const prompt = w.getByRole('alertdialog')
     await prompt.getByText(/进入比赛.*播放胜利曲/).waitFor()

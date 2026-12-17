@@ -39,14 +39,14 @@ RC5 的[手机遥控](docs/operator/REMOTE.md)默认关闭。此安装包未接�
 
 ## 源码与验证
 
-Windows x64 和 macOS（Apple 芯片或 Intel）可分别在本机开发。各自安装 Git 和对应架构的 Node.js 24（含 npm），克隆含 `senn.js` 的分支，在仓库根目录执行。首次安装需联网下载依赖、Electron 和 Chromium，之后可独立开发，无需另一台电脑在线。
+Windows x64 和 macOS（Apple 芯片或 Intel）可分别在本机开发。各自安装 Git 和对应架构的 Node.js 22.12+（推荐 24）（含 npm），克隆含 `senn.js` 的分支，在仓库根目录执行。首次安装需联网下载依赖、Electron 和 Chromium，之后可独立开发，无需另一台电脑在线。
 
 ```sh
 node senn setup
 node senn dev
 ```
 
-`setup` 按锁文件重装本机依赖并构建。每次 `dev` 使用新临时库和独立端口，输出地址看终端。请用「设置 → 退出导播台」退出，再运行 `node senn check`。Orca 新工作区可运行仓库的 setup，成功后直接执行 `node senn dev`。详见[隔离开发与验收](CONTRIBUTING.md)。
+命令说明见 `node senn` 输出和[隔离开发与验收](CONTRIBUTING.md)。请用「设置 → 退出导播台」退出，再运行 `node senn check`。
 
 Windows 仍可使用「首次安装.bat」和「启动 CSPL OBS.bat」或 `npm start` 启动常规资料库。安装包只支持 Windows x64，Mac 仅提供源码开发流程。
 

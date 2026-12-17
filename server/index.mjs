@@ -5,6 +5,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import { randomUUID, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
@@ -52,23 +53,105 @@ const audioCueMimeTypes = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav'
 
 const reopening = !legacy && Number(process.env.CSPL_SERVICE_EPOCH) > 0;
 if (!reopening) fs.mkdirSync(dataDir, { recursive: true });
+const resolvedDataDir = fs.realpathSync.native(dataDir);
 const directory = fs.statSync(dataDir, { bigint: true });
-const libraryId = [directory.dev, directory.ino, fs.realpathSync.native(dataDir)].join(':');
+const libraryId = [directory.dev, directory.ino, resolvedDataDir].join(':');
 if (reopening && (libraryId !== process.env.CSPL_LIBRARY_ID || !fs.statSync(statePath).isFile())) {
   throw Error('资料目录已变更，无法重新连接，请检查资料盘。');
 }
 // A relocated library and a lab profile can have different Electron locks and ports.
-if (process.platform === 'win32') {
-  const resolved = fs.realpathSync.native(dataDir).toLowerCase();
-  const key = createHash('sha256').update(resolved).digest('hex');
-  const lock = net.createServer(socket => socket.destroy());
-  await new Promise((resolve, reject) => {
-    lock.once('error', reject);
-    lock.listen({ path: '\\\\.\\pipe\\senn-library-' + key, exclusive: true }, () => {
-      lock.off('error', reject);
+const libraryKey = createHash('sha256')
+  .update(process.platform === 'win32' ? resolvedDataDir.toLowerCase() : resolvedDataDir)
+  .digest('hex');
+let libraryLock = null;
+let libraryLockPath = null;
+function releaseLibraryLockSync() {
+  const lock = libraryLock;
+  libraryLock = null;
+  if (lock) {
+    try {
+      lock.close();
+    } catch {
+      // The lock is already being torn down by process exit.
+    }
+  }
+  if (!libraryLockPath) return;
+  const target = libraryLockPath;
+  libraryLockPath = null;
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') console.error('资料库锁文件清理失败：' + target);
+  }
+}
+function listenLibraryLock(server, options) {
+  return new Promise((resolve, reject) => {
+    const ready = () => {
+      server.off('error', failed);
       resolve();
+    };
+    const failed = (error) => {
+      server.off('listening', ready);
+      reject(error);
+    };
+    server.once('error', failed);
+    server.once('listening', ready);
+    server.listen(options);
+  });
+}
+function libraryLockAlive(socketPath) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ path: socketPath });
+    let settled = false;
+    const finish = (alive) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(alive);
+    };
+    socket.setTimeout(1000, () => finish(true));
+    socket.once('connect', () => finish(true));
+    socket.once('error', (error) => {
+      finish(error?.code === 'ECONNREFUSED' || error?.code === 'ENOENT' ? false : true);
     });
   });
+}
+async function acquireLibraryLock() {
+  if (process.platform === 'win32') {
+    const lock = net.createServer(socket => socket.destroy());
+    await listenLibraryLock(lock, { path: '\\\\.\\pipe\\senn-library-' + libraryKey, exclusive: true });
+    return { lock, socketPath: null };
+  }
+  const socketPath = path.join(tmpdir(), 'senn-library-' + libraryKey.slice(0, 32) + '.sock');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const lock = net.createServer(socket => socket.destroy());
+    try {
+      await listenLibraryLock(lock, { path: socketPath });
+      return { lock, socketPath };
+    } catch (error) {
+      if (error?.code !== 'EADDRINUSE') throw error;
+      if (await libraryLockAlive(socketPath))
+        throw Error('同一资料库已被另一个 SENN Studio 服务占用，请先关闭该实例：' + installRoot);
+      try {
+        fs.unlinkSync(socketPath);
+      } catch (cleanupError) {
+        if (cleanupError?.code !== 'ENOENT') throw cleanupError;
+      }
+    }
+  }
+  throw Error('无法获取资料库独占锁，请关闭占用同一资料库的其他服务后重试：' + installRoot);
+}
+const acquiredLibraryLock = await acquireLibraryLock();
+libraryLock = acquiredLibraryLock.lock;
+libraryLockPath = acquiredLibraryLock.socketPath;
+process.once('exit', releaseLibraryLockSync);
+if (process.platform !== 'win32') {
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      releaseLibraryLockSync();
+      process.kill(process.pid, signal);
+    });
+  }
 }
 for (const dir of [assetsDir, videoAssetsDir, exportDir]) fs.mkdirSync(dir, { recursive: true });
 

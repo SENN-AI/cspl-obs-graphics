@@ -84,7 +84,8 @@ if (!actions.has(task) || extra.length) {
 }
 
 const [major, minor] = process.versions.node.split('.').map(Number)
-if (major < 22 || (major === 22 && minor < 12)) throw Error('请先安装 Node.js 24 和 npm。')
+if (major < 22 || (major === 22 && minor < 12))
+  throw Error('需要 Node.js 22.12+（推荐 Node.js 24）和 npm，请先安装。')
 for (const dir of ['node_modules', 'build', 'dist', 'work', 'work/legacy-dist', 'releases']) {
   if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())
     throw Error(dir + ' 是链接，请改用独立工作区，避免改写其他目录。')
